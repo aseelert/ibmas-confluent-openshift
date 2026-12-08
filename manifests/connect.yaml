@@ -1,4 +1,4 @@
-# Kafka Connect worker with the Datagen source connector, namespace "confluent". Kept apart from confluent-platform.yaml.
+# Kafka Connect worker with the Datagen and Debezium PostgreSQL source connectors, namespace "confluent". Kept apart from confluent-platform.yaml.
 # The plugin is downloaded from Confluent Hub when the pod starts (build.type onDemand, CFK docs "Install connector plugin"),
 # so the pod needs internet access. Plugin storage defaults to 4 GB of node space (emptyDir).
 # Replication factor 2 for the internal topics because the cluster has 2 brokers (user decision 2026-12-08); the CFK page does
@@ -21,6 +21,11 @@ spec:
           - name: kafka-connect-datagen
             owner: confluentinc
             version: 0.7.4
+          - name: debezium-connector-postgresql
+            owner: debezium
+            version: 3.2.6-4
+  mountedSecrets:
+    - secretRef: pg-credentials
   dependencies:
     kafka:
       bootstrapEndpoint: kafka.confluent.svc.cluster.local:9071

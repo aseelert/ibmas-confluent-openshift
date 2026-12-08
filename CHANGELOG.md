@@ -1,5 +1,10 @@
 # Changelog
 
+## 2026-12-08 (later)
+
+* PostgreSQL 16 with logical decoding, setup job and a data generator (`manifests/postgres.yaml`), Debezium PostgreSQL connector 3.2.6-4 (`manifests/postgres-cdc.yaml`), topics `pg.public.customers` and `pg.public.orders` as Avro with Schema Registry. Verified: inserts, updates (with before/after) arrive in Kafka.
+* Secret `pg-credentials` is created at install time by `scripts/pg-secret.sh` with random passwords; Connect mounts it for the connector.
+
 ## 2026-12-08
 
 * First version: CFK 3.4.1 operator, KRaft (1 controller), 2 brokers, 2 Schema Registry, Control Center 2.2.0, Connect with Datagen 0.7.4, Flink operator and CMF 2.5.1 in namespace `confluent`.

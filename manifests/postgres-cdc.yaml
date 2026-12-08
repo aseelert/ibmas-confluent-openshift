@@ -1,0 +1,48 @@
+# Debezium PostgreSQL CDC: change events of public.customers and public.orders go to Kafka as Avro (Schema Registry).
+# Topics: pg.public.customers, pg.public.orders. Credentials come from the mounted Secret pg-credentials (see connect.yaml).
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: pg.public.customers, namespace: confluent}
+spec:
+  replicas: 2
+  partitionCount: 3
+  configs: {retention.ms: "604800000"}
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: pg.public.orders, namespace: confluent}
+spec:
+  replicas: 2
+  partitionCount: 3
+  configs: {retention.ms: "604800000"}
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: Connector
+metadata: {name: postgres-cdc, namespace: confluent}
+spec:
+  class: io.debezium.connector.postgresql.PostgresConnector
+  taskMax: 1
+  connectClusterRef: {name: connect}
+  configs:
+    database.hostname: postgres.confluent.svc.cluster.local
+    database.port: "5432"
+    database.user: "${file:/mnt/secrets/pg-credentials/pg.properties:username}"
+    database.password: "${file:/mnt/secrets/pg-credentials/pg.properties:password}"
+    database.dbname: demo
+    topic.prefix: pg
+    table.include.list: public.customers,public.orders
+    plugin.name: pgoutput
+    slot.name: debezium_demo
+    publication.name: dbz_demo
+    publication.autocreate.mode: disabled   # publication dbz_demo is created by the postgres-setup job (debezium is not table owner)
+    snapshot.mode: initial
+    decimal.handling.mode: double
+    tombstones.on.delete: "false"
+    topic.creation.enable: "false"
+    # Debezium requires these two even when auto-creation is off; they match the KafkaTopic resources above.
+    topic.creation.default.replication.factor: "2"
+    topic.creation.default.partitions: "3"
+    key.converter: io.confluent.connect.avro.AvroConverter
+    key.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
+    value.converter: io.confluent.connect.avro.AvroConverter
+    value.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081

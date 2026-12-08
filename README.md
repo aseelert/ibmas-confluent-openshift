@@ -13,7 +13,8 @@ Everything is declarative: the Confluent for Kubernetes (CFK) operator watches c
 | Kafka | cp-server 8.1.0 | 2 brokers, 20 Gi each, replication factor 2, min ISR 1 |
 | Schema Registry | 8.1.0 | 2 replicas |
 | Control Center (next gen) | 2.2.0 | own Prometheus and Alertmanager, 10 Gi each |
-| Kafka Connect | cp-server-connect 8.1.0 | 1 worker, Datagen 0.7.4 installed from Confluent Hub at pod start (`build.type: onDemand`) |
+| Kafka Connect | cp-server-connect 8.1.0 | 1 worker, Datagen 0.7.4 and Debezium PostgreSQL 3.2.6-4 installed from Confluent Hub at pod start (`build.type: onDemand`) |
+| PostgreSQL (CDC source) | 16 (`quay.io/sclorg/postgresql-16-c9s`) | 1 pod, 5 Gi, `wal_level=logical`, database `demo`, tables `customers` and `orders`, a generator pod that keeps writing rows |
 | Flink Kubernetes Operator | 1.16.x (chart 1.161.2) | watches only `confluent` |
 | CMF | 2.5.1 | web UI and REST API under `/cmf/api/v1`, encryption off |
 
@@ -82,6 +83,8 @@ The laptop needs `oc` and `helm` only for modes B and C. Mode A and D need them 
 | `operator` | namespace, CFK operator |
 | `platform` | `manifests/confluent-platform.yaml` (KRaft, Kafka, Schema Registry, Control Center), waits for `RUNNING` |
 | `connect` | `manifests/connect.yaml` (Connect, topic `datagen-users`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
+| `postgres` | Secret `pg-credentials` (random passwords, created by `scripts/pg-secret.sh`, never in git), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
+| `cdc` | Debezium connector `postgres-cdc` and the topics `pg.public.customers`, `pg.public.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
 | `routes` | edge-TLS routes `controlcenter` and `cmf` |
 | `all` | all of the above (default) |
@@ -114,6 +117,26 @@ oc get route -n confluent
 
 If the `*.apps` names do not resolve from your machine (private DNS), add them to `/etc/hosts` with the router IP. `scripts/flink-test.sh` does this automatically with `curl --resolve`.
 
+## PostgreSQL change data capture (CDC)
+
+```text
+generator pod --INSERT/UPDATE/DELETE--> PostgreSQL (WAL, pgoutput) --Debezium--> Connect --Avro--> Kafka topics --> Schema Registry
+```
+
+The generator inserts an order every 2 seconds, moves orders through `NEW`, `PAID`, `SHIPPED`, adds a customer every 20 seconds and cancels and deletes some orders. Debezium reads the write-ahead log (logical replication slot `debezium_demo`, publication `dbz_demo`) and writes one event per change into `pg.public.customers` and `pg.public.orders`, with the schema registered in Schema Registry. The first start takes a snapshot of the existing rows.
+
+Look at the events (no password needed, Kafka is plaintext inside the cluster):
+
+```bash
+oc exec -n confluent schemaregistry-0 -c schemaregistry -- kafka-avro-console-consumer --bootstrap-server kafka.confluent.svc.cluster.local:9071 --property schema.registry.url=http://localhost:8081 --topic pg.public.orders --max-messages 5 --from-beginning 2>/dev/null
+```
+
+The consumer prints a harmless log4j permission error to stderr (hence `2>/dev/null`). Each event has `before`, `after`, `source` and `op` (`c` insert, `u` update, `d` delete, `r` snapshot). Or open Control Center, Topics, `pg.public.orders`, Messages. Change a row by hand to watch it arrive:
+
+```bash
+oc exec -n confluent deploy/postgres -- psql -U postgres -d demo -c "update orders set status='SHIPPED' where id=1"
+```
+
 ## Flink test job
 
 ```bash
@@ -130,6 +153,9 @@ Creates the CMF environment `env1` in namespace `confluent` and the application 
 * **Control Center** logs `connection refused localhost:8080` because it looks for a Flink manager it is not linked to. Harmless.
 * **CMF route.** It must use the port name `cmf-service-https` (service port 80 maps to pod port 8080), otherwise the router answers 503.
 * **Connect memory.** Requests 500m CPU and 1.5 Gi, limit 2.5 Gi. Idle use was about 1.3 Gi.
+* **Debezium needs a pre-created publication.** The `debezium` role is not the table owner, so Debezium cannot create the publication itself (`must be owner of table customers`). The setup job creates `dbz_demo` and the connector runs with `publication.autocreate.mode: disabled`.
+* **Debezium needs `topic.creation.default.replication.factor` and `topic.creation.default.partitions`** even with topic creation off, otherwise the connector fails on start with "Missing required configuration".
+* **Connect restarts take longer with two plugins** (about 5 minutes here): every plugin directory is scanned at about 12 seconds each.
 * **Datagen** stops after 100000 records (`iterations`). Raise it or use `-1` for no limit.
 
 ## Remove
@@ -140,7 +166,10 @@ Creates the CMF environment `env1` in namespace `confluent` and the application 
 
 ```text
 manifests/confluent-platform.yaml   KRaftController, Kafka, SchemaRegistry, ControlCenter
-manifests/connect.yaml              Connect, KafkaTopic datagen-users, Connector datagen-users
+manifests/connect.yaml              Connect (Datagen + Debezium plugins), KafkaTopic datagen-users, Connector datagen-users
+manifests/postgres.yaml             PostgreSQL, setup job, data generator
+manifests/postgres-cdc.yaml         Debezium connector postgres-cdc and its topics
+scripts/pg-secret.sh                creates Secret pg-credentials with random passwords
 scripts/connect.sh                  source it: gets oc logged in (bastion, kubeconfig, token, password)
 scripts/install.sh                  install by STEP
 scripts/on-bastion.sh               copy to the bastion and run in tmux

@@ -2,7 +2,7 @@
 # Install Confluent Platform (KRaft, small) + Flink on OpenShift in the namespace "confluent". Run in tmux (or via scripts/on-bastion.sh).
 # Needs: oc logged in as cluster-admin (oc whoami), helm 3/4, internet access to packages.confluent.io and Docker Hub.
 # Stops at the first error. Re-runnable (helm upgrade --install, oc apply).
-#   STEP=operator|platform|connect|flink|routes|all   (default all)
+#   STEP=operator|platform|postgres|connect|cdc|flink|routes|all   (default all)
 set -euo pipefail
 NS=confluent
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -39,6 +39,13 @@ if [ "$STEP" = all ] || [ "$STEP" = platform ]; then
   oc get pods,pvc -n $NS
 fi
 
+if [ "$STEP" = all ] || [ "$STEP" = postgres ]; then
+  step "2a PostgreSQL with logical decoding, setup job and data generator (Secret pg-credentials is created first)"
+  bash "$DIR/scripts/pg-secret.sh"
+  oc apply -f "$DIR/manifests/postgres.yaml"
+  oc wait --for=condition=complete job/postgres-setup -n $NS --timeout=600s
+fi
+
 if [ "$STEP" = all ] || [ "$STEP" = connect ]; then
   step "2b Kafka Connect with the Datagen connector (plugin is installed from Confluent Hub at pod start, about 7 minutes)"
   oc apply -f "$DIR/manifests/connect.yaml"
@@ -47,6 +54,16 @@ if [ "$STEP" = all ] || [ "$STEP" = connect ]; then
     [ "$s" = RUNNING ] && break; sleep 10
   done
   echo "connect phase=$s"; [ "$s" = RUNNING ] || { oc get pods -n $NS; echo "STOP: connect not running"; exit 1; }
+fi
+
+if [ "$STEP" = all ] || [ "$STEP" = cdc ]; then
+  step "2c Debezium PostgreSQL CDC connector and its topics"
+  oc apply -f "$DIR/manifests/postgres-cdc.yaml"
+  for i in $(seq 1 30); do
+    st=$(oc exec -n $NS connect-0 -c connect -- curl -s -m 8 http://localhost:8083/connectors/postgres-cdc/status 2>/dev/null || true)
+    echo "$st" | grep -q '"tasks":\[{[^]]*"state":"RUNNING"' && break; sleep 10
+  done
+  echo "$st"
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = flink ]; then

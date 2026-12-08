@@ -1,0 +1,161 @@
+# PostgreSQL 16 (Red Hat sclorg image, runs with the OpenShift restricted-v2 SCC) with logical decoding switched on,
+# a setup Job (tables, Debezium role, publication) and a data generator that keeps inserting, updating and deleting rows.
+# The Secret pg-credentials is created by scripts/pg-secret.sh (not stored in git).
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: postgres-cdc-config, namespace: confluent}
+data:
+  cdc.conf: |
+    wal_level = logical
+    max_wal_senders = 4
+    max_replication_slots = 4
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: {name: postgres-data, namespace: confluent}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 5Gi}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres, namespace: confluent, labels: {app: postgres}}
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: postgres}}
+  template:
+    metadata: {labels: {app: postgres}}
+    spec:
+      containers:
+        - name: postgres
+          image: quay.io/sclorg/postgresql-16-c9s:latest
+          ports: [{containerPort: 5432}]
+          env:
+            - {name: POSTGRESQL_USER, value: app}
+            - {name: POSTGRESQL_DATABASE, value: demo}
+            - name: POSTGRESQL_PASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: admin-password}}
+            - name: POSTGRESQL_ADMIN_PASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: admin-password}}
+          readinessProbe:
+            exec: {command: [/usr/libexec/check-container]}
+            initialDelaySeconds: 10
+          livenessProbe:
+            exec: {command: [/usr/libexec/check-container, --live]}
+            initialDelaySeconds: 60
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: "1", memory: 1Gi}
+          volumeMounts:
+            - {name: data, mountPath: /var/lib/pgsql/data}
+            - {name: cfg, mountPath: /opt/app-root/src/postgresql-cfg}
+      volumes:
+        - {name: data, persistentVolumeClaim: {claimName: postgres-data}}
+        - {name: cfg, configMap: {name: postgres-cdc-config}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: postgres, namespace: confluent}
+spec:
+  selector: {app: postgres}
+  ports: [{name: postgres, port: 5432, targetPort: 5432}]
+---
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: postgres-demo-sql, namespace: confluent}
+data:
+  setup.sh: |
+    set -euo pipefail
+    export PGHOST=postgres PGUSER=postgres PGDATABASE=demo
+    until pg_isready -q; do sleep 3; done
+    psql -v ON_ERROR_STOP=1 -v dbz="$(cat /secrets/debezium-password)" <<'SQL'
+    CREATE TABLE IF NOT EXISTS customers (
+      id serial PRIMARY KEY, name text NOT NULL, email text NOT NULL, country text NOT NULL,
+      created_at timestamptz NOT NULL DEFAULT now());
+    CREATE TABLE IF NOT EXISTS orders (
+      id serial PRIMARY KEY, customer_id int NOT NULL REFERENCES customers(id), product text NOT NULL,
+      quantity int NOT NULL, amount numeric(10,2) NOT NULL, status text NOT NULL DEFAULT 'NEW',
+      created_at timestamptz NOT NULL DEFAULT now());
+    ALTER TABLE customers REPLICA IDENTITY FULL;
+    ALTER TABLE orders REPLICA IDENTITY FULL;
+    INSERT INTO customers (name, email, country)
+      SELECT 'Customer ' || g, 'customer' || g || '@example.com', (ARRAY['DE','FR','US','UK','NL','CH'])[1 + g % 6]
+      FROM generate_series(1, 20) g WHERE NOT EXISTS (SELECT 1 FROM customers);
+    SELECT format('CREATE ROLE debezium LOGIN REPLICATION PASSWORD %L', :'dbz')
+      WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'debezium') \gexec
+    SELECT format('ALTER ROLE debezium PASSWORD %L', :'dbz') \gexec
+    GRANT SELECT ON customers, orders TO debezium;
+    SELECT 'CREATE PUBLICATION dbz_demo FOR TABLE public.customers, public.orders'
+      WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'dbz_demo') \gexec
+    SQL
+    echo "setup done"
+  generate.sh: |
+    set -uo pipefail
+    export PGHOST=postgres PGUSER=postgres PGDATABASE=demo
+    until psql -qtAc "select 1 from orders limit 0" >/dev/null 2>&1; do echo "waiting for setup"; sleep 5; done
+    n=0
+    while true; do
+      n=$((n+1))
+      psql -q <<'SQL'
+      INSERT INTO orders (customer_id, product, quantity, amount)
+        SELECT c.id, (ARRAY['laptop','phone','monitor','keyboard','headset','dock'])[1 + (random()*5)::int],
+               q, round((q * (10 + random()*490))::numeric, 2)
+        FROM (SELECT id FROM customers ORDER BY random() LIMIT 1) c, (SELECT 1 + (random()*3)::int AS q) x;
+      UPDATE orders SET status = CASE status WHEN 'NEW' THEN 'PAID' WHEN 'PAID' THEN 'SHIPPED' ELSE status END
+        WHERE id = (SELECT id FROM orders WHERE status IN ('NEW','PAID') ORDER BY random() LIMIT 1);
+    SQL
+      if [ $((n % 10)) -eq 0 ]; then
+        psql -q -c "INSERT INTO customers (name,email,country) SELECT 'Customer '||(max(id)+1),'customer'||(max(id)+1)||'@example.com',(ARRAY['DE','FR','US','UK','NL','CH'])[1+(random()*5)::int] FROM customers;"
+      fi
+      if [ $((n % 15)) -eq 0 ]; then
+        psql -q -c "UPDATE orders SET status='CANCELLED' WHERE id=(SELECT id FROM orders WHERE status='NEW' ORDER BY random() LIMIT 1);"
+        psql -q -c "DELETE FROM orders WHERE status='CANCELLED' AND created_at < now() - interval '1 minute';"
+      fi
+      sleep 2
+    done
+---
+apiVersion: batch/v1
+kind: Job
+metadata: {name: postgres-setup, namespace: confluent}
+spec:
+  backoffLimit: 6
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: setup
+          image: quay.io/sclorg/postgresql-16-c9s:latest
+          command: [bash, /sql/setup.sh]
+          env:
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: admin-password}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}}
+          volumeMounts:
+            - {name: sql, mountPath: /sql}
+            - {name: secrets, mountPath: /secrets, readOnly: true}
+      volumes:
+        - {name: sql, configMap: {name: postgres-demo-sql}}
+        - {name: secrets, secret: {secretName: pg-credentials}}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: postgres-generator, namespace: confluent, labels: {app: postgres-generator}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: postgres-generator}}
+  template:
+    metadata: {labels: {app: postgres-generator}}
+    spec:
+      containers:
+        - name: generator
+          image: quay.io/sclorg/postgresql-16-c9s:latest
+          command: [bash, /sql/generate.sh]
+          env:
+            - name: PGPASSWORD
+              valueFrom: {secretKeyRef: {name: pg-credentials, key: admin-password}}
+          resources: {requests: {cpu: 50m, memory: 64Mi}, limits: {cpu: 250m, memory: 256Mi}}
+          volumeMounts:
+            - {name: sql, mountPath: /sql}
+      volumes:
+        - {name: sql, configMap: {name: postgres-demo-sql}}
