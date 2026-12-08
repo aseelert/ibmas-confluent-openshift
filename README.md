@@ -28,7 +28,7 @@ Every script starts with `source scripts/connect.sh`. It makes sure `oc` is logg
 **A. On the bastion (what was used here)**: log in to the bastion with SSH, `oc` is already logged in (`kubeadmin` or a token). Clone the repo there and run the scripts inside tmux.
 
 ```bash
-git clone https://github.com/aseelert/ibmas-openshift-confluent.git && cd ibmas-openshift-confluent
+git clone https://github.com/aseelert/ibmas-confluent-openshift.git && cd ibmas-openshift-confluent
 ```
 
 ```bash
