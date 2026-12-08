@@ -1,0 +1,71 @@
+# Kafka Connect worker with the Datagen source connector, namespace "confluent". Kept apart from confluent-platform.yaml.
+# The plugin is downloaded from Confluent Hub when the pod starts (build.type onDemand, CFK docs "Install connector plugin"),
+# so the pod needs internet access. Plugin storage defaults to 4 GB of node space (emptyDir).
+# Replication factor 2 for the internal topics because the cluster has 2 brokers (user decision 2026-12-08); the CFK page does
+# not cover these keys, they are the standard Kafka Connect worker settings (UNCONFIRMED against Confluent docs for CFK).
+apiVersion: platform.confluent.io/v1beta1
+kind: Connect
+metadata:
+  name: connect
+  namespace: confluent
+spec:
+  replicas: 1
+  image:
+    application: confluentinc/cp-server-connect:8.1.0
+    init: confluentinc/confluent-init-container:3.4.1
+  build:
+    type: onDemand
+    onDemand:
+      plugins:
+        confluentHub:
+          - name: kafka-connect-datagen
+            owner: confluentinc
+            version: 0.7.4
+  dependencies:
+    kafka:
+      bootstrapEndpoint: kafka.confluent.svc.cluster.local:9071
+    schemaRegistry:
+      url: http://schemaregistry.confluent.svc.cluster.local:8081
+  configOverrides:
+    server:
+      - config.storage.replication.factor=2
+      - offset.storage.replication.factor=2
+      - status.storage.replication.factor=2
+      - confluent.license.topic.replication.factor=2
+  podTemplate:
+    podSecurityContext: {}
+    resources:
+      requests: {cpu: 500m, memory: 1536Mi}
+      limits: {cpu: "2", memory: 2560Mi}
+---
+# A topic and the connector, both managed by the operator.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata:
+  name: datagen-users
+  namespace: confluent
+spec:
+  replicas: 2
+  partitionCount: 3
+  configs:
+    cleanup.policy: "delete"
+    retention.ms: "86400000"
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: Connector
+metadata:
+  name: datagen-users
+  namespace: confluent
+spec:
+  class: io.confluent.kafka.connect.datagen.DatagenConnector
+  taskMax: 1
+  connectClusterRef:
+    name: connect
+  configs:
+    kafka.topic: datagen-users
+    quickstart: users
+    max.interval: "1000"
+    iterations: "100000"
+    key.converter: org.apache.kafka.connect.storage.StringConverter
+    value.converter: io.confluent.connect.avro.AvroConverter
+    value.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081

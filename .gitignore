@@ -1,0 +1,7 @@
+# never commit credentials or cluster access
+env/cluster.env
+*.kubeconfig
+kubeconfig*
+.env
+*.key
+*.token

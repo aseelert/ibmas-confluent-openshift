@@ -1,0 +1,152 @@
+# ibmas-openshift-confluent
+
+Small demo install of **Confluent Platform (KRaft)**, **Kafka Connect with the Datagen connector**, **Control Center** and **Flink (Confluent Manager for Apache Flink)** on OpenShift, in its own namespace `confluent`. Built on 2026-12-08 on OpenShift 4.20 with NFS storage (`managed-nfs-storage`), for a lab with little capacity.
+
+Everything is declarative: the Confluent for Kubernetes (CFK) operator watches custom resources (`KRaftController`, `Kafka`, `SchemaRegistry`, `ControlCenter`, `Connect`, `Connector`, `KafkaTopic`) and creates the pods. To change something, edit a manifest and `oc apply` it.
+
+## What gets installed
+
+| Part | Version | Notes |
+|---|---|---|
+| CFK operator | 3.4.1 (chart 0.2038.24) | `namespaced=true`, `podSecurity.enabled=false` so OpenShift's default SCC (`restricted-v2`) assigns the IDs |
+| KRaft controller | cp-server 8.1.0 | 1 replica. The operator rejects 2 ("needs 2N+1 pods or odd number"); next valid size is 3 |
+| Kafka | cp-server 8.1.0 | 2 brokers, 20 Gi each, replication factor 2, min ISR 1 |
+| Schema Registry | 8.1.0 | 2 replicas |
+| Control Center (next gen) | 2.2.0 | own Prometheus and Alertmanager, 10 Gi each |
+| Kafka Connect | cp-server-connect 8.1.0 | 1 worker, Datagen 0.7.4 installed from Confluent Hub at pod start (`build.type: onDemand`) |
+| Flink Kubernetes Operator | 1.16.x (chart 1.161.2) | watches only `confluent` |
+| CMF | 2.5.1 | web UI and REST API under `/cmf/api/v1`, encryption off |
+
+Images come from Docker Hub (anonymous pull limit: 100 per 6 hours per IP). cert-manager must already exist on the cluster (the Flink operator needs its CRDs); it is not installed here.
+
+Two brokers survive the loss of one broker; the single KRaft controller does not. Confluent does not support this size for production.
+
+## Connect to the cluster
+
+Every script starts with `source scripts/connect.sh`. It makes sure `oc` is logged in and stops with a clear message if not. Order it tries: existing `oc` login, then `KUBECONFIG`, then `OCP_API` with a token, then `OCP_API` with user and password. Put settings in `env/cluster.env` (copy from `env/cluster.env.example`; the file is git-ignored).
+
+**A. On the bastion (what was used here)**: log in to the bastion with SSH, `oc` is already logged in (`kubeadmin` or a token). Clone the repo there and run the scripts inside tmux.
+
+```bash
+git clone https://github.com/aseelert/ibmas-openshift-confluent.git && cd ibmas-openshift-confluent
+```
+
+```bash
+tmux new-session -A -s confluent
+```
+
+```bash
+bash scripts/install.sh
+```
+
+**B. From your laptop with a kubeconfig**
+
+```bash
+export KUBECONFIG=$HOME/.kube/my-cluster.kubeconfig
+```
+
+```bash
+bash scripts/install.sh
+```
+
+**C. From your laptop with the API URL and a token** (web console, user menu, "Copy login command")
+
+```bash
+export OCP_API=https://api.<cluster-domain>:6443
+```
+
+```bash
+read -rs OCP_TOKEN; export OCP_TOKEN
+```
+
+```bash
+bash scripts/install.sh
+```
+
+User and password work too: set `OCP_USER` and `OCP_PASSWORD` instead of `OCP_TOKEN`. Do not put the token or password in a file that is committed.
+
+**D. Push from your laptop to the bastion over SSH** (`BASTION=user@host` in `env/cluster.env`). The script copies the repo (without `env/cluster.env` and `.git`) and runs the script on the bastion inside tmux, so a lost connection does not stop the install. Output is also written to `install.log` there.
+
+```bash
+STEP=platform scripts/on-bastion.sh scripts/install.sh
+```
+
+The laptop needs `oc` and `helm` only for modes B and C. Mode A and D need them on the bastion.
+
+## Install
+
+`scripts/install.sh` is re-runnable (`helm upgrade --install`, `oc apply`). Run one part with `STEP`:
+
+| STEP | Does |
+|---|---|
+| `operator` | namespace, CFK operator |
+| `platform` | `manifests/confluent-platform.yaml` (KRaft, Kafka, Schema Registry, Control Center), waits for `RUNNING` |
+| `connect` | `manifests/connect.yaml` (Connect, topic `datagen-users`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
+| `flink` | Flink operator and CMF |
+| `routes` | edge-TLS routes `controlcenter` and `cmf` |
+| `all` | all of the above (default) |
+
+```bash
+STEP=connect bash scripts/install.sh
+```
+
+Check the platform and the connector:
+
+```bash
+oc get kraftcontroller,kafka,schemaregistry,controlcenter,connect,connector -n confluent
+```
+
+```bash
+oc exec -n confluent connect-0 -c connect -- curl -s http://localhost:8083/connectors/datagen-users/status
+```
+
+## URLs
+
+The hosts are created by OpenShift. Read them from the routes:
+
+```bash
+oc get route -n confluent
+```
+
+* Control Center: route `controlcenter` (no login configured in this demo)
+* CMF web UI and REST API: route `cmf`
+* Inside the cluster: Kafka `kafka.confluent.svc.cluster.local:9071` (plaintext), Schema Registry `http://schemaregistry.confluent.svc.cluster.local:8081`, Connect `http://connect.confluent.svc.cluster.local:8083`
+
+If the `*.apps` names do not resolve from your machine (private DNS), add them to `/etc/hosts` with the router IP. `scripts/flink-test.sh` does this automatically with `curl --resolve`.
+
+## Flink test job
+
+```bash
+bash scripts/flink-test.sh
+```
+
+Creates the CMF environment `env1` in namespace `confluent` and the application `basic-example` (StateMachineExample, image `confluentinc/cp-flink:2.0.2-cp5-java17`). It runs without Kafka.
+
+## Things worth knowing
+
+* **Control Center and Connect.** Control Center only shows a Connect cluster that is listed under `dependencies.connect` in the `ControlCenter` resource (already in the manifest). Without it the Connect page says "No Connect Clusters Found". Changing it restarts the Control Center pod (about 3 minutes).
+* **Replication factor 2 everywhere.** Brokers get `configOverrides.server` with replication factor 2 for the default, offsets, transactions, license, metadata and Schema Registry topics. Topics created before that override stayed at 1; `scripts/fix-topic-replication.sh <topic>...` raises them to 2. `confluent.metrics.reporter.topic.replicas=2` is in the manifest but was not applied to the running brokers (applying it rolls them).
+* **Schema Registry** restarts about 3 times on first start because it comes up before the broker. It settles by itself.
+* **Control Center** logs `connection refused localhost:8080` because it looks for a Flink manager it is not linked to. Harmless.
+* **CMF route.** It must use the port name `cmf-service-https` (service port 80 maps to pod port 8080), otherwise the router answers 503.
+* **Connect memory.** Requests 500m CPU and 1.5 Gi, limit 2.5 Gi. Idle use was about 1.3 Gi.
+* **Datagen** stops after 100000 records (`iterations`). Raise it or use `-1` for no limit.
+
+## Remove
+
+`scripts/uninstall.sh` removes the Helm releases, all Confluent resources and the project `confluent`. It **destroys the Kafka data** (NFS volumes are deleted with the namespace). The cluster-scoped CRDs stay. `scripts/recreate-platform.sh` deletes the platform resources and their volumes and applies the manifest again (needed when the controller count changes).
+
+## Layout
+
+```text
+manifests/confluent-platform.yaml   KRaftController, Kafka, SchemaRegistry, ControlCenter
+manifests/connect.yaml              Connect, KafkaTopic datagen-users, Connector datagen-users
+scripts/connect.sh                  source it: gets oc logged in (bastion, kubeconfig, token, password)
+scripts/install.sh                  install by STEP
+scripts/on-bastion.sh               copy to the bastion and run in tmux
+scripts/flink-test.sh               Flink example job through the CMF REST API
+scripts/fix-topic-replication.sh    raise topics to replication factor 2
+scripts/recreate-platform.sh        recreate the platform resources (data lost)
+scripts/uninstall.sh                remove everything (data lost)
+env/cluster.env.example             access settings template
+```

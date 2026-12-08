@@ -1,0 +1,134 @@
+# Confluent Platform 8.1 with KRaft, small demo size, namespace "confluent".
+# Based on IBM-independent Confluent quickstart (confluent-kubernetes-examples/quickstart-deploy/kraft-quickstart), reduced:
+#   1 KRaft controller, 2 brokers, 2 Schema Registry, 1 Control Center (dashboard). No Connect, ksqlDB, REST Proxy (not requested, saves resources).
+# 2 brokers and 2 Schema Registry (user decision 2026-12-08): replication factor 2 with min.insync.replicas=1, so one broker can fail.
+# 1 KRaft controller: the operator REFUSES 2 ("kraft controller quorum requires 2N+1 pods or odd number of replicas"); 3 would be the
+# next valid size. The single controller is the weak spot: if it is down, the brokers stop. Confluent lists one or two brokers as
+# unsupported for production.
+# OpenShift: podSecurityContext {} lets the default SCC (restricted-v2) assign the user and group IDs
+# (Confluent "openshift-security" example, option 1). The operator is installed with podSecurity.enabled=false.
+# Images come from Docker Hub (anonymous pull, limit 100 per 6 h per source IP). The init container tag follows the CFK release (3.4.1).
+apiVersion: platform.confluent.io/v1beta1
+kind: KRaftController
+metadata:
+  name: kraftcontroller
+  namespace: confluent
+spec:
+  replicas: 1
+  dataVolumeCapacity: 5Gi
+  image:
+    application: confluentinc/cp-server:8.1.0
+    init: confluentinc/confluent-init-container:3.4.1
+  dependencies:
+    metricsClient:
+      url: http://controlcenter.confluent.svc.cluster.local:9090
+  podTemplate:
+    podSecurityContext: {}
+    resources:
+      requests: {cpu: 250m, memory: 1Gi}
+      limits: {cpu: "1", memory: 1536Mi}
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: Kafka
+metadata:
+  name: kafka
+  namespace: confluent
+spec:
+  replicas: 2
+  dataVolumeCapacity: 20Gi
+  image:
+    application: confluentinc/cp-server:8.1.0
+    init: confluentinc/confluent-init-container:3.4.1
+  dependencies:
+    kRaftController:
+      clusterRef:
+        name: kraftcontroller
+    metricsClient:
+      url: http://controlcenter.confluent.svc.cluster.local:9090
+  # One broker: every internal and default topic must use replication factor 1 and min ISR 1.
+  configOverrides:
+    server:
+      - default.replication.factor=2
+      - min.insync.replicas=1
+      - offsets.topic.replication.factor=2
+      - transaction.state.log.replication.factor=2
+      - transaction.state.log.min.isr=1
+      - confluent.license.topic.replication.factor=2
+      - confluent.metadata.topic.replication.factor=2
+      - confluent.balancer.topic.replication.factor=2
+      - confluent.cluster.link.metadata.topic.replication.factor=2
+      - confluent.durability.topic.replication.factor=2
+      - confluent.security.event.logger.exporter.kafka.topic.replicas=2
+      - confluent.metrics.reporter.topic.replicas=2
+  podTemplate:
+    podSecurityContext: {}
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {cpu: "2", memory: 3Gi}
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: SchemaRegistry
+metadata:
+  name: schemaregistry
+  namespace: confluent
+spec:
+  replicas: 2
+  image:
+    application: confluentinc/cp-schema-registry:8.1.0
+    init: confluentinc/confluent-init-container:3.4.1
+  dependencies:
+    kafka:
+      bootstrapEndpoint: kafka.confluent.svc.cluster.local:9071
+  # The _schemas topic would be created with replication factor 3 by default and fail on one broker.
+  configOverrides:
+    server:
+      - kafkastore.topic.replication.factor=2
+  podTemplate:
+    podSecurityContext: {}
+    resources:
+      requests: {cpu: 200m, memory: 512Mi}
+      limits: {cpu: "1", memory: 1Gi}
+---
+# Control Center (next generation): the Confluent dashboard. Brings its own Prometheus and Alertmanager (small PVCs).
+# Port 9021 inside the cluster; exposed by an OpenShift route (see install.sh step "routes"). No login is configured.
+apiVersion: platform.confluent.io/v1beta1
+kind: ControlCenter
+metadata:
+  name: controlcenter
+  namespace: confluent
+spec:
+  replicas: 1
+  dataVolumeCapacity: 10Gi
+  image:
+    application: confluentinc/cp-enterprise-control-center-next-gen:2.2.0
+    init: confluentinc/confluent-init-container:3.4.1
+  dependencies:
+    kafka:
+      bootstrapEndpoint: kafka.confluent.svc.cluster.local:9071
+    schemaRegistry:
+      url: http://schemaregistry.confluent.svc.cluster.local:8081
+    connect:
+      - name: connect
+        url: http://connect.confluent.svc.cluster.local:8083
+    prometheusClient:
+      url: http://controlcenter.confluent.svc.cluster.local:9090
+    alertManagerClient:
+      url: http://controlcenter.confluent.svc.cluster.local:9093
+  services:
+    prometheus:
+      image: confluentinc/cp-enterprise-prometheus:2.2.0
+      pvc:
+        dataVolumeCapacity: 10Gi
+    alertmanager:
+      image: confluentinc/cp-enterprise-alertmanager:2.2.0
+  configOverrides:
+    server:
+      - confluent.controlcenter.internal.topics.replication=2
+      - confluent.metrics.topic.replication=2
+      - confluent.monitoring.interceptor.topic.replication=2
+      - confluent.controlcenter.command.topic.replication=2
+  podTemplate:
+    podSecurityContext: {}
+    resources:
+      requests: {cpu: 500m, memory: 2Gi}
+      limits: {cpu: "2", memory: 3Gi}
