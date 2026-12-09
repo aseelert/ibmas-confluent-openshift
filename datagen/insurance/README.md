@@ -6,12 +6,12 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 
 ```
                          ┌── CronJob (every minute, loops every 10 s) ─┐
- UI / API (2 replicas) ──┤                                             ├──► PostgreSQL ──Debezium──► insurance.cdc.*
+ UI / API (2 replicas) ──┤                                             ├──► PostgreSQL ──Debezium──► insurance.bronze.*
                          └──────────── generator ──────────────────────┤                                  │
-                                                                       ├──► Kafka (ibmas_customers/policies)   Flink SQL
+                                                                       ├──► Kafka (insurance.bronze.customers_direct/policies)   Flink SQL
                                                                        └──► Oracle (optional)                  │
-                                   insurance.curated.* ◄── merge/enrich ◄─────────────────────────────────────┘
-                                   insurance.governance.violations, insurance.agg.quality-by-source
+                                   insurance.silver.* ◄── merge/enrich ◄─────────────────────────────────────┘
+                                   insurance.silver.violations, insurance.gold.quality_by_source
 ```
 
 ## Layout
@@ -21,7 +21,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 | `app/` | FastAPI app (`api.py`), generator, sinks (`sinks/postgres|kafka|oracle.py`), `validation.py`, `cli.py` |
 | `app/templates`, `app/static` | UI: Generate, Live stream, Validate pipeline, Runs; target status panel |
 | `openshift/datagen.yaml` | ConfigMap, PVC (RWX), ImageStream, Deployment (2 replicas), PDB, Service, Route, init Job, CronJob |
-| `openshift/connector.yaml` | Debezium connector `insurance-cdc-postgres` + CDC topics |
+| `openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
 | `openshift/flink-topics.yaml` | Topics for the Flink results |
 | `flink-sql/` | Curated tables, merge, governance violations, enrichment, quality aggregate |
 | `scripts/deploy.sh` | `STEP=secret|build|topics|app|connector|flink|all` |

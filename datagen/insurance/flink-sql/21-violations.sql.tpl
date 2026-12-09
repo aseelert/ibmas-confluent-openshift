@@ -1,5 +1,5 @@
 -- One row per violated rule per change event of a __SOURCE__ customer (append-only audit trail).
-INSERT INTO `insurance.governance.violations`
+INSERT INTO `insurance.silver.violations`
 SELECT 'customer', '__SOURCE__', cust_id, rule, detail, ts FROM (
   SELECT cust_id, ts, 'missingmail' AS rule, 'e-mail is missing' AS detail FROM (__BASE__) AS a WHERE email IS NULL
   UNION ALL

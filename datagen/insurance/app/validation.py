@@ -10,6 +10,7 @@ from typing import Any, Callable
 import requests
 import structlog
 
+from . import tls
 from .config import settings
 from .sinks.kafka import KafkaSink, client_config
 from .sinks.postgres import PostgresSink, connect as pg_connect
@@ -107,16 +108,16 @@ def check_schema_registry() -> list[Check]:
     if not url:
         return [_c("schema_registry", "skip", "KAFKA_SCHEMA_REGISTRY_URL not set")]
     auth = tuple(settings.schema_registry_auth.split(":", 1)) if settings.schema_registry_auth else None
-    r = requests.get(f"{url}/subjects", timeout=8, auth=auth)
+    r = tls.session().get(f"{url}/subjects", timeout=8, auth=auth)
     r.raise_for_status()
     subjects = r.json()
     out = [_c("schema_registry.reachable", "pass", f"{len(subjects)} subject(s)")]
-    mode = requests.get(f"{url}/config", timeout=8, auth=auth).json().get("compatibilityLevel", "?")
+    mode = tls.session().get(f"{url}/config", timeout=8, auth=auth).json().get("compatibilityLevel", "?")
     out.append(_c("schema_registry.compatibility", "pass" if mode != "NONE" else "warn", f"global compatibility {mode}"))
     for topic in (settings.CDC_CUSTOMER_TOPIC, settings.CDC_POLICY_TOPIC, settings.KAFKA_CUSTOMER_TOPIC, settings.KAFKA_POLICY_TOPIC):
         subj = f"{topic}-value"
         if subj in subjects:
-            v = requests.get(f"{url}/subjects/{subj}/versions/latest", timeout=8, auth=auth).json()
+            v = tls.session().get(f"{url}/subjects/{subj}/versions/latest", timeout=8, auth=auth).json()
             out.append(_c(f"schema.{subj}", "pass", f"version {v['version']}, id {v['id']}, {v.get('schemaType', 'AVRO')}"))
         else:
             out.append(_c(f"schema.{subj}", "skip", "not registered (topic unused or JSON)"))
@@ -127,7 +128,7 @@ def check_schema_registry() -> list[Check]:
 def check_connect() -> list[Check]:
     if not settings.CONNECT_URL:
         return [_c("connect", "skip", "CONNECT_URL not set")]
-    r = requests.get(f"{settings.CONNECT_URL}/connectors/{settings.CONNECTOR_NAME}/status", timeout=10)
+    r = tls.session().get(f"{settings.CONNECT_URL}/connectors/{settings.CONNECTOR_NAME}/status", timeout=10)
     if r.status_code == 404:
         return [_c("connect.connector", "fail", f"connector {settings.CONNECTOR_NAME} not found (oc apply -f openshift/connector.yaml)")]
     r.raise_for_status()
@@ -142,7 +143,7 @@ def check_connect() -> list[Check]:
 def check_flink() -> list[Check]:
     if not settings.CMF_URL:
         return [_c("flink", "skip", "CMF_URL not set")]
-    r = requests.get(f"{settings.CMF_URL}/cmf/api/v1/environments/{settings.CMF_ENVIRONMENT}/statements", timeout=15, verify=False)
+    r = tls.session().get(f"{settings.CMF_URL}/cmf/api/v1/environments/{settings.CMF_ENVIRONMENT}/statements", timeout=15, verify=False)
     r.raise_for_status()
     items = [s for s in r.json().get("items", []) if s["metadata"]["name"].startswith(settings.FLINK_STATEMENT_PREFIX)]
     if not items:

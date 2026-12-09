@@ -24,8 +24,8 @@ class Settings(BaseSettings):
     # --- Kafka (direct producer) ---
     KAFKA_ENABLED: bool = False
     KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9092"
-    KAFKA_CUSTOMER_TOPIC: str = "ibmas_customers"
-    KAFKA_POLICY_TOPIC: str = "ibmas_policies"
+    KAFKA_CUSTOMER_TOPIC: str = "insurance.bronze.customers_direct"
+    KAFKA_POLICY_TOPIC: str = "insurance.bronze.policies_direct"
     KAFKA_SECURITY_PROTOCOL: str = "PLAINTEXT"
     KAFKA_SASL_MECHANISM: Optional[str] = None
     KAFKA_SASL_USERNAME: Optional[str] = None
@@ -41,13 +41,13 @@ class Settings(BaseSettings):
     KAFKA_PARTITIONS: int = 3
     KAFKA_REPLICATION_FACTOR: int = 3        # capped to the number of brokers when topics are created
     KAFKA_MIN_ISR: int = 2                   # capped to the replication factor
-    KAFKA_CANARY_TOPIC: str = "datagen.healthcheck"
+    KAFKA_CANARY_TOPIC: str = "insurance.ops.healthcheck"
 
     # --- PostgreSQL ---
     POSTGRES_ENABLED: bool = False
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
-    POSTGRES_DB: str = "demo"
+    POSTGRES_DB: str = "ibmas"
     POSTGRES_USER: str = "datagen"
     POSTGRES_PASSWORD: Optional[str] = None
     POSTGRES_SCHEMA: str = "insurance"
@@ -73,16 +73,16 @@ class Settings(BaseSettings):
 
     # --- end-to-end validation (Connect, Flink, topics written by Debezium and Flink) ---
     CONNECT_URL: Optional[str] = None
-    CONNECTOR_NAME: str = "insurance-cdc-postgres"
+    CONNECTOR_NAME: str = "cfk-connect-insurance-postgres"
     CMF_URL: Optional[str] = None
     CMF_ENVIRONMENT: str = "retail-demo"
     FLINK_STATEMENT_PREFIX: str = "insurance-"
-    CDC_CUSTOMER_TOPIC: str = "insurance.cdc.customers"
-    CDC_POLICY_TOPIC: str = "insurance.cdc.policies"
-    CURATED_CUSTOMER_TOPIC: str = "insurance.curated.customers"
-    CURATED_POLICY_TOPIC: str = "insurance.curated.policies-enriched"
-    GOVERNANCE_TOPIC: str = "insurance.governance.violations"
-    AGGREGATE_TOPIC: str = "insurance.agg.quality-by-source"
+    CDC_CUSTOMER_TOPIC: str = "insurance.bronze.customers"
+    CDC_POLICY_TOPIC: str = "insurance.bronze.policies"
+    CURATED_CUSTOMER_TOPIC: str = "insurance.silver.customers"
+    CURATED_POLICY_TOPIC: str = "insurance.silver.policies_enriched"
+    GOVERNANCE_TOPIC: str = "insurance.silver.violations"
+    AGGREGATE_TOPIC: str = "insurance.gold.quality_by_source"
 
     # --- streaming (CronJob) ---
     STREAM_SINKS: str = "postgres"           # comma separated: postgres,kafka,oracle

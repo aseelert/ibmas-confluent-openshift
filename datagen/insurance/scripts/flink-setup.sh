@@ -2,7 +2,7 @@
 # Create the insurance Flink SQL pipeline in CMF: sink tables, then the streaming statements.
 #   scripts/flink-setup.sh            apply what does not exist yet
 #   scripts/flink-setup.sh --recreate stop and delete the insurance-* statements first (needed after changing the SQL)
-#   scripts/flink-setup.sh --kafka    also merge the direct Kafka feed (ibmas_customers) - only when the generator sends to Kafka as Avro
+#   scripts/flink-setup.sh --kafka    also merge the direct Kafka feed (insurance.bronze.customers_direct) - only when the generator sends to Kafka as Avro
 # Reuses the platform scripts: ../../../scripts/cmf-api.sh (route + REST), same environment retail-demo, catalog, database and compute pool.
 set -euo pipefail
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); ROOT=$(cd "$D/../.." && pwd)

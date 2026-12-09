@@ -1,5 +1,5 @@
 -- Policies enriched with the governance state of their customer. Left join: a policy whose customer is unknown stays visible (orphan).
-CREATE TABLE IF NOT EXISTS `insurance.curated.policies-enriched` (
+CREATE TABLE IF NOT EXISTS `insurance.silver.policies_enriched` (
   `contract_id` BIGINT,
   `cust_id` BIGINT,
   `policy_type` STRING,

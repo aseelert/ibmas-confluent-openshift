@@ -1,36 +1,36 @@
 # Output topics of the Flink SQL statements, created up front with replication factor 3 (a Flink CREATE TABLE would create RF 1 topics).
-# Direct-Kafka input topics (ibmas_customers / ibmas_policies, written by the generator's Kafka sink) are created here too.
+# Direct-Kafka input topics (insurance.bronze.customers_direct / insurance.bronze.policies_direct, written by the generator's Kafka sink) are created here too.
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: ibmas-customers, namespace: confluent}
-spec: {name: ibmas_customers, replicas: 3, partitionCount: 3, configs: {retention.ms: "604800000", min.insync.replicas: "2"}}
+metadata: {name: insurance-bronze-customers-direct, namespace: confluent}
+spec: {name: insurance.bronze.customers_direct, replicas: 3, partitionCount: 3, configs: {retention.ms: "345600000", min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: ibmas-policies, namespace: confluent}
-spec: {name: ibmas_policies, replicas: 3, partitionCount: 3, configs: {retention.ms: "604800000", min.insync.replicas: "2"}}
+metadata: {name: insurance-bronze-policies-direct, namespace: confluent}
+spec: {name: insurance.bronze.policies_direct, replicas: 3, partitionCount: 3, configs: {retention.ms: "345600000", min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: insurance-curated-customers, namespace: confluent}
-spec: {name: insurance.curated.customers, replicas: 3, partitionCount: 3, configs: {cleanup.policy: compact, min.insync.replicas: "2"}}
+metadata: {name: insurance-silver-customers, namespace: confluent}
+spec: {name: insurance.silver.customers, replicas: 3, partitionCount: 3, configs: {cleanup.policy: compact, min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: insurance-curated-policies, namespace: confluent}
-spec: {name: insurance.curated.policies-enriched, replicas: 3, partitionCount: 3, configs: {cleanup.policy: compact, min.insync.replicas: "2"}}
+metadata: {name: insurance-silver-policies-enriched, namespace: confluent}
+spec: {name: insurance.silver.policies_enriched, replicas: 3, partitionCount: 3, configs: {cleanup.policy: compact, min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: insurance-governance-violations, namespace: confluent}
-spec: {name: insurance.governance.violations, replicas: 3, partitionCount: 3, configs: {retention.ms: "604800000", min.insync.replicas: "2"}}
+metadata: {name: insurance-silver-violations, namespace: confluent}
+spec: {name: insurance.silver.violations, replicas: 3, partitionCount: 3, configs: {retention.ms: "345600000", min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: insurance-agg-quality, namespace: confluent}
-spec: {name: insurance.agg.quality-by-source, replicas: 3, partitionCount: 3, configs: {cleanup.policy: compact, min.insync.replicas: "2"}}
+metadata: {name: insurance-gold-quality-by-source, namespace: confluent}
+spec: {name: insurance.gold.quality_by_source, replicas: 3, partitionCount: 3, configs: {cleanup.policy: compact, min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: datagen-healthcheck, namespace: confluent}
-spec: {name: datagen.healthcheck, replicas: 3, partitionCount: 1, configs: {retention.ms: "3600000", min.insync.replicas: "2"}}
+metadata: {name: insurance-ops-healthcheck, namespace: confluent}
+spec: {name: insurance.ops.healthcheck, replicas: 3, partitionCount: 1, configs: {retention.ms: "3600000", min.insync.replicas: "2"}}

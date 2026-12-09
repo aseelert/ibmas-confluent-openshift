@@ -36,10 +36,10 @@ if want app; then
 fi
 
 if want connector; then
-  step "5 Debezium connector insurance-cdc-postgres (needs Connect RUNNING and init Job done)"
+  step "5 Debezium connector cfk-connect-insurance-postgres (needs Connect RUNNING and init Job done)"
   oc apply -f "$D/openshift/connector.yaml"
   for i in $(seq 1 30); do
-    st=$(oc exec -n $NS connect-0 -c connect -- curl -s -m 8 http://localhost:8083/connectors/insurance-cdc-postgres/status 2>/dev/null || true)
+    st=$(oc exec -n $NS connect-0 -c connect -- curl -sk -m 8 https://localhost:8083/connectors/cfk-connect-insurance-postgres/status 2>/dev/null || true)
     echo "$st" | grep -q '"tasks":\[{[^]]*"state":"RUNNING"' && break; sleep 10
   done
   echo "$st"

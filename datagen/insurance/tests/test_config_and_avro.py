@@ -8,7 +8,7 @@ from app.records import customer_record, policy_record
 
 
 def test_topic_names_with_dots_and_hyphens_are_valid():
-    # the original validator rejected these although the platform uses them (retail.cdc.orders)
+    # the original validator rejected these although the platform uses them (retail.bronze.orders)
     assert Settings(KAFKA_CUSTOMER_TOPIC="insurance.cdc-customers_v1").KAFKA_CUSTOMER_TOPIC == "insurance.cdc-customers_v1"
 
 

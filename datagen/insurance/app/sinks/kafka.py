@@ -18,6 +18,7 @@ import structlog
 from confluent_kafka import Consumer, KafkaException, Producer
 from confluent_kafka.admin import AdminClient, ConfigResource, NewTopic
 
+from .. import tls
 from ..config import settings
 from .base import WriteResult
 
@@ -55,8 +56,11 @@ def client_config(client_id: str) -> dict[str, Any]:
 
 
 def schema_registry_client():
+    tls.install()
     from confluent_kafka.schema_registry import SchemaRegistryClient
     conf = {"url": settings.KAFKA_SCHEMA_REGISTRY_URL}
+    if settings.KAFKA_SSL_CA_LOCATION:
+        conf["ssl.ca.location"] = settings.KAFKA_SSL_CA_LOCATION
     if settings.schema_registry_auth:
         conf["basic.auth.user.info"] = settings.schema_registry_auth
     return SchemaRegistryClient(conf)

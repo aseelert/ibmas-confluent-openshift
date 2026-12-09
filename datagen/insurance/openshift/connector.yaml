@@ -1,20 +1,20 @@
 # Debezium PostgreSQL CDC for the insurance tables -> Kafka (Avro, Schema Registry), applied by scripts/deploy.sh.
 # Reads the publication dbz_insurance that `app.cli init-db` creates, so the debezium role needs no table ownership.
 # Credentials: the existing debezium role from Secret pg-credentials (pg.properties), already mounted into Connect by connect.yaml,
-#   so Connect does not restart. Topics: insurance.cdc.customers / insurance.cdc.policies.
+#   so Connect does not restart. Topics: insurance.bronze.customers / insurance.bronze.policies.
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: insurance.cdc.customers, namespace: confluent}
-spec: {replicas: 3, partitionCount: 3, configs: {retention.ms: "604800000", min.insync.replicas: "2"}}
+metadata: {name: insurance.bronze.customers, namespace: confluent}
+spec: {replicas: 3, partitionCount: 3, configs: {retention.ms: "345600000", min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: insurance.cdc.policies, namespace: confluent}
-spec: {replicas: 3, partitionCount: 3, configs: {retention.ms: "604800000", min.insync.replicas: "2"}}
+metadata: {name: insurance.bronze.policies, namespace: confluent}
+spec: {replicas: 3, partitionCount: 3, configs: {retention.ms: "345600000", min.insync.replicas: "2"}}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: Connector
-metadata: {name: insurance-cdc-postgres, namespace: confluent}
+metadata: {name: cfk-connect-insurance-postgres, namespace: confluent}
 spec:
   class: io.debezium.connector.postgresql.PostgresConnector
   taskMax: 1
@@ -24,13 +24,13 @@ spec:
     database.port: "5432"
     database.user: "${file:/mnt/secrets/pg-credentials/pg.properties:username}"
     database.password: "${file:/mnt/secrets/pg-credentials/pg.properties:password}"
-    database.dbname: demo
+    database.dbname: ibmas
     topic.prefix: ins
-    # Debezium names topics <prefix>.<schema>.<table>; the router renames ins.insurance.customers to insurance.cdc.customers.
+    # Debezium names topics <prefix>.<schema>.<table>; the router renames ins.insurance.customers to insurance.bronze.customers.
     transforms: route
     transforms.route.type: org.apache.kafka.connect.transforms.RegexRouter
     transforms.route.regex: ins\.insurance\.(.*)
-    transforms.route.replacement: insurance.cdc.$1
+    transforms.route.replacement: insurance.bronze.$1
     table.include.list: insurance.customers,insurance.policies
     plugin.name: pgoutput
     slot.name: debezium_insurance
@@ -45,6 +45,10 @@ spec:
     topic.creation.default.partitions: "3"
     heartbeat.interval.ms: "10000"
     key.converter: io.confluent.connect.avro.AvroConverter
-    key.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
+    key.converter.schema.registry.url: https://schemaregistry.confluent.svc.cluster.local:8081
+    key.converter.schema.registry.ssl.truststore.location: /mnt/sslcerts/truststore.jks
+    key.converter.schema.registry.ssl.truststore.password: "${file:/mnt/sslcerts/jksPassword.txt:jksPassword}"
     value.converter: io.confluent.connect.avro.AvroConverter
-    value.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
+    value.converter.schema.registry.url: https://schemaregistry.confluent.svc.cluster.local:8081
+    value.converter.schema.registry.ssl.truststore.location: /mnt/sslcerts/truststore.jks
+    value.converter.schema.registry.ssl.truststore.password: "${file:/mnt/sslcerts/jksPassword.txt:jksPassword}"

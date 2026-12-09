@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS `insurance.agg.quality-by-source` (
+CREATE TABLE IF NOT EXISTS `insurance.gold.quality_by_source` (
   `source_system` STRING,
   `customers` BIGINT,
   `compliant` BIGINT,
