@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Create a CMF environment "env1" in namespace confluent and deploy the Flink example job StateMachineExample (stateless).
+# Create a CMF environment "retail-demo" in namespace confluent and deploy the Flink example job StateMachineExample (stateless).
 # Uses the CMF REST API through the OpenShift route (no Confluent CLI needed). 
 set -euo pipefail
 NS=confluent
@@ -14,9 +14,9 @@ fi
 api() { local m=$1 p=$2 b=${3:-}
         if [ -n "$b" ]; then curl -sk -m 30 -X "$m" -H 'Content-Type: application/json' -d "$b" -w '\nHTTP %{http_code}\n' "${RES[@]}" "https://$HOST$p"
         else curl -sk -m 30 -X "$m" -w '\nHTTP %{http_code}\n' "${RES[@]}" "https://$HOST$p"; fi; }
-echo "== environment"; api POST /cmf/api/v1/environments '{"name":"env1","kubernetesNamespace":"confluent"}'
+echo "== environment"; api POST /cmf/api/v1/environments '{"name":"retail-demo","kubernetesNamespace":"confluent"}'
 echo "== application"
-api POST /cmf/api/v1/environments/env1/applications "{
+api POST /cmf/api/v1/environments/retail-demo/applications "{
  \"apiVersion\":\"cmf.confluent.io/v1\",\"kind\":\"FlinkApplication\",\"metadata\":{\"name\":\"basic-example\"},
  \"spec\":{\"flinkVersion\":\"v2_0\",\"image\":\"$IMG\",\"serviceAccount\":\"flink\",
   \"flinkConfiguration\":{\"taskmanager.numberOfTaskSlots\":\"2\"},

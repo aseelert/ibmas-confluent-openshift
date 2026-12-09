@@ -193,11 +193,11 @@ EOH
       done < "$T/conn.tsv"
     else ui_dim "  no connectors"; fi
   fi
-  ui_title "Flink SQL statements (CMF env1)"
+  ui_title "Flink SQL statements (CMF retail-demo)"
   if ! grep -q "^cmf$_TAB" "$T/routes.tsv" 2>/dev/null; then ui_dim "  CMF route not found"
   elif ! _json_ok; then ui_warn "neither jq nor python3 found, cannot parse statements"
   else
-    bash "$_ST_ROOT/scripts/cmf-api.sh" GET /environments/env1/statements 2>/dev/null | sed '$d' > "$T/stmt.json" || true
+    bash "$_ST_ROOT/scripts/cmf-api.sh" GET /environments/retail-demo/statements 2>/dev/null | sed '$d' > "$T/stmt.json" || true
     _json_stmt < "$T/stmt.json" > "$T/stmt.tsv" 2>/dev/null
     if [ -s "$T/stmt.tsv" ]; then
       tbl_head "40 12 60" STATEMENT PHASE DETAIL

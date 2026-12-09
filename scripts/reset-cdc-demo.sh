@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Remove the CDC demo data so it can be created again from scratch (needed after PostgreSQL is replaced, because the replication slot is gone).
-# DELETES: the two Flink statements and their Flink clusters, the topics orders_flat, sales_by_country, pg.public.*, their schemas,
+# DELETES: the two Flink statements and their Flink clusters, the topics retail.curated.orders-flat, retail.agg.sales-by-country, retail.cdc.*, their schemas,
 # the Debezium connector, the PostgreSQL deployment, generator, setup job and data volume.
 # KEEPS: Kafka, Schema Registry, Connect, Control Center, CMF, the catalog, database and compute pool, the Datagen connector and its topic.
 # Rebuild with:  STEP=postgres bash scripts/install.sh; STEP=cdc bash scripts/install.sh; STEP=flinksql bash scripts/install.sh
@@ -10,13 +10,13 @@ D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 NS=confluent
 api() { bash "$D/scripts/cmf-api.sh" "$@" | tail -1; }
 echo "== Flink statements"
-for s in sales-by-country-job orders-flat-job create-sales-by-country create-orders-flat; do echo "$s: $(api DELETE /environments/env1/statements/$s)"; done
+for s in retail-sales-by-country retail-orders-flat retail-create-sales-by-country retail-create-orders-flat; do echo "$s: $(api DELETE /environments/retail-demo/statements/$s)"; done
 echo "== Debezium connector and topics"
 # The Debezium offset (LSN) lives in Connect's offsets topic and survives deleting the Connector; a new PostgreSQL would fail with
 # "no longer available on the server". Stop the connector and clear its offsets first (the Connect image has Python, not curl).
 oc exec -i -n $NS connect-0 -c connect -- python3 - <<'PY' 2>&1 | tail -3
 import urllib.request, urllib.error, time
-B = "http://localhost:8083/connectors/postgres-cdc"
+B = "http://localhost:8083/connectors/retail-cdc-postgres"
 def call(m, p=""):
     try:
         return urllib.request.urlopen(urllib.request.Request(B + p, method=m)).status
@@ -24,10 +24,10 @@ def call(m, p=""):
         return e.code
 print("stop", call("PUT", "/stop")); time.sleep(10); print("delete offsets", call("DELETE", "/offsets"))
 PY
-oc delete connectors.platform.confluent.io postgres-cdc -n $NS --ignore-not-found --wait=true --timeout=120s
-oc delete kafkatopics.platform.confluent.io pg.public.customers pg.public.orders -n $NS --ignore-not-found --wait=true --timeout=120s
-oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic orders_flat 2>&1 | tail -1
-oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic sales_by_country 2>&1 | tail -1
+oc delete connectors.platform.confluent.io retail-cdc-postgres -n $NS --ignore-not-found --wait=true --timeout=120s
+oc delete kafkatopics.platform.confluent.io retail.cdc.customers retail.cdc.orders -n $NS --ignore-not-found --wait=true --timeout=120s
+oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic retail.curated.orders-flat 2>&1 | tail -1
+oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic retail.agg.sales-by-country 2>&1 | tail -1
 echo "== Schema Registry subjects (soft then hard delete)"
 # The Schema Registry image has no curl, the Connect image has Python.
 sr_delete() {
@@ -40,7 +40,7 @@ except urllib.error.HTTPError as e:
     print(sys.argv[1], e.code)
 ' "$1"
 }
-for sub in orders_flat-value sales_by_country-key sales_by_country-value pg.public.customers-key pg.public.customers-value pg.public.orders-key pg.public.orders-value; do
+for sub in retail.curated.orders-flat-value retail.agg.sales-by-country-key retail.agg.sales-by-country-value retail.cdc.customers-key retail.cdc.customers-value retail.cdc.orders-key retail.cdc.orders-value; do
   sr_delete "$sub"; sr_delete "$sub?permanent=true"
 done
 echo "== PostgreSQL"

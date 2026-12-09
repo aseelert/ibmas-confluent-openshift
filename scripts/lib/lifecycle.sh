@@ -50,19 +50,19 @@ del_flinksql() {
   ui_info "Flink SQL: statements, compute pool, database, catalog, environment, topics"
   if [ "${DRY_RUN:-0}" != 1 ] && ! oc get route cmf -n "$NS" >/dev/null 2>&1; then ui_warn "CMF route not found, skipping the CMF API part"; else
     local s
-    for s in sales-by-country-job orders-flat-job create-sales-by-country create-orders-flat; do soft bash "$ROOT/scripts/cmf-api.sh" DELETE "/environments/env1/statements/$s"; done
-    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /environments/env1/compute-pools/pool
-    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /catalogs/kafka/kafka-cat/databases/kafka-db
-    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /catalogs/kafka/kafka-cat
-    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /environments/env1
+    for s in retail-sales-by-country retail-orders-flat retail-create-sales-by-country retail-create-orders-flat; do soft bash "$ROOT/scripts/cmf-api.sh" DELETE "/environments/retail-demo/statements/$s"; done
+    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /environments/retail-demo/compute-pools/retail-sql-pool
+    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /catalogs/kafka/retail-catalog/databases/retail
+    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /catalogs/kafka/retail-catalog
+    soft bash "$ROOT/scripts/cmf-api.sh" DELETE /environments/retail-demo
   fi
   purge flinkdeployments.flink.apache.org 300
   if [ "${DRY_RUN:-0}" = 1 ] || oc get pod kafka-0 -n "$NS" >/dev/null 2>&1; then
     local t
-    for t in orders_flat sales_by_country; do
+    for t in retail.curated.orders-flat retail.agg.sales-by-country; do
       soft oc exec -n "$NS" kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic "$t"
     done
-    sr_subjects orders_flat-value sales_by_country-value
+    sr_subjects retail.curated.orders-flat-value retail.agg.sales-by-country-value
   fi
 }
 sr_subjects() { # soft then hard delete of Schema Registry subjects
@@ -81,7 +81,7 @@ del_flink() {
 }
 del_cdc() {
   soft oc delete -f "$ROOT/manifests/postgres-cdc.yaml" --ignore-not-found --wait=true --timeout=120s
-  sr_subjects pg.public.customers-key pg.public.customers-value pg.public.orders-key pg.public.orders-value
+  sr_subjects retail.cdc.customers-key retail.cdc.customers-value retail.cdc.orders-key retail.cdc.orders-value
 }
 del_connect() { soft oc delete -f "$ROOT/manifests/connect.yaml" --ignore-not-found --wait=true --timeout=300s; }
 del_postgres() {

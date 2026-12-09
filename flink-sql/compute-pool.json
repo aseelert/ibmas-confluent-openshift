@@ -1,13 +1,13 @@
 {
   "apiVersion": "cmf.confluent.io/v1",
   "kind": "ComputePool",
-  "metadata": {"name": "pool"},
+  "metadata": {"name": "retail-sql-pool"},
   "spec": {
     "type": "DEDICATED",
     "clusterSpec": {
       "flinkVersion": "v2_3",
       "image": "confluentinc/cp-flink-sql:2.3-cmf2.5-cp2",
-      "flinkConfiguration": {"execution.checkpointing.interval": "10s", "taskmanager.numberOfTaskSlots": "2"},
+      "flinkConfiguration": {"execution.checkpointing.interval": "60s", "taskmanager.numberOfTaskSlots": "2"},
       "taskManager": {"resource": {"cpu": 1.0, "memory": "1536m"}},
       "jobManager": {"resource": {"cpu": 0.5, "memory": "1024m"}}
     }

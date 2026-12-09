@@ -64,7 +64,7 @@ spec:
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
 metadata:
-  name: datagen-users
+  name: retail.demo.users
   namespace: confluent
 spec:
   replicas: 3
@@ -76,7 +76,7 @@ spec:
 apiVersion: platform.confluent.io/v1beta1
 kind: Connector
 metadata:
-  name: datagen-users
+  name: retail-datagen-users
   namespace: confluent
 spec:
   class: io.confluent.kafka.connect.datagen.DatagenConnector
@@ -84,7 +84,7 @@ spec:
   connectClusterRef:
     name: connect
   configs:
-    kafka.topic: datagen-users
+    kafka.topic: retail.demo.users
     quickstart: users
     max.interval: "1000"
     iterations: "100000"

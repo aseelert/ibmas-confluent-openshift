@@ -3,6 +3,7 @@
 # Replication: default RF 3, min.insync.replicas 2, unclean leader election off, all internal topics RF 3.
 # APPLYING THIS TO A LIVE 1-controller / 2-broker CLUSTER IS NOT A ROLLING CHANGE: the KRaft quorum cannot grow from 1 to 3 and the
 #   old topics have RF 2. Run scripts/recreate-platform.sh (delete + apply; destroys Kafka data), do not just `oc apply`.
+# QoS: controllers and brokers have requests = limits with whole CPUs (Guaranteed QoS, no CFS throttling surprises, last to be evicted).
 # Placement: spec.oneReplicaPerNode: true (hard pod anti-affinity per component). Needs at least 3 schedulable workers.
 # Heap (configOverrides.jvm): CFK default is 50% of requests.memory for brokers, 80% for controllers, 100% for Connect/SR/C3.
 #   Brokers here get -Xms1g -Xmx1g because the pod is tiny (3Gi request, the rest is page cache). PRODUCTION uses -Xms6g -Xmx6g
@@ -39,7 +40,7 @@ spec:
   podTemplate:
     podSecurityContext: {}
     resources:
-      requests: {cpu: 500m, memory: 1536Mi}
+      requests: {cpu: "1", memory: 2Gi}
       limits: {cpu: "1", memory: 2Gi}
 ---
 apiVersion: platform.confluent.io/v1beta1
@@ -83,7 +84,7 @@ spec:
   podTemplate:
     podSecurityContext: {}
     resources:
-      requests: {cpu: "1", memory: 3Gi}
+      requests: {cpu: "2", memory: 4Gi}
       limits: {cpu: "2", memory: 4Gi}
 ---
 apiVersion: platform.confluent.io/v1beta1

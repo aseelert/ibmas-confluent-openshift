@@ -58,7 +58,7 @@ if [ "$STEP" = all ] || [ "$STEP" = cdc ]; then
   step "2c Debezium PostgreSQL CDC connector and its topics"
   oc apply -f "$DIR/manifests/postgres-cdc.yaml"
   for i in $(seq 1 30); do
-    st=$(oc exec -n $NS connect-0 -c connect -- curl -s -m 8 http://localhost:8083/connectors/postgres-cdc/status 2>/dev/null || true)
+    st=$(oc exec -n $NS connect-0 -c connect -- curl -s -m 8 http://localhost:8083/connectors/retail-cdc-postgres/status 2>/dev/null || true)
     echo "$st" | grep -q '"tasks":\[{[^]]*"state":"RUNNING"' && break; sleep 10
   done
   echo "$st"

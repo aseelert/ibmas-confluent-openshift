@@ -404,7 +404,7 @@ _h_endoff() {
 
 chk_freshness() {
   _h_sec "End-to-end freshness"; _h_ocok || return 0
-  local wait=${HEALTH_FRESH_WAIT:-60} topics=${HEALTH_FRESH_TOPICS:-"pg.public.orders orders_flat"} t a0 a1 start now el done_
+  local wait=${HEALTH_FRESH_WAIT:-60} topics=${HEALTH_FRESH_TOPICS:-"retail.cdc.orders retail.curated.orders-flat"} t a0 a1 start now el done_
   local names=() base=() i=0 st=()
   for t in $topics; do
     a0=$(_h_endoff "$t")
