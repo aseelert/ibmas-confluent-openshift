@@ -31,6 +31,7 @@ class Settings(BaseSettings):
     KAFKA_SASL_USERNAME: Optional[str] = None
     KAFKA_SASL_PASSWORD: Optional[str] = None
     KAFKA_SSL_CA_LOCATION: Optional[str] = None
+    KAFKA_SASL_CREDENTIALS_FILE: Optional[str] = None   # CFK style file with username=... / password=... lines (secret key plain.txt)
     KAFKA_MESSAGE_FORMAT: str = "json"
     KAFKA_SCHEMA_REGISTRY_URL: Optional[str] = None
     KAFKA_SCHEMA_REGISTRY_API_KEY: Optional[str] = None
@@ -47,12 +48,13 @@ class Settings(BaseSettings):
     POSTGRES_ENABLED: bool = False
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
-    POSTGRES_DB: str = "ibmas"
+    POSTGRES_DB: str = "insurance"
     POSTGRES_USER: str = "datagen"
     POSTGRES_PASSWORD: Optional[str] = None
     POSTGRES_SCHEMA: str = "insurance"
     POSTGRES_SSLMODE: str = "prefer"
     POSTGRES_CONNECT_TIMEOUT: int = 5
+    POSTGRES_ADMIN_DB: str = "postgres"      # init-db connects here first to CREATE DATABASE POSTGRES_DB
     POSTGRES_ADMIN_USER: str = "postgres"    # only used by `python -m app.cli init-db`
     POSTGRES_ADMIN_PASSWORD: Optional[str] = None
     POSTGRES_SOURCE_SYSTEM: str = "postgres"
@@ -128,6 +130,15 @@ class Settings(BaseSettings):
         if not IDENT_RE.match(v):
             raise ValueError(f"{v!r} is not a safe SQL identifier (letters, digits, '_', max 30)")
         return v
+
+    @model_validator(mode="after")
+    def _sasl_file(self):
+        import os
+        f = self.KAFKA_SASL_CREDENTIALS_FILE
+        if f and os.path.exists(f) and not (self.KAFKA_SASL_USERNAME and self.KAFKA_SASL_PASSWORD):
+            kv = dict(l.rstrip("\n").split("=", 1) for l in open(f) if "=" in l)
+            self.KAFKA_SASL_USERNAME, self.KAFKA_SASL_PASSWORD = kv.get("username"), kv.get("password")
+        return self
 
     @model_validator(mode="after")
     def _cross(self):

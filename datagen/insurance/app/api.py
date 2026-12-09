@@ -1,6 +1,6 @@
 import asyncio
 from pathlib import Path
-from typing import Optional
+from typing import Literal, Optional
 
 import structlog
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -64,7 +64,7 @@ class SendRequest(BaseModel):
 
 
 class StreamRequest(BaseModel):
-    sinks: Optional[list[str]] = None
+    sinks: Optional[list[Literal["postgres", "kafka", "oracle"]]] = Field(default=None, min_length=1)
     customers: Optional[int] = Field(default=None, ge=0, le=5000)
     updates: Optional[int] = Field(default=None, ge=0, le=5000)
 
@@ -206,8 +206,11 @@ async def stream_run(req: StreamRequest = StreamRequest()):
 @app.get("/api/validate")
 async def validate(canary: bool = True, scope: Optional[str] = None):
     loop = asyncio.get_running_loop()
-    sc = set(scope.split(",")) if scope else None
-    return await loop.run_in_executor(None, lambda: validation.run_all(canary, sc))
+    sc = {name.strip() for name in scope.split(",")} if scope is not None else None
+    try:
+        return await loop.run_in_executor(None, lambda: validation.run_all(canary, sc))
+    except ValueError as error:
+        raise HTTPException(422, str(error)) from error
 
 
 @app.get("/api/runs")

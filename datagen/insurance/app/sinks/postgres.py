@@ -43,16 +43,16 @@ ALTER TABLE {schema}.policies REPLICA IDENTITY FULL;
 """
 
 
-def conninfo(admin: bool = False) -> dict[str, Any]:
-    return dict(host=settings.POSTGRES_HOST, port=settings.POSTGRES_PORT, dbname=settings.POSTGRES_DB,
+def conninfo(admin: bool = False, dbname: str | None = None) -> dict[str, Any]:
+    return dict(host=settings.POSTGRES_HOST, port=settings.POSTGRES_PORT, dbname=dbname or settings.POSTGRES_DB,
                 user=settings.POSTGRES_ADMIN_USER if admin else settings.POSTGRES_USER,
                 password=settings.POSTGRES_ADMIN_PASSWORD if admin else settings.POSTGRES_PASSWORD,
                 sslmode=settings.POSTGRES_SSLMODE, connect_timeout=settings.POSTGRES_CONNECT_TIMEOUT,
                 application_name=f"datagen-{settings.POD_NAME}")
 
 
-def connect(admin: bool = False) -> psycopg.Connection:
-    return psycopg.connect(**conninfo(admin))
+def connect(admin: bool = False, dbname: str | None = None, autocommit: bool = False) -> psycopg.Connection:
+    return psycopg.connect(**conninfo(admin, dbname), autocommit=autocommit)
 
 
 def schema_ident() -> sql.Identifier:

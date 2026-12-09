@@ -6,7 +6,7 @@ Everything is declarative: the Confluent for Kubernetes (CFK) operator watches c
 
 ## What gets installed
 
-Versions are the target of the 2026-12-09 upgrade (CP 8.4.1). Tags were checked on Docker Hub, the Confluent Helm index and docs.confluent.io on 2026-12-09; the cluster itself has not been upgraded or re-read yet.
+These are the version pins for this checkout. Run `scripts/cfctl versions` to compare them with the current cluster.
 
 | Service | Version | Image or chart | Managed by |
 |---|---|---|---|
@@ -29,7 +29,7 @@ Versions are the target of the 2026-12-09 upgrade (CP 8.4.1). Tags were checked 
 
 **Do we use CFK?** Yes. The CFK operator creates and manages the Confluent Platform parts (KRaft, Kafka, Schema Registry, Control Center, Connect, connectors, topics) from the custom resources in `manifests/`. Flink is not part of CFK: the Flink operator and CMF are installed with Helm, and CMF runs the Flink jobs and SQL statements through its REST API (`flink-sql/`). PostgreSQL and the generator are plain Kubernetes manifests. CFK is `namespaced=true`, so it only manages the project `confluent`.
 
-Trial layout (docs/SIZING.md): 3 KRaft controllers, 3 brokers, 2 Schema Registry, 2 Connect workers, RF 3, min ISR 2, one pod per node. Applies after `scripts/recreate-platform.sh` (the live cluster may still be 1 controller / 2 brokers).
+The trial layout uses 3 KRaft controllers, 3 brokers, 2 Schema Registry replicas and 2 Connect workers. Kafka defaults to replication factor 3 and minimum ISR 2. See [sizing](docs/SIZING.md).
 
 Images come from Docker Hub (anonymous pull limit: 100 per 6 hours per IP). cert-manager must already exist on the cluster (the Flink operator needs its CRDs); it is not installed here.
 
@@ -203,7 +203,7 @@ bash scripts/cmf-api.sh POST /catalogs/kafka/retail-catalog/databases flink-sql/
 bash scripts/cmf-api.sh POST /environments/retail-demo/compute-pools flink-sql/compute-pool.json
 ```
 
-`STEP=flinksql bash scripts/install.sh` does all of this in order and can be run again; the commands below are the manual way. The Debezium topics show up as tables `retail.bronze.orders` and `retail.bronze.customers` (columns `before`, `after`, `source`, `op`, `ts_ms`). `scripts/flink-sql.sh <name> <file.sql>` submits a statement and waits for its phase.
+`STEP=flinksql bash scripts/install.sh` creates the CMF resources in order and waits for the statements. The Debezium topics show up as tables `retail.bronze.orders` and `retail.bronze.customers` with `before`, `after`, `source`, `op`, and `ts_ms` columns. `scripts/flink-sql.sh <name> <file.sql>` submits a statement and exits with an error if it fails or times out.
 
 | Statement | What it does | Output topic |
 |---|---|---|

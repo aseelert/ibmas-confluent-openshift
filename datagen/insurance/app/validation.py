@@ -203,10 +203,13 @@ def reconcile(kafka: KafkaSink | None = None) -> list[Check]:
 
 
 def run_all(canary: bool = True, scope: set[str] | None = None) -> dict[str, Any]:
-    scope = scope or {"postgres", "kafka", "schema_registry", "connect", "flink", "reconcile"}
     kafka = KafkaSink()
     steps = {"postgres": check_postgres, "kafka": lambda: check_kafka(kafka, canary), "schema_registry": check_schema_registry,
              "connect": check_connect, "flink": check_flink, "reconcile": lambda: reconcile(kafka)}
+    if scope is None:
+        scope = set(steps)
+    elif not scope or scope - steps.keys():
+        raise ValueError(f"Unknown validation scope. Choose from {', '.join(steps)}.")
     checks: list[Check] = []
     t0 = time.time()
     for name, fn in steps.items():
@@ -215,4 +218,5 @@ def run_all(canary: bool = True, scope: set[str] | None = None) -> dict[str, Any
                 c["group"] = name
                 checks.append(c)
     counts = {k: sum(1 for c in checks if c["status"] == k) for k in ("pass", "warn", "fail", "skip")}
-    return {"ok": counts["fail"] == 0, "counts": counts, "checks": checks, "duration_ms": int((time.time() - t0) * 1000), "pod": settings.POD_NAME}
+    return {"ok": counts["pass"] > 0 and counts["fail"] == 0, "counts": counts, "checks": checks,
+            "duration_ms": int((time.time() - t0) * 1000), "pod": settings.POD_NAME}

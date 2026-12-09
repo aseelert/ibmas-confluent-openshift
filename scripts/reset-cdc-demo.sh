@@ -13,8 +13,15 @@ case "${1:-}" in
   *) echo "usage: $0 [--yes]" >&2; exit 2;;
 esac
 
-# Check the shared database before changing any pipeline state.
-oc exec -n "$NS" deploy/postgres -c postgres -- pg_isready -h 127.0.0.1
+retail_sql() {
+  oc exec -i -n "$NS" deploy/postgres -c postgres -- sh -ec '
+    export PGPASSWORD="$POSTGRESQL_ADMIN_PASSWORD"
+    exec psql -h 127.0.0.1 -U postgres -d retail -v ON_ERROR_STOP=1 "$@"
+  ' sh "$@"
+}
+
+# Verify the retail login before changing pipeline state.
+retail_sql -c 'SELECT 1' </dev/null >/dev/null
 del_flinksql
 
 connector=cfk-connect-retail-postgres
@@ -59,10 +66,7 @@ PY
 del_cdc
 oc delete deploy postgres-generator -n "$NS" --ignore-not-found --wait=true --timeout=120s
 oc delete job postgres-setup -n "$NS" --ignore-not-found --wait=true --timeout=60s
-oc exec -i -n "$NS" deploy/postgres -c postgres -- sh -ec '
-  export PGPASSWORD="$POSTGRESQL_ADMIN_PASSWORD"
-  exec psql -h 127.0.0.1 -U postgres -d retail -v ON_ERROR_STOP=1
-' <<'SQL'
+retail_sql <<'SQL'
 SELECT pg_drop_replication_slot(slot_name)
 FROM pg_replication_slots WHERE slot_name = 'debezium_retail' AND database = current_database();
 BEGIN;

@@ -28,7 +28,7 @@ def init_db() -> int:
     deadline = time.time() + 120
     while True:                                             # the Job may start before PostgreSQL accepts connections
         try:
-            admin = pgmod.connect(admin=True)
+            admin = pgmod.connect(admin=True, dbname=s.POSTGRES_ADMIN_DB)   # the insurance database may not exist yet
             break
         except psycopg.OperationalError as e:
             if time.time() > deadline:
@@ -36,13 +36,19 @@ def init_db() -> int:
                 return 1
             time.sleep(3)
     with admin:
+        # roles are cluster-wide; the database is created from the maintenance connection (CREATE DATABASE cannot run in a transaction)
         for role, pw, attrs in ((s.POSTGRES_USER, s.POSTGRES_PASSWORD, "LOGIN"), (s.DEBEZIUM_ROLE, s.DEBEZIUM_PASSWORD, "LOGIN REPLICATION")):
+            pw = (pw or "").strip()          # secret files end with a newline; the shared debezium role must keep the password Connect reads from pg.properties
             if not pw:
                 continue
             exists = admin.execute("SELECT 1 FROM pg_roles WHERE rolname = %s", (role,)).fetchone()
             admin.execute(sql.SQL("{} ROLE {} {} PASSWORD {}").format(
                 sql.SQL("ALTER" if exists else "CREATE"), sql.Identifier(role), sql.SQL(attrs), sql.Literal(pw)))
         admin.commit()
+    with pgmod.connect(admin=True, dbname=s.POSTGRES_ADMIN_DB, autocommit=True) as mnt:
+        if not mnt.execute("SELECT 1 FROM pg_database WHERE datname = %s", (s.POSTGRES_DB,)).fetchone():
+            mnt.execute(sql.SQL("CREATE DATABASE {}").format(sql.Identifier(s.POSTGRES_DB)))
+    with pgmod.connect(admin=True) as admin:                 # now inside the insurance database
         pgmod.ensure_schema(admin)
         schema, app_user, dbz = pgmod.schema_ident(), sql.Identifier(s.POSTGRES_USER), sql.Identifier(s.DEBEZIUM_ROLE)
         admin.execute(sql.SQL("GRANT USAGE ON SCHEMA {sc} TO {u}, {d}").format(sc=schema, u=app_user, d=dbz))

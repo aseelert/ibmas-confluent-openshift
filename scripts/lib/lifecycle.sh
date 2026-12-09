@@ -36,13 +36,19 @@ purge() {
 # Their finalizers (for example connector.finalizers.platform.confluent.io, kafkatopic..., schema...) are executed by the operators. Once an operator
 # or the Kafka/Connect/Schema Registry cluster it talks to is gone, nobody can run them and the namespace stays in Terminating for ever.
 # Only use it after the operators are removed (or when they cannot finish): the external objects (topics, connectors, subjects) are not deleted by it.
+operator_crds() {
+  oc get crd --no-headers -o 'custom-columns=NAME:.metadata.name,SCOPE:.spec.scope' \
+    | awk '$2 == "Namespaced" && $1 ~ /(\.confluent\.io|\.flink\.apache\.org)$/ {print $1}'
+}
+
 strip_finalizers() {
-  local crd r n found=0
-  for crd in $(oc get crd -o name 2>/dev/null | sed 's#.*/##' | grep -E '\.confluent\.io$|\.flink\.apache\.org$'); do
+  local crd r n resources
+  resources=$(operator_crds) || return 1
+  for crd in $resources; do
     for r in $(oc get "$crd" -n "$NS" -o name 2>/dev/null); do
       n=$(oc get "$r" -n "$NS" -o jsonpath='{.metadata.finalizers}' 2>/dev/null)
       [ -n "$n" ] || continue
-      found=1; ui_warn "stripping finalizer of $r: $n"
+      ui_warn "stripping finalizer of $r: $n"
       soft oc patch "$r" -n "$NS" --type merge -p '{"metadata":{"finalizers":null}}'
     done
   done
@@ -54,8 +60,9 @@ CFK_KINDS="flinkstatements flinkapplications flinkcomputepools flinkkafkadatabas
   controlcenter schemaregistry connect kafka kraftcontroller"
 # with_finalizers: names of all operator-owned resources in NS that still have a finalizer (empty = nothing can block the namespace)
 with_finalizers() {
-  local crd r
-  for crd in $(oc get crd -o name 2>/dev/null | sed 's#.*/##' | grep -E '\.confluent\.io$|\.flink\.apache\.org$'); do
+  local crd r resources
+  resources=$(operator_crds) || return 1
+  for crd in $resources; do
     for r in $(oc get "$crd" -n "$NS" -o name 2>/dev/null); do
       [ -n "$(oc get "$r" -n "$NS" -o jsonpath='{.metadata.finalizers}' 2>/dev/null)" ] && echo "$r"
     done
@@ -70,7 +77,7 @@ drain() {
     run oc delete "$k" --all -n "$NS" --ignore-not-found --wait=true --timeout=300s || ui_warn "$k: not gone after 300s"
   done
   [ "${DRY_RUN:-0}" = 1 ] && return 0
-  left=$(with_finalizers)
+  left=$(with_finalizers) || return 1
   [ -z "$left" ] && { ui_ok "all operator resources are gone, the namespace cannot hang on finalizers"; return 0; }
   ui_fail "these resources still have finalizers and the operator must stay until they are gone:"; echo "$left" | sed 's/^/    /'
   if [ "${FORCE:-0}" = 1 ]; then ui_warn "FORCE=1: stripping their finalizers (external objects are NOT cleaned up)"; strip_finalizers; return 0; fi
@@ -81,7 +88,7 @@ helm_rm() {
   if [ "${DRY_RUN:-0}" = 1 ] || helm status "$1" -n "$NS" >/dev/null 2>&1; then run helm uninstall "$1" -n "$NS" --wait --timeout 5m
   else ui_info "helm release $1 not installed"; fi
 }
-cmf() { run bash "$ROOT/scripts/cmf-api.sh" "$@"; }
+cmf() { NS=$NS run bash "$ROOT/scripts/cmf-api.sh" "$@"; }
 
 # ---------------------------------------------------------------- create
 create_component() {
@@ -189,8 +196,12 @@ del_platform() {
 del_monitoring() { soft oc delete -f "$ROOT/manifests/monitoring.yaml" --ignore-not-found; }
 del_operator() {
   # Never remove the operator while a resource still waits for its finalizer: nobody could finish it afterwards.
-  if [ "${DRY_RUN:-0}" != 1 ] && [ -n "$(with_finalizers)" ] && [ "${FORCE:-0}" != 1 ]; then
-    ui_fail "operator NOT removed: resources with finalizers remain (run: scripts/unstick-namespace.sh)"; return 1
+  local remaining
+  if [ "${DRY_RUN:-0}" != 1 ] && [ "${FORCE:-0}" != 1 ]; then
+    remaining=$(with_finalizers) || return 1
+    if [ -n "$remaining" ]; then
+      ui_fail "operator NOT removed: resources with finalizers remain (run: scripts/unstick-namespace.sh)"; return 1
+    fi
   fi
   helm_rm confluent-operator
 }

@@ -13,34 +13,26 @@ RECREATE=0; KAFKA=0
 for a in "$@"; do case $a in --recreate) RECREATE=1;; --kafka) KAFKA=1;; *) echo "unknown option $a"; exit 2;; esac; done
 
 submit() { # submit <name> <sql-file> : create the statement if missing, then wait for RUNNING/COMPLETED
-  local n=$1 f=$2 t out ph
-  if [ "$(api GET "/environments/$ENV/statements/$n" | tail -1 | awk '{print $2}')" = 200 ]; then echo "statement $n: exists"; return; fi
-  t=$(mktemp)
-  python3 - "$n" "$f" > "$t" <<'PY'
-import json, sys
-n, f = sys.argv[1:3]
-print(json.dumps({"apiVersion": "cmf.confluent.io/v1", "kind": "Statement", "metadata": {"name": n},
-  "spec": {"statement": open(f).read().strip(), "computePoolName": "retail-sql-pool",
-           "properties": {"sql.current-catalog": "retail-catalog", "sql.current-database": "retail",
-                          "table.exec.state.ttl": "24 h", "table.exec.sink.not-null-enforcer": "drop"}}}))
-PY
-  api POST "/environments/$ENV/statements" "$t" | tail -1; rm -f "$t"
-  for _ in $(seq 1 60); do
-    out=$(api GET "/environments/$ENV/statements/$n" | sed '$d')
-    ph=$(echo "$out" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['status']['phase'], '-', d['status'].get('detail') or '')")
-    echo "$n: $ph"
-    case "$ph" in RUNNING*|COMPLETED*) return;; FAILED*|STOPPED*) echo "STOP: $n failed"; exit 1;; esac
-    sleep 6
-  done
-  echo "STOP: $n did not reach RUNNING"; exit 1
+  local status
+  status=$(CMF_ALLOW_NOT_FOUND=1 api GET "/environments/$ENV/statements/$1" | tail -1)
+  case "$status" in
+    'HTTP 200') FLINK_WAIT_ONLY=1 bash "$ROOT/scripts/flink-sql.sh" "$@";;
+    'HTTP 404') bash "$ROOT/scripts/flink-sql.sh" "$@";;
+    *) return 1;;
+  esac
 }
 
 if [ $RECREATE = 1 ]; then
   for n in insurance-aggregate insurance-policies insurance-violations-postgres insurance-violations-kafka insurance-customers-postgres insurance-customers-kafka \
            insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations insurance-create-aggregate; do
-    api DELETE "/environments/$ENV/statements/$n" | tail -1 || true
+    api DELETE "/environments/$ENV/statements/$n" | tail -1
+    for _ in $(seq 1 30); do
+      status=$(CMF_ALLOW_NOT_FOUND=1 api GET "/environments/$ENV/statements/$n" | tail -1)
+      [ "$status" = 'HTTP 404' ] && break
+      sleep 5
+    done
+    [ "$status" = 'HTTP 404' ] || { echo "STOP: $n is still present" >&2; exit 1; }
   done
-  sleep 10
 fi
 
 oc apply -f "$D/openshift/flink-topics.yaml"
@@ -49,14 +41,39 @@ render() { # render <template> <source> <out> : replace __SRC__/__BASE__ with so
   python3 - "$1" "$2" "$3" "$SQL" <<'PY'
 import sys
 tpl, src, out, sql = sys.argv[1:5]
-base = open(f"{sql}/sources/customers-{'postgres-cdc' if src == 'postgres' else 'kafka-direct'}.sql").read().strip()
-open(out, "w").write(open(tpl).read().replace("__SOURCE__", src).replace("__SRC__", base).replace("__BASE__", base))
+template = open(tpl).read().replace("__SOURCE__", src)
+if src == "postgres":
+    source = "postgres-current" if "\n__SRC__\n" in template else "postgres-cdc"
+else:
+    source = "kafka-direct"
+base = open(f"{sql}/sources/customers-{source}.sql").read().strip()
+rendered = template.replace("\n__SRC__\n", f"\n{base}\n").replace("(__BASE__)", f"({base})")
+if "__SRC__" in rendered or "__BASE__" in rendered:
+    sys.exit(f"Unexpanded source placeholder in {tpl}")
+open(out, "w").write(rendered)
 PY
 }
 submit insurance-create-curated-customers "$SQL/10-create-curated-customers.sql"
 submit insurance-create-curated-policies "$SQL/11-create-curated-policies.sql"
 submit insurance-create-violations "$SQL/12-create-governance-violations.sql"
 submit insurance-create-aggregate "$SQL/13-create-quality-agg.sql"
+# A topic made before its DDL can appear as an inferred raw-bytes table. Confirm the expected Avro schemas before starting jobs.
+oc exec -i -n confluent schemaregistry-0 -c schemaregistry -- python3 - <<'PY'
+import json
+import ssl
+import sys
+import urllib.request
+
+required = {"insurance.silver.customers", "insurance.silver.policies_enriched", "insurance.gold.quality_by_source"}
+subjects = {f"{topic}-{part}" for topic in required for part in ("key", "value")}
+subjects.add("insurance.silver.violations-value")
+url = "https://schemaregistry-0.schemaregistry.confluent.svc.cluster.local:8081/subjects"
+with urllib.request.urlopen(url, context=ssl._create_unverified_context(), timeout=10) as response:
+    missing = subjects - set(json.load(response))
+if missing:
+    sys.exit("STOP: missing output schemas: " + ", ".join(sorted(missing)) +
+             ". Check for legacy KafkaTopic resources before retrying.")
+PY
 render "$SQL/20-customers-merge.sql.tpl" postgres "$work/c-pg.sql"; submit insurance-customers-postgres "$work/c-pg.sql"
 render "$SQL/21-violations.sql.tpl" postgres "$work/v-pg.sql";       submit insurance-violations-postgres "$work/v-pg.sql"
 if [ $KAFKA = 1 ]; then

@@ -169,7 +169,7 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
     """One round: N new customers with one policy each into every sink, plus M updates in PostgreSQL (CDC update events).
     Several pods may run this at once: PostgreSQL ids come from sequences, Kafka/Oracle assign their own."""
     t0 = time.time()
-    sinks = sinks or settings.stream_sink_list
+    sinks = settings.stream_sink_list if sinks is None else sinks
     n, m = customers if customers is not None else settings.STREAM_CUSTOMERS, updates if updates is not None else settings.STREAM_UPDATES
     cfg = build_config(settings.STREAM_LOCALE, n, dict(
         missing_emails=settings.STREAM_MISSING_EMAILS, malformed_emails=settings.STREAM_MALFORMED_EMAILS,
@@ -199,7 +199,7 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
             trimmed = pg.trim(settings.STREAM_MAX_CUSTOMERS)
         except Exception as e:
             log.warning("trim_failed", error=str(e))
-    ok = all(r["ok"] for r in results if r["message"] != "not enabled") and bool(results)
+    ok = bool(results) and all(r["ok"] for r in results)
     ms = int((time.time() - t0) * 1000)
     if pg.enabled:
         err = "; ".join(r["message"] for r in results if not r["ok"]) or None

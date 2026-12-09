@@ -53,4 +53,14 @@ def test_targets_and_validate_do_not_crash_when_everything_is_off(client):
     t = client.get("/api/targets").json()
     assert all(not v["enabled"] for v in t["targets"].values())
     v = client.get("/api/validate?canary=false").json()
-    assert v["ok"] is True and v["counts"]["fail"] == 0
+    assert v["ok"] is False and v["counts"]["pass"] == 0
+    assert client.get("/api/validate?scope=misspelled&canary=false").status_code == 422
+    assert client.get("/api/validate?scope=&canary=false").status_code == 422
+
+
+def test_stream_requires_valid_enabled_sinks(client, monkeypatch):
+    monkeypatch.setattr(settings, "ORACLE_ENABLED", False)
+    assert client.post("/api/stream/run", json={"sinks": ["unknown"]}).status_code == 422
+    assert client.post("/api/stream/run", json={"sinks": []}).status_code == 422
+    response = client.post("/api/stream/run", json={"sinks": ["oracle"], "customers": 1})
+    assert response.status_code == 200 and response.json()["ok"] is False

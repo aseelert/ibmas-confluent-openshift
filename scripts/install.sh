@@ -87,6 +87,25 @@ print(json.dumps({"apiVersion":"v1", "kind":"Secret", "metadata":{"name":"kafka-
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = flink ]; then
+  cmf_key_secret=cmf-encryption-key
+  cmf_key_property=encryption-key
+  if helm status cmf -n "$NS" >/dev/null 2>&1; then
+    current_key=$(helm get values cmf -a -n "$NS" -o json | python3 -c '
+import json, sys
+config = json.load(sys.stdin).get("encryption", {})
+key = config.get("key", {})
+if config.get("enabled") is not True:
+    sys.exit(1)
+print(key["kubernetesSecretName"], key["kubernetesSecretProperty"])
+') || { echo "STOP: this CMF release requires a planned migration to an encrypted database" >&2; exit 1; }
+    read -r cmf_key_secret cmf_key_property <<< "$current_key"
+    if [ -z "$(oc get secret "$cmf_key_secret" -n "$NS" -o "go-template={{index .data \"$cmf_key_property\"}}" | awk '$0 != "<no value>"')" ]; then
+      echo "STOP: the existing CMF encryption key is missing" >&2
+      exit 1
+    fi
+  elif [ -z "$(oc get secret "$cmf_key_secret" -n "$NS" --ignore-not-found -o name)" ]; then
+    openssl rand 32 | oc create secret generic "$cmf_key_secret" -n "$NS" --from-file="$cmf_key_property=/dev/stdin"
+  fi
   step "3 Flink Kubernetes Operator (cert-manager already exists on the cluster, not installed again)"
   oc get crd certificates.cert-manager.io >/dev/null
   # Helm installs a chart's crds/ only on first install and never upgrades them (Apache Flink operator upgrade docs): apply them
@@ -96,22 +115,10 @@ if [ "$STEP" = all ] || [ "$STEP" = flink ]; then
     --namespace $NS --set watchNamespaces="{$NS}" \
     --set podSecurityContext.runAsUser=null --set podSecurityContext.runAsGroup=null --wait --timeout 10m
   step "4 Confluent Manager for Apache Flink (CMF)"
-  if helm status cmf -n "$NS" >/dev/null 2>&1; then
-    if ! helm get values cmf -a -n "$NS" -o json | python3 -c '
-import json, sys
-sys.exit(0 if json.load(sys.stdin).get("encryption", {}).get("enabled") is True else 1)
-'; then
-      echo "STOP: this CMF release requires a planned migration to an encrypted database" >&2
-      exit 1
-    fi
-  fi
-  if [ -z "$(oc get secret cmf-encryption-key -n "$NS" --ignore-not-found -o name)" ]; then
-    openssl rand 32 | oc create secret generic cmf-encryption-key -n "$NS" --from-file=encryption-key=/dev/stdin
-  fi
   helm upgrade --install cmf confluentinc/confluent-manager-for-apache-flink --version "$CMF" \
     --namespace $NS --set encryption.enabled=true --set watchNamespaces="{$NS}" \
-    --set encryption.key.kubernetesSecretName=cmf-encryption-key \
-    --set encryption.key.kubernetesSecretProperty=encryption-key \
+    --set-string encryption.key.kubernetesSecretName="$cmf_key_secret" \
+    --set-string encryption.key.kubernetesSecretProperty="$cmf_key_property" \
     --set podSecurity.securityContext.fsGroup=null --set podSecurity.securityContext.runAsUser=null --wait --timeout 10m
   oc get pods -n $NS
 fi

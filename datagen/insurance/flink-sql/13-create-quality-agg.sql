@@ -9,4 +9,5 @@ CREATE TABLE IF NOT EXISTS `insurance.gold.quality_by_source` (
   `flag_mismatch` BIGINT,
   `avg_age` DOUBLE,
   PRIMARY KEY (`source_system`) NOT ENFORCED
-) WITH ('changelog.mode' = 'upsert')
+) DISTRIBUTED INTO 3 BUCKETS
+WITH ('changelog.mode' = 'upsert', 'kafka.replication-factor' = '3', 'kafka.cleanup-policy' = 'compact')

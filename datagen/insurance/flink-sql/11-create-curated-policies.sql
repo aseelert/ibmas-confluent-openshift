@@ -15,4 +15,5 @@ CREATE TABLE IF NOT EXISTS `insurance.silver.policies_enriched` (
   `change_type` STRING,
   `changed_at` BIGINT,
   PRIMARY KEY (`contract_id`) NOT ENFORCED
-) WITH ('changelog.mode' = 'upsert')
+) DISTRIBUTED INTO 3 BUCKETS
+WITH ('changelog.mode' = 'upsert', 'kafka.replication-factor' = '3', 'kafka.cleanup-policy' = 'compact')

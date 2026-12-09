@@ -5,6 +5,7 @@
 set -euo pipefail
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); ROOT=$(cd "$D/../.." && pwd); NS=confluent
 . "$(dirname "${BASH_SOURCE[0]}")/_login.sh"
+. "$ROOT/scripts/lib/ui.sh"
 STEP=${STEP:-all}; step() { echo; echo "=================== $(date +%T) $*"; }
 want() { [ "$STEP" = all ] || [ "$STEP" = "$1" ]; }
 
@@ -21,7 +22,7 @@ if want build; then
 fi
 
 if want topics; then
-  step "3 Topics (replication factor 3, min ISR 2)"
+  step "3 Direct Kafka input topics (replication factor 3, min ISR 2)"
   oc apply -f "$D/openshift/flink-topics.yaml"
 fi
 
@@ -38,11 +39,7 @@ fi
 if want connector; then
   step "5 Debezium connector cfk-connect-insurance-postgres (needs Connect RUNNING and init Job done)"
   oc apply -f "$D/openshift/connector.yaml"
-  for i in $(seq 1 30); do
-    st=$(oc exec -n $NS connect-0 -c connect -- curl -sk -m 8 https://localhost:8083/connectors/cfk-connect-insurance-postgres/status 2>/dev/null || true)
-    echo "$st" | grep -q '"tasks":\[{[^]]*"state":"RUNNING"' && break; sleep 10
-  done
-  echo "$st"
+  wait_connector "$NS" cfk-connect-insurance-postgres
 fi
 
 if want flink; then

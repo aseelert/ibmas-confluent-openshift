@@ -30,5 +30,5 @@ services:
   postgres:
     image: ${REGISTRY:-mirror.gcr.io}/library/postgres:18
     ports: ["5432:5432"]
-    environment: {POSTGRES_PASSWORD: admin, POSTGRES_DB: ibmas}
+    environment: {POSTGRES_PASSWORD: admin, POSTGRES_DB: retail}
     command: ["postgres", "-c", "wal_level=logical", "-c", "max_wal_senders=4", "-c", "max_replication_slots=4"]

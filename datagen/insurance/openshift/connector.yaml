@@ -24,7 +24,7 @@ spec:
     database.port: "5432"
     database.user: "${file:/mnt/secrets/pg-credentials/pg.properties:username}"
     database.password: "${file:/mnt/secrets/pg-credentials/pg.properties:password}"
-    database.dbname: ibmas
+    database.dbname: insurance
     topic.prefix: ins
     # Debezium names topics <prefix>.<schema>.<table>; the router renames ins.insurance.customers to insurance.bronze.customers.
     transforms: route

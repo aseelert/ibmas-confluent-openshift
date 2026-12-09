@@ -63,7 +63,7 @@ Do not change an image and a configuration in the same step (C). Check for under
 
 ## What stays imperative, and why
 
-- CMF environment, Kafka catalog, database, compute pool and statements: created through the CMF REST API by `scripts/flink-sql-setup.sh`. CFK 3.3+ has preview CRs for these (`FlinkKafkaCatalog`, `FlinkComputePool`, `FlinkStatement`, ...) but they need `enableFlinkSQL=true` and CMF `encryption.enabled=true` (we run false). Revisit when they leave preview.
+- CMF environment, Kafka catalog, database, compute pool and statements are created through the REST API by `scripts/flink-sql-setup.sh`. New CMF installs use database encryption. Keep the existing key when upgrading an encrypted release and plan a separate migration for an unencrypted database.
 - Postgres, its setup job and the data generator are plain manifests (demo source). A production source would be a managed or operator-run database (for example CloudNativePG).
 
 ## Known gaps (not done yet)

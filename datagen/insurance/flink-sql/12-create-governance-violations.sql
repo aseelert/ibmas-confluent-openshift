@@ -6,4 +6,5 @@ CREATE TABLE IF NOT EXISTS `insurance.silver.violations` (
   `rule` STRING,
   `detail` STRING,
   `detected_at` BIGINT
-)
+) DISTRIBUTED INTO 3 BUCKETS
+WITH ('kafka.replication-factor' = '3', 'kafka.retention.time' = '4 d')
