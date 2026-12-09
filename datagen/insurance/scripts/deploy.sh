@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Build and deploy the insurance data generator into the namespace "confluent" (2 web replicas + init Job + CronJob every 10 s).
 #   STEP=secret|build|topics|app|connector|flink|all     (default all; flink = Flink SQL merge + governance, needs CMF)
-# Needs: oc logged in as admin, the platform from ../scripts/install.sh (Kafka, Schema Registry, PostgreSQL, Connect, CMF).
+# Needs: oc logged in as admin, the platform from ../../../scripts/install.sh (Kafka, Schema Registry, PostgreSQL, Connect, CMF).
 set -euo pipefail
-D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); ROOT=$(cd "$D/.." && pwd); NS=confluent
+D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); ROOT=$(cd "$D/../.." && pwd); NS=confluent
 . "$ROOT/scripts/connect.sh" >/dev/null
 STEP=${STEP:-all}; step() { echo; echo "=================== $(date +%T) $*"; }
 want() { [ "$STEP" = all ] || [ "$STEP" = "$1" ]; }

@@ -2,7 +2,7 @@
 
 ## 2026-12-09 (datagen)
 
-* New `datagen/`: insurance data generator (Kafka Avro, PostgreSQL, Oracle) with UI, 2-replica Deployment, a CronJob that generates every 10 seconds (loop inside a per-minute run), Debezium connector, Flink SQL merge and governance statements, and an end-to-end validation (`python -m app.cli validate`). See `datagen/README.md`. Not yet tested on the cluster.
+* New `datagen/insurance/`: insurance data generator (Kafka Avro, PostgreSQL, Oracle) with UI, 2-replica Deployment, a CronJob that generates every 10 seconds (loop inside a per-minute run), Debezium connector, Flink SQL merge and governance statements, and an end-to-end validation (`python -m app.cli validate`). See `datagen/insurance/README.md`. Not yet tested on the cluster.
 
 ## 2026-12-09
 

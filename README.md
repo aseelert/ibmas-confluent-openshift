@@ -272,4 +272,4 @@ env/cluster.env.example             access settings template
 
 ## Data generator
 
-`datagen/` generates insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and Flink SQL governance. See [datagen/README.md](datagen/README.md).
+`datagen/insurance/` generates insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and Flink SQL governance. See [datagen/insurance/README.md](datagen/README.md).

@@ -33,8 +33,8 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 
 ```bash
 oc project confluent
-datagen/scripts/deploy.sh            # secret, image build (binary BuildConfig), topics, app, connector, Flink
-datagen/scripts/validate.sh          # end-to-end check
+datagen/insurance/scripts/deploy.sh            # secret, image build (binary BuildConfig), topics, app, connector, Flink
+datagen/insurance/scripts/validate.sh          # end-to-end check
 ```
 
 * **2 replicas**: Deployment with pod anti-affinity and a PodDisruptionBudget. Job state lives as files on a shared

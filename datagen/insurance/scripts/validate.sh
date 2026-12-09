@@ -3,7 +3,7 @@
 #   scripts/validate.sh            human readable
 #   scripts/validate.sh --json     JSON from the web API
 set -euo pipefail
-ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd); . "$ROOT/scripts/connect.sh" >/dev/null
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd); . "$ROOT/scripts/connect.sh" >/dev/null
 if [ "${1:-}" = "--json" ]; then
   oc exec -n confluent deploy/insurance-datagen -- python -c "import urllib.request;print(urllib.request.urlopen('http://localhost:8087/api/validate',timeout=120).read().decode())"
 else
