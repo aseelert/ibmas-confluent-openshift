@@ -10,7 +10,7 @@ if oc get secret ca-pair-sslcerts -n $NS >/dev/null 2>&1 && oc get secret retail
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; umask 077
 openssl req -x509 -newkey rsa:4096 -sha256 -days 3650 -nodes -keyout "$t/ca.key" -out "$t/ca.crt" -subj "/O=retail-demo/CN=retail-demo-ca" \
   -addext "basicConstraints=critical,CA:TRUE" -addext "keyUsage=critical,keyCertSign,cRLSign" 2>/dev/null
-pw=$(openssl rand -hex 12)
+pw=${STACK_PASSWORD:-confluent}   # truststore password, same lab-wide password
 keytool -importcert -noprompt -alias retail-demo-ca -file "$t/ca.crt" -keystore "$t/truststore.jks" -storetype JKS -storepass "$pw" >/dev/null 2>&1
 printf 'password=%s\n' "$pw" > "$t/truststore.properties"
 oc create secret tls ca-pair-sslcerts -n $NS --cert="$t/ca.crt" --key="$t/ca.key" --dry-run=client -o yaml | oc apply -f -

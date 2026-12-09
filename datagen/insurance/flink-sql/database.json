@@ -1,0 +1,17 @@
+{
+  "apiVersion": "cmf.confluent.io/v1",
+  "kind": "KafkaDatabase",
+  "metadata": {"name": "insurance"},
+  "spec": {
+    "kafkaCluster": {
+      "connectionConfig": {
+        "bootstrap.servers": "kafka.confluent.svc.cluster.local:9071",
+        "security.protocol": "SASL_SSL",
+        "ssl.truststore.type": "PEM",
+        "sasl.mechanism": "PLAIN"
+      },
+      "connectionSecretId": "insurance-connection"
+    },
+    "ddlEnvironments": ["insurance-demo"]
+  }
+}

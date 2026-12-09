@@ -74,12 +74,12 @@ if [ "$STEP" = all ] || [ "$STEP" = kafkaui ]; then
   step "2d Kafbat UI (Kafka, Schema Registry and Connect browser, TLS trust from retail-truststore)"
   if [ -z "$(oc get secret kafka-ui-credentials -n "$NS" --ignore-not-found -o name)" ]; then
     oc get secret admin-kafka-cred -n "$NS" -o jsonpath='{.data.plain\.txt}' | python3 -c '
-import base64, json, secrets, sys
+import base64, json, os, sys
 creds = dict(line.split("=", 1) for line in base64.b64decode(sys.stdin.read()).decode().splitlines() if "=" in line)
 jaas = "org.apache.kafka.common.security.plain.PlainLoginModule required username=%s password=%s;" % (
     json.dumps(creds["username"]), json.dumps(creds["password"]))
 print(json.dumps({"apiVersion":"v1", "kind":"Secret", "metadata":{"name":"kafka-ui-credentials"},
-                  "stringData":{"sasl-jaas-config":jaas,"ui-password":secrets.token_urlsafe(24)}}))
+                  "stringData":{"sasl-jaas-config":jaas,"ui-password":os.environ.get("STACK_PASSWORD","confluent")}}))
 ' | oc create -n "$NS" -f -
   fi
   oc apply -f "$DIR/manifests/kafka-ui.yaml"

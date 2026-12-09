@@ -77,7 +77,7 @@ class Settings(BaseSettings):
     CONNECT_URL: Optional[str] = None
     CONNECTOR_NAME: str = "cfk-connect-insurance-postgres"
     CMF_URL: Optional[str] = None
-    CMF_ENVIRONMENT: str = "retail-demo"
+    CMF_ENVIRONMENT: str = "insurance-demo"
     FLINK_STATEMENT_PREFIX: str = "insurance-"
     CDC_CUSTOMER_TOPIC: str = "insurance.bronze.customers"
     CDC_POLICY_TOPIC: str = "insurance.bronze.policies"

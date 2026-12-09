@@ -1,0 +1,14 @@
+{
+  "apiVersion": "cmf.confluent.io/v1",
+  "kind": "KafkaCatalog",
+  "metadata": {"name": "insurance-catalog"},
+  "spec": {
+    "srInstance": {
+      "connectionConfig": {
+        "schema.registry.url": "https://schemaregistry.confluent.svc.cluster.local:8081",
+        "schema.registry.ssl.truststore.type": "PEM"
+      },
+      "connectionSecretId": "insurance-connection"
+    }
+  }
+}

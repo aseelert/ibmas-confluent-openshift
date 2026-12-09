@@ -111,7 +111,7 @@ Modes B and C run `oc` and Helm on the laptop. Modes A and D run them on the bas
 | `operator` | namespace, CFK operator |
 | `platform` | `manifests/confluent-platform.yaml` (KRaft, Kafka, Schema Registry, Control Center), waits for `RUNNING` |
 | `connect` | `manifests/connect.yaml` (Connect, topic `retail.bronze.users_datagen`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
-| `postgres` | Secret `pg-credentials` (random passwords, created by `scripts/pg-secret.sh`, never in git), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
+| `postgres` | Secret `pg-credentials` (password `confluent` by default, created by `scripts/pg-secret.sh`, see docs/PASSWORDS.md), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
 | `cdc` | Debezium connector `cfk-connect-retail-postgres` and the topics `retail.bronze.customers`, `retail.bronze.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
 | `kafkaui` | Kafbat UI deployment, config map and service |
@@ -164,8 +164,8 @@ oc get route -n confluent
 
 Print the live URLs and available UI logins in your terminal with `bash scripts/ui-access.sh`.
 
-* Control Center: route `controlcenter`, with the `admin` login in `env/auth-admin.txt`
-* Kafbat UI: read-only topics, messages, schemas, connectors and consumer groups on route `kafka-ui`. Sign in as `admin` with the `ui-password` key of the `kafka-ui-credentials` Secret.
+* Control Center: route `controlcenter`, login `admin` / `confluent` (all passwords of this lab are `confluent`, see docs/PASSWORDS.md; `scripts/ui-access.sh` prints them)
+* Kafbat UI: read-only topics, messages, schemas, connectors and consumer groups on route `kafka-ui`. Sign in as `admin` / `confluent` (key `ui-password` of the `kafka-ui-credentials` Secret).
 * CMF web UI and REST API: route `cmf`
 * Inside the cluster: Kafka `kafka.confluent.svc.cluster.local:9071` (SASL/PLAIN over TLS), Schema Registry `https://schemaregistry.confluent.svc.cluster.local:8081`, Connect `https://connect.confluent.svc.cluster.local:8083`
 
@@ -190,6 +190,13 @@ CMF runs Flink SQL against the Kafka topics, with table schemas read from Schema
 | Kafka catalog `retail-catalog` | `flink-sql/catalog.json` | Schema Registry `https://schemaregistry.confluent.svc.cluster.local:8081` |
 | Kafka database `retail` | `flink-sql/database.json` | brokers `kafka.confluent.svc.cluster.local:9071`, DDL allowed from environment `retail-demo` |
 | Compute pool `retail-sql-pool` | `flink-sql/compute-pool.json` | dedicated, Flink 2.3, image `confluentinc/cp-flink-sql:2.3-cmf2.5-cp2`, checkpoint every 60 s, 1 task manager of 1 CPU and 1.5 Gi |
+| Compute pool `insurance-sql-pool` | `datagen/insurance/flink-sql/compute-pool.json` | dedicated Flink 2.3 pool in `insurance-demo`, created by the insurance setup |
+
+### Why two pools
+
+Retail and insurance appear in separate CMF environments, `retail-demo` and `insurance-demo`, with one dedicated pool each. They can tune their Flink image, CPU, memory, and checkpoint interval independently. For example, insurance's policy join and data-quality aggregate can grow without requiring a pool change for retail orders and sales.
+
+Both pools are dedicated. CMF starts a separate Flink application cluster for each streaming statement even when several statements use one dedicated pool. The second pool adds a configuration to maintain, with no idle session cluster. The environments still share OpenShift workers, Kafka brokers, Schema Registry, and the same underlying Kafka service account. If both domains use identical settings and a single upgrade schedule, one environment and one dedicated pool would give the same per-statement runtime isolation with less configuration. [Confluent compute pool documentation](https://docs.confluent.io/cp-flink/current/configure/compute-pools.html)
 
 ```bash
 bash scripts/cmf-api.sh POST /catalogs/kafka flink-sql/catalog.json
@@ -252,7 +259,7 @@ manifests/confluent-platform.yaml   KRaftController, Kafka, SchemaRegistry, Cont
 manifests/connect.yaml              Connect (Datagen + Debezium plugins), KafkaTopic retail.bronze.users_datagen, Connector cfk-connect-retail-datagen
 manifests/postgres.yaml             PostgreSQL, setup job, data generator
 manifests/postgres-cdc.yaml         Debezium connector postgres-cdc and its topics
-scripts/pg-secret.sh                creates Secret pg-credentials with random passwords
+scripts/pg-secret.sh                creates Secret pg-credentials (password confluent, see docs/PASSWORDS.md)
 scripts/connect.sh                  source it: gets oc logged in (bastion, kubeconfig, token, password)
 scripts/install.sh                  install by STEP
 scripts/reset-cdc-demo.sh           reset the retail pipeline and source tables without deleting the shared PostgreSQL volume

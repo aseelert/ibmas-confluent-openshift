@@ -12,7 +12,7 @@ want() { [ "$STEP" = all ] || [ "$STEP" = "$1" ]; }
 if want secret; then
   step "1 Secret datagen-credentials (random password for the PostgreSQL role 'datagen', kept only in the cluster)"
   if oc get secret datagen-credentials -n $NS >/dev/null 2>&1; then echo "exists"; else
-    oc create secret generic datagen-credentials -n $NS --from-literal=app-password="$(openssl rand -hex 16)"; fi
+    oc create secret generic datagen-credentials -n $NS --from-literal=app-password="${STACK_PASSWORD:-confluent}"; fi
 fi
 
 if want build; then

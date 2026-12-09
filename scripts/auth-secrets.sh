@@ -7,7 +7,8 @@ NS=confluent
 . "$(dirname "${BASH_SOURCE[0]}")/connect.sh" >/dev/null
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 exists() { oc get secret "$1" -n $NS >/dev/null 2>&1; }
-pw() { openssl rand -hex 12; }
+# One password for every account of this lab (override with STACK_PASSWORD in env/cluster.env). Lab only: never use on a reachable production system.
+pw() { printf %s "${STACK_PASSWORD:-confluent}"; }
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT; umask 077
 if exists kafka-users; then echo "auth secrets exist"; exit 0; fi
 declare -A P

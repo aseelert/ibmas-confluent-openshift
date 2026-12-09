@@ -18,8 +18,8 @@ A full build takes about 30 to 40 minutes. Connect downloads its plugins from Co
 ## Login data (all git-ignored)
 
 - OpenShift: `env/cluster.env` or `secrets/credentials.env`
-- Control Center: user `admin`, password in `env/auth-admin.txt`
-- Kafka users (SASL/PLAIN) live in the Secret `kafka-users` and the `<component>-kafka-cred` Secrets. `scripts/auth-secrets.sh` creates them once and never changes an existing password.
+- Control Center: user `admin`, password `confluent` (every account of the lab, see PASSWORDS.md; also in `env/auth-admin.txt`)
+- Kafka users (SASL/PLAIN) live in the Secret `kafka-users` and the `<component>-kafka-cred` Secrets. `scripts/auth-secrets.sh` creates them once with `${STACK_PASSWORD:-confluent}` and never changes an existing password; rotation steps are in PASSWORDS.md.
 
 ## Order inside a build (what `create all` does)
 

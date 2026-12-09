@@ -24,6 +24,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 | `openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
 | `openshift/flink-topics.yaml` | Direct Kafka input and canary topics; Flink SQL creates the typed outputs |
 | `flink-sql/` | Curated tables, merge, governance violations, enrichment, quality aggregate |
+| `flink-sql/compute-pool.json` | Dedicated `insurance-sql-pool` in the `insurance-demo` CMF environment |
 | `scripts/deploy.sh` | `STEP=secret|build|topics|app|connector|flink|all` |
 | `scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--kafka` to read the direct topics) |
 | `scripts/validate.sh` | Runs `python -m app.cli validate` inside a pod |
@@ -55,6 +56,14 @@ datagen/insurance/scripts/validate.sh          # end-to-end check
 Empty values count as unset.
 
 ## Governance and Flink SQL
+
+Select `insurance-demo` in CMF to find the insurance statements. The setup creates `insurance-sql-pool` and `insurance-catalog` for that environment. The catalog points to the same Kafka brokers and Schema Registry used by retail. See [why the demo uses two pools](../../README.md#why-two-pools).
+
+After the insurance generator and its Debezium connector are running, submit the insurance SQL:
+
+```bash
+STEP=flink bash datagen/insurance/scripts/deploy.sh
+```
 
 Rules: `missingmail`, `wrongmail`, `missingmarital`, `outofrangeage` (18..90). The generator flags records itself;
 Flink recomputes the flags from the CDC data (`21-violations`) and the validation compares both (`governance_match`).

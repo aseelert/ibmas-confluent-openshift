@@ -12,6 +12,7 @@ _input_token=${OCP_TOKEN:-}
 [ -f "$_root/secrets/credentials.env" ] && . "$_root/secrets/credentials.env"
 # env/cluster.env is read last, so values set there win.
 [ -f "$_root/env/cluster.env" ] && . "$_root/env/cluster.env"
+export STACK_PASSWORD="${STACK_PASSWORD:-confluent}"
 # OCP_USERNAME (credentials.env style) is accepted as an alias for OCP_USER.
 : "${OCP_USER:=${OCP_USERNAME:-}}"
 _file_api=${OCP_API:-}

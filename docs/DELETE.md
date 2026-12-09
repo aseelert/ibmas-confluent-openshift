@@ -43,6 +43,6 @@ scripts/unstick-namespace.sh --fix      # same, for a namespace that is already 
 ## Component cleanup
 
 - `cfctl delete cdc` targets the retail Debezium connector, its two bronze topics and their schemas.
-- `cfctl delete flinksql` targets the retail Flink statements and their output topics and schemas. The shared CMF environment, catalog, database and compute pool remain available to insurance.
+- `cfctl delete flinksql` targets the retail Flink statements and their output topics and schemas. The insurance statements use `insurance-sql-pool` in the separate `insurance-demo` environment.
 - `scripts/reset-cdc-demo.sh` clears the retail connector offsets and resets its source tables. It leaves the PostgreSQL deployment, PVC and insurance database in place.
 - A deletion timeout reports failure and keeps finalizers by default. `FORCE=1` explicitly allows finalizer removal during shared component or full teardown.

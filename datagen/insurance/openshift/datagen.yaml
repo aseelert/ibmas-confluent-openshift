@@ -26,7 +26,7 @@ data:
   KAFKA_MIN_ISR: "2"
   CONNECT_URL: https://connect.confluent.svc.cluster.local:8083
   CMF_URL: http://cmf-service.confluent.svc.cluster.local:80
-  CMF_ENVIRONMENT: retail-demo
+  CMF_ENVIRONMENT: insurance-demo
   ORACLE_ENABLED: "false"              # set true plus ORACLE_* in Secret datagen-credentials (optional keys) to use Oracle
   STREAM_SINKS: postgres
   STREAM_CUSTOMERS: "5"
