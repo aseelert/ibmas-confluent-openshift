@@ -137,6 +137,45 @@ The consumer prints a harmless log4j permission error to stderr (hence `2>/dev/n
 oc exec -n confluent deploy/postgres -- psql -U postgres -d demo -c "update orders set status='SHIPPED' where id=1"
 ```
 
+## Flink SQL on the CDC topics (split and enrich)
+
+CMF runs Flink SQL against the Kafka topics, with table schemas read from Schema Registry. Setup objects (REST calls through the CMF route, `scripts/cmf-api.sh`):
+
+| Object | File | Value |
+|---|---|---|
+| Kafka catalog `kafka-cat` | `flink-sql/catalog.json` | Schema Registry `http://schemaregistry.confluent.svc.cluster.local:8081` |
+| Kafka database `kafka-db` | `flink-sql/database.json` | brokers `kafka.confluent.svc.cluster.local:9071`, DDL allowed from environment `env1` |
+| Compute pool `pool` | `flink-sql/compute-pool.json` | dedicated, Flink 2.3, image `confluentinc/cp-flink-sql:2.3-cmf2.5-cp1`, checkpoint every 10 s, 1 task manager of 1 CPU and 1.5 Gi |
+
+```bash
+bash scripts/cmf-api.sh POST /catalogs/kafka flink-sql/catalog.json
+```
+
+```bash
+bash scripts/cmf-api.sh POST /catalogs/kafka/kafka-cat/databases flink-sql/database.json
+```
+
+```bash
+bash scripts/cmf-api.sh POST /environments/env1/compute-pools flink-sql/compute-pool.json
+```
+
+The Debezium topics show up as tables `pg.public.orders` and `pg.public.customers` (columns `before`, `after`, `source`, `op`, `ts_ms`). `scripts/flink-sql.sh <name> <file.sql>` submits a statement and waits for its phase.
+
+| Statement | What it does | Output topic |
+|---|---|---|
+| `01-create-tables.sql` | creates the flat table (and its topic and Avro schema) | `orders_flat` |
+| `02-orders-flat.sql` | **splits** the change events: unpacks `after`, drops deletes, adds `order_size` (SMALL, MEDIUM, LARGE) and `change_type` | `orders_flat` |
+| `03-create-sales-by-country.sql` | creates an upsert table | `sales_by_country` |
+| `04-sales-by-country.sql` | **enriches**: joins new orders with customers and counts orders and revenue per country | `sales_by_country` |
+
+```bash
+bash scripts/flink-sql.sh orders-flat-job flink-sql/statements/02-orders-flat.sql
+```
+
+`sales_by_country` counts every order **created** since the connector started (`op = 'c'`). It does not subtract deleted orders and does not include the 151 rows of the initial snapshot, so it is higher than `select count(*)` in Postgres (checked: 26,549 insert events, 1,763 deletes, 151 snapshot rows, 24,937 rows left). The statements use the default `TopicNameStrategy`, so the schemas are the subjects `orders_flat-value` and `sales_by_country-value`.
+
+A `CREATE TABLE` creates the Kafka topic with replication factor 1, because Flink does not know the cluster default. Raise it right after, before the job starts: `scripts/fix-topic-replication.sh orders_flat`. Stop a statement with `scripts/flink-sql.sh --delete <name>`. A new statement takes about 3 to 4 minutes to reach `RUNNING`: CMF starts one Flink cluster (job manager and task manager) per statement, and the first pull of the SQL image takes about a minute. Each statement needs about 1.5 CPU and 2.5 Gi.
+
 ## Flink test job
 
 ```bash
@@ -174,6 +213,9 @@ scripts/connect.sh                  source it: gets oc logged in (bastion, kubec
 scripts/install.sh                  install by STEP
 scripts/on-bastion.sh               copy to the bastion and run in tmux
 scripts/flink-test.sh               Flink example job through the CMF REST API
+scripts/cmf-api.sh                  call the CMF REST API through the route
+scripts/flink-sql.sh                submit a Flink SQL file as a CMF statement
+flink-sql/                          catalog, database, compute pool JSON and the SQL statements
 scripts/fix-topic-replication.sh    raise topics to replication factor 2
 scripts/recreate-platform.sh        recreate the platform resources (data lost)
 scripts/uninstall.sh                remove everything (data lost)

@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09
+
+* Flink SQL: Kafka catalog with Schema Registry, Kafka database and compute pool (Flink 2.3 SQL image) in CMF; statements that flatten and classify the CDC order events (`orders_flat`) and join them with customers (`sales_by_country`).
+
 ## 2026-12-08 (later)
 
 * PostgreSQL 16 with logical decoding, setup job and a data generator (`manifests/postgres.yaml`), Debezium PostgreSQL connector 3.2.6-4 (`manifests/postgres-cdc.yaml`), topics `pg.public.customers` and `pg.public.orders` as Avro with Schema Registry. Verified: inserts, updates (with before/after) arrive in Kafka.
