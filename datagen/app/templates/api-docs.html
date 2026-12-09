@@ -1,0 +1,269 @@
+<!DOCTYPE html>
+<html lang="en" class="h-full">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>API Documentation - Insurance Data Generator</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    fontFamily: {
+                        sans: ['Inter var', ...defaultTheme.fontFamily.sans],
+                        mono: ['Menlo', 'Monaco', 'Consolas', "Liberation Mono", "Courier New", 'monospace'],
+                    },
+                    colors: {
+                        swagger: {
+                            header: '#1b1b1b',
+                            bg: '#fafafa',
+                            method: {
+                                get: '#61affe',
+                                post: '#49cc90',
+                                put: '#fca130',
+                                delete: '#f93e3e'
+                            }
+                        }
+                    }
+                },
+            },
+        }
+    </script>
+    <style>
+        .method-get { background-color: rgba(97, 175, 254, .1); color: #61affe; border: 1px solid #61affe; }
+        .method-post { background-color: rgba(73, 204, 144, .1); color: #49cc90; border: 1px solid #49cc90; }
+        .endpoint-box:hover { background-color: rgba(0,0,0,.02); }
+        .swagger-section { border: 1px solid #e8e8e8; }
+        .swagger-section:hover { background-color: rgba(0,0,0,.02); }
+    </style>
+</head>
+<body class="bg-swagger-bg min-h-full">
+    <div class="min-h-full">
+        <!-- Swagger-style header -->
+        <div class="bg-swagger-header">
+            <header class="py-4">
+                <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                    <div class="flex items-center justify-between">
+                        <div>
+                            <h1 class="text-2xl font-semibold text-white">Insurance Data Generator</h1>
+                            <p class="mt-1 text-gray-400 text-sm">API Reference</p>
+                        </div>
+                        <div class="flex items-center gap-4">
+                            <a href="/" class="text-gray-400 hover:text-white text-sm">Generator</a>
+                            <a href="/docs" class="text-gray-400 hover:text-white text-sm">Swagger UI</a>
+                            <a href="https://github.com/therealalex" class="text-gray-400 hover:text-white text-sm">GitHub</a>
+                        </div>
+                    </div>
+                </div>
+            </header>
+        </div>
+
+        <main class="py-8">
+            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+                <!-- Base URL -->
+                <div class="mb-8 bg-white rounded-md shadow-sm p-4 border border-gray-200">
+                    <div class="flex items-center gap-2">
+                        <span class="text-sm font-semibold text-gray-700">Server URL:</span>
+                        <code class="text-sm bg-gray-50 px-2 py-1 rounded">http://localhost:8000</code>
+                    </div>
+                </div>
+
+                <!-- Endpoints -->
+                <div class="space-y-4">
+                    <!-- Generate Data -->
+                    <div class="mt-8">
+                        <h3 class="text-xl font-semibold text-gray-900">Generate Data</h3>
+                        <div class="mt-4 bg-gray-50 rounded-lg overflow-hidden">
+                            <div class="px-6 py-4">
+                                <h4 class="text-lg font-semibold text-gray-900">POST /generate</h4>
+                                <p class="mt-2 text-gray-600">Start a new data generation job.</p>
+                            </div>
+                            <div class="border-t border-gray-200 px-6 py-4">
+                                <h5 class="text-md font-semibold text-gray-900">Request Body</h5>
+                                <div class="mt-2">
+                                    <pre class="bg-gray-100 p-4 rounded-lg overflow-x-auto">
+{
+    "locale": "en_US",
+    "record_count": 100,
+    "quality_rules": {
+        "missing_emails": 5,
+        "malformed_emails": 5,
+        "missing_marital_status": 5,
+        "out_of_range_ages": 5
+    },
+    "age_ranges": {
+        "normal": {
+            "min": 18,
+            "max": 65
+        },
+        "senior": {
+            "min": 66,
+            "max": 90
+        },
+        "anomaly": {
+            "min": 0,
+            "max": 120
+        }
+    }
+}</pre>
+                                </div>
+                            </div>
+                            <div class="border-t border-gray-200 px-6 py-4">
+                                <h5 class="text-md font-semibold text-gray-900">Response</h5>
+                                <div class="mt-2">
+                                    <pre class="bg-gray-100 p-4 rounded-lg overflow-x-auto">
+{
+    "job_id": "job_1",
+    "progress": 0.0,
+    "status": "pending"
+}</pre>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Check Status -->
+                    <div class="mt-8">
+                        <h3 class="text-xl font-semibold text-gray-900">Check Status</h3>
+                        <div class="mt-4 bg-gray-50 rounded-lg overflow-hidden">
+                            <div class="px-6 py-4">
+                                <h4 class="text-lg font-semibold text-gray-900">GET /status/{job_id}</h4>
+                                <p class="mt-2 text-gray-600">Check the status of a generation job.</p>
+                            </div>
+                            <div class="border-t border-gray-200 px-6 py-4">
+                                <h5 class="text-md font-semibold text-gray-900">Path Parameters</h5>
+                                <div class="mt-2">
+                                    <table class="min-w-full divide-y divide-gray-200">
+                                        <thead class="bg-gray-100">
+                                            <tr>
+                                                <th class="px-4 py-2 text-left text-sm font-semibold text-gray-900">Parameter</th>
+                                                <th class="px-4 py-2 text-left text-sm font-semibold text-gray-900">Description</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody class="divide-y divide-gray-200 bg-white">
+                                            <tr>
+                                                <td class="px-4 py-2 text-sm font-mono text-violet-600">job_id</td>
+                                                <td class="px-4 py-2 text-sm text-gray-900">ID of the generation job</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                </div>
+                            </div>
+                            <div class="border-t border-gray-200 px-6 py-4">
+                                <h5 class="text-md font-semibold text-gray-900">Response</h5>
+                                <div class="mt-2">
+                                    <pre class="bg-gray-100 p-4 rounded-lg overflow-x-auto">
+{
+    "job_id": "job_1",
+    "progress": 45.5,
+    "status": "running",
+    "download_url": "/download/job_1"
+}</pre>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Download Files -->
+                    <div class="swagger-section bg-white rounded-md overflow-hidden">
+                        <div class="endpoint-box">
+                            <div class="px-4 py-2 cursor-pointer">
+                                <div class="flex items-center gap-3">
+                                    <span class="method-get px-2 py-1 text-xs font-semibold rounded-md">GET</span>
+                                    <code class="text-sm font-mono text-gray-900">/download/{job_id}</code>
+                                    <span class="text-sm text-gray-600">Download Generated Files</span>
+                                </div>
+                            </div>
+                            <div class="px-4 py-4 border-t border-gray-100">
+                                <div class="prose prose-sm max-w-none">
+                                    <h4 class="text-xs font-semibold text-gray-700 uppercase mt-0">Parameters</h4>
+                                    <table class="min-w-full mt-2">
+                                        <thead class="bg-gray-50">
+                                            <tr>
+                                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Name</th>
+                                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Type</th>
+                                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Description</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody>
+                                            <tr>
+                                                <td class="px-4 py-2 text-sm font-mono">job_id</td>
+                                                <td class="px-4 py-2 text-sm">string</td>
+                                                <td class="px-4 py-2 text-sm">The ID of the completed generation job</td>
+                                            </tr>
+                                        </tbody>
+                                    </table>
+                                    <h4 class="text-xs font-semibold text-gray-700 uppercase mt-4">Responses</h4>
+                                    <p class="mt-2 text-sm">Returns a ZIP file containing:</p>
+                                    <ul class="list-disc list-inside text-sm">
+                                        <li>customers.csv - Customer data</li>
+                                        <li>policies.csv - Policy data</li>
+                                    </ul>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Download Individual Files -->
+                    <div class="swagger-section bg-white rounded-md overflow-hidden">
+                        <div class="endpoint-box">
+                            <div class="px-4 py-2 cursor-pointer border-b border-gray-100">
+                                <div class="flex items-center gap-3">
+                                    <span class="method-get px-2 py-1 text-xs font-semibold rounded-md">GET</span>
+                                    <code class="text-sm font-mono text-gray-900">/download/{job_id}/customers</code>
+                                    <span class="text-sm text-gray-600">Download Customer Data</span>
+                                </div>
+                            </div>
+                            <div class="px-4 py-2 cursor-pointer">
+                                <div class="flex items-center gap-3">
+                                    <span class="method-get px-2 py-1 text-xs font-semibold rounded-md">GET</span>
+                                    <code class="text-sm font-mono text-gray-900">/download/{job_id}/policies</code>
+                                    <span class="text-sm text-gray-600">Download Policy Data</span>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Response Codes -->
+                <div class="mt-8">
+                    <h2 class="text-lg font-semibold mb-4">Response Status Codes</h2>
+                    <div class="bg-white rounded-md shadow-sm overflow-hidden border border-gray-200">
+                        <table class="min-w-full divide-y divide-gray-200">
+                            <thead class="bg-gray-50">
+                                <tr>
+                                    <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Code</th>
+                                    <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Description</th>
+                                </tr>
+                            </thead>
+                            <tbody class="divide-y divide-gray-200">
+                                <tr>
+                                    <td class="px-4 py-2 text-sm font-mono">200</td>
+                                    <td class="px-4 py-2 text-sm">Success</td>
+                                </tr>
+                                <tr>
+                                    <td class="px-4 py-2 text-sm font-mono">400</td>
+                                    <td class="px-4 py-2 text-sm">Bad Request - Invalid parameters</td>
+                                </tr>
+                                <tr>
+                                    <td class="px-4 py-2 text-sm font-mono">404</td>
+                                    <td class="px-4 py-2 text-sm">Not Found - Job or file not found</td>
+                                </tr>
+                                <tr>
+                                    <td class="px-4 py-2 text-sm font-mono">422</td>
+                                    <td class="px-4 py-2 text-sm">Validation Error - Invalid request body</td>
+                                </tr>
+                                <tr>
+                                    <td class="px-4 py-2 text-sm font-mono">500</td>
+                                    <td class="px-4 py-2 text-sm">Internal Server Error</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </main>
+    </div>
+</body>
+</html>

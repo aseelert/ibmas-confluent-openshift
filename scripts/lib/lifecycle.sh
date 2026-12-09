@@ -69,7 +69,7 @@ sr_subjects() { # soft then hard delete of Schema Registry subjects
   local sub perm
   if [ "${DRY_RUN:-0}" != 1 ] && ! oc get pod schemaregistry-0 -n "$NS" >/dev/null 2>&1; then return 0; fi
   for sub in "$@"; do for perm in "" "?permanent=true"; do
-    soft oc exec -n "$NS" schemaregistry-0 -c schemaregistry -- curl -sk -o /dev/null -X DELETE "https://localhost:8081/subjects/$sub$perm"
+    soft oc exec -n "$NS" schemaregistry-0 -c schemaregistry -- curl -sk -o /dev/null -X DELETE "https://schemaregistry-0.schemaregistry.confluent.svc.cluster.local:8081/subjects/$sub$perm"
   done; done
 }
 del_routes() { soft oc delete route controlcenter cmf -n "$NS" --ignore-not-found; }

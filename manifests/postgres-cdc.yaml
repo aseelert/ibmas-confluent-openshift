@@ -48,6 +48,10 @@ spec:
     topic.creation.default.replication.factor: "3"
     topic.creation.default.partitions: "3"
     key.converter: io.confluent.connect.avro.AvroConverter
-    key.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
+    key.converter.schema.registry.url: https://schemaregistry.confluent.svc.cluster.local:8081
+    key.converter.schema.registry.ssl.truststore.location: /mnt/sslcerts/truststore.jks
+    key.converter.schema.registry.ssl.truststore.password: "${file:/mnt/sslcerts/jksPassword.txt:jksPassword}"
     value.converter: io.confluent.connect.avro.AvroConverter
-    value.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
+    value.converter.schema.registry.url: https://schemaregistry.confluent.svc.cluster.local:8081
+    value.converter.schema.registry.ssl.truststore.location: /mnt/sslcerts/truststore.jks
+    value.converter.schema.registry.ssl.truststore.password: "${file:/mnt/sslcerts/jksPassword.txt:jksPassword}"

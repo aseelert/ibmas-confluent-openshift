@@ -1,0 +1,163 @@
+"""Settings from environment variables (and an optional .env file). Names of the KAFKA_* and ORACLE_* variables are unchanged
+from the original generator; POSTGRES_*, validation and streaming settings are new."""
+import re
+from functools import lru_cache
+from pathlib import Path
+from typing import Optional
+
+from pydantic import Field, field_validator, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,29}$")
+TOPIC_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
+
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore")
+
+    # --- general ---
+    DEBUG: bool = False
+    OUTPUT_DIR: Path = Path("output")
+    MAX_JOB_AGE_HOURS: int = 24
+    POD_NAME: str = Field(default="local", validation_alias="HOSTNAME")
+
+    # --- Kafka (direct producer) ---
+    KAFKA_ENABLED: bool = False
+    KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9092"
+    KAFKA_CUSTOMER_TOPIC: str = "ibmas_customers"
+    KAFKA_POLICY_TOPIC: str = "ibmas_policies"
+    KAFKA_SECURITY_PROTOCOL: str = "PLAINTEXT"
+    KAFKA_SASL_MECHANISM: Optional[str] = None
+    KAFKA_SASL_USERNAME: Optional[str] = None
+    KAFKA_SASL_PASSWORD: Optional[str] = None
+    KAFKA_SSL_CA_LOCATION: Optional[str] = None
+    KAFKA_MESSAGE_FORMAT: str = "json"
+    KAFKA_SCHEMA_REGISTRY_URL: Optional[str] = None
+    KAFKA_SCHEMA_REGISTRY_API_KEY: Optional[str] = None
+    KAFKA_SCHEMA_REGISTRY_API_SECRET: Optional[str] = None
+    KAFKA_SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO: Optional[str] = None
+    KAFKA_SCHEMA_REGISTRY_BASIC_AUTH_CREDENTIALS_SOURCE: str = "USER_INFO"
+    KAFKA_AUTO_CREATE_TOPICS: bool = True
+    KAFKA_PARTITIONS: int = 3
+    KAFKA_REPLICATION_FACTOR: int = 3        # capped to the number of brokers when topics are created
+    KAFKA_MIN_ISR: int = 2                   # capped to the replication factor
+    KAFKA_CANARY_TOPIC: str = "datagen.healthcheck"
+
+    # --- PostgreSQL ---
+    POSTGRES_ENABLED: bool = False
+    POSTGRES_HOST: str = "localhost"
+    POSTGRES_PORT: int = 5432
+    POSTGRES_DB: str = "demo"
+    POSTGRES_USER: str = "datagen"
+    POSTGRES_PASSWORD: Optional[str] = None
+    POSTGRES_SCHEMA: str = "insurance"
+    POSTGRES_SSLMODE: str = "prefer"
+    POSTGRES_CONNECT_TIMEOUT: int = 5
+    POSTGRES_ADMIN_USER: str = "postgres"    # only used by `python -m app.cli init-db`
+    POSTGRES_ADMIN_PASSWORD: Optional[str] = None
+    POSTGRES_SOURCE_SYSTEM: str = "postgres"
+    DEBEZIUM_ROLE: str = "debezium"
+    DEBEZIUM_PASSWORD: Optional[str] = None
+    PUBLICATION_NAME: str = "dbz_insurance"
+    SLOT_NAME: str = "debezium_insurance"
+
+    # --- Oracle ---
+    ORACLE_ENABLED: bool = False
+    ORACLE_CONNECTION_STRING: str = "localhost:1521/XEPDB1"
+    ORACLE_USERNAME: str = "SYSTEM"
+    ORACLE_PASSWORD: str = "oracle"
+    ORACLE_SCHEMA: str = "CDCDEMO"
+    ORACLE_SCHEMA_PASSWORD: Optional[str] = None
+    ORACLE_CUSTOMERS_TABLE: str = "ibmas_customers"
+    ORACLE_POLICIES_TABLE: str = "ibmas_policies"
+
+    # --- end-to-end validation (Connect, Flink, topics written by Debezium and Flink) ---
+    CONNECT_URL: Optional[str] = None
+    CONNECTOR_NAME: str = "insurance-cdc-postgres"
+    CMF_URL: Optional[str] = None
+    CMF_ENVIRONMENT: str = "retail-demo"
+    FLINK_STATEMENT_PREFIX: str = "insurance-"
+    CDC_CUSTOMER_TOPIC: str = "insurance.cdc.customers"
+    CDC_POLICY_TOPIC: str = "insurance.cdc.policies"
+    CURATED_CUSTOMER_TOPIC: str = "insurance.curated.customers"
+    CURATED_POLICY_TOPIC: str = "insurance.curated.policies-enriched"
+    GOVERNANCE_TOPIC: str = "insurance.governance.violations"
+    AGGREGATE_TOPIC: str = "insurance.agg.quality-by-source"
+
+    # --- streaming (CronJob) ---
+    STREAM_SINKS: str = "postgres"           # comma separated: postgres,kafka,oracle
+    STREAM_CUSTOMERS: int = 5
+    STREAM_UPDATES: int = 3
+    STREAM_LOCALE: str = "en_US"
+    STREAM_INTERVAL_SECONDS: int = 10        # a CronJob fires at most once a minute: one run loops with this interval
+    STREAM_DURATION_SECONDS: int = 55        # how long one CronJob run keeps looping (must be below the 60 s schedule)
+    STREAM_MAX_CUSTOMERS: int = 20000        # PostgreSQL keeps at most this many customers, the oldest are deleted (0 = no limit)
+    STREAM_MISSING_EMAILS: float = 5
+    STREAM_MALFORMED_EMAILS: float = 2
+    STREAM_MISSING_MARITAL: float = 3
+    STREAM_OUT_OF_RANGE_AGES: float = 1
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _empty_to_none(cls, v, info):
+        # ".env" files and Kubernetes manifests often carry KEY= with no value; treat as unset for Optional fields.
+        if v == "" and cls.model_fields[info.field_name].default is None:
+            return None
+        return v
+
+    @field_validator("KAFKA_MESSAGE_FORMAT")
+    @classmethod
+    def _fmt(cls, v):
+        v = v.lower()
+        if v not in {"json", "avro"}:
+            raise ValueError("KAFKA_MESSAGE_FORMAT must be 'json' or 'avro'")
+        return v
+
+    @field_validator("KAFKA_CUSTOMER_TOPIC", "KAFKA_POLICY_TOPIC", "KAFKA_CANARY_TOPIC", "CDC_CUSTOMER_TOPIC", "CDC_POLICY_TOPIC",
+                     "CURATED_CUSTOMER_TOPIC", "CURATED_POLICY_TOPIC", "GOVERNANCE_TOPIC", "AGGREGATE_TOPIC")
+    @classmethod
+    def _topic(cls, v):
+        # The original check rejected dots and hyphens, which are valid Kafka topic characters (and used by this platform).
+        if not TOPIC_RE.match(v):
+            raise ValueError(f"invalid Kafka topic name {v!r} (letters, digits, '.', '_' and '-' only)")
+        return v
+
+    @field_validator("POSTGRES_SCHEMA", "ORACLE_SCHEMA", "DEBEZIUM_ROLE", "PUBLICATION_NAME", "SLOT_NAME", "POSTGRES_USER")
+    @classmethod
+    def _ident(cls, v):
+        if not IDENT_RE.match(v):
+            raise ValueError(f"{v!r} is not a safe SQL identifier (letters, digits, '_', max 30)")
+        return v
+
+    @model_validator(mode="after")
+    def _cross(self):
+        if self.KAFKA_ENABLED:
+            if ":" not in self.KAFKA_BOOTSTRAP_SERVERS:
+                raise ValueError("KAFKA_BOOTSTRAP_SERVERS must look like host:port[,host:port]")
+            if self.KAFKA_MESSAGE_FORMAT == "avro" and not self.KAFKA_SCHEMA_REGISTRY_URL:
+                raise ValueError("KAFKA_SCHEMA_REGISTRY_URL is required when KAFKA_MESSAGE_FORMAT=avro")
+        if self.ORACLE_ENABLED and ("/" not in self.ORACLE_CONNECTION_STRING):
+            raise ValueError("ORACLE_CONNECTION_STRING must look like host:port/service")
+        return self
+
+    @property
+    def stream_sink_list(self) -> list[str]:
+        return [s.strip().lower() for s in self.STREAM_SINKS.split(",") if s.strip()]
+
+    @property
+    def schema_registry_auth(self) -> Optional[str]:
+        if self.KAFKA_SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO:
+            return self.KAFKA_SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO
+        if self.KAFKA_SCHEMA_REGISTRY_API_KEY and self.KAFKA_SCHEMA_REGISTRY_API_SECRET:
+            return f"{self.KAFKA_SCHEMA_REGISTRY_API_KEY}:{self.KAFKA_SCHEMA_REGISTRY_API_SECRET}"
+        return None
+
+
+@lru_cache
+def get_settings() -> Settings:
+    s = Settings()
+    s.OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    return s
+
+
+settings = get_settings()

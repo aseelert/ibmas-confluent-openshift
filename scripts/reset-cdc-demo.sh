@@ -17,7 +17,7 @@ echo "== Debezium connector and topics"
 oc exec -i -n $NS connect-0 -c connect -- python3 - <<'PY' 2>&1 | tail -3
 import urllib.request, urllib.error, time, ssl
 X = ssl._create_unverified_context()
-B = "https://localhost:8083/connectors/retail-cdc-postgres"
+B = "https://connect-0.connect.confluent.svc.cluster.local:8083/connectors/retail-cdc-postgres"
 def call(m, p=""):
     try:
         return urllib.request.urlopen(urllib.request.Request(B + p, method=m), context=X).status

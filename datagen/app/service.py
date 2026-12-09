@@ -1,0 +1,224 @@
+"""Job handling and sink orchestration.
+
+Job state lives in files (<OUTPUT_DIR>/<job_id>/meta.json plus customers/policies .jsonl and .csv), not in process memory.
+The original kept jobs in a dict and named them job_<len+1>: with 2 replicas the other pod answered 404, a restart lost every
+job, and after a cleanup a new job could reuse the id of a running one.
+"""
+import csv
+import json
+import random
+import shutil
+import time
+import uuid
+import zipfile
+from pathlib import Path
+from typing import Any, Optional
+
+import structlog
+
+from .config import settings
+from .generator import AgeRange, AgeRanges, GeneratorConfig, InsuranceDataGenerator, QualityRules
+from .records import (CSV_HEADERS, CUSTOMER_FIELDS, POLICY_FIELDS, csv_row, customer_record, policy_record, read_jsonl,
+                      write_jsonl)
+from .sinks.base import WriteResult
+from .sinks.kafka import KafkaSink
+from .sinks.oracle import OracleSink
+from .sinks.postgres import PostgresSink
+
+log = structlog.get_logger()
+
+
+def get_sink(name: str, **kw):
+    if name == "kafka":
+        return KafkaSink(kw.get("message_format"))
+    if name == "oracle":
+        return OracleSink()
+    if name == "postgres":
+        return PostgresSink()
+    raise ValueError(f"unknown sink {name!r}")
+
+
+def sink_status() -> dict[str, dict[str, Any]]:
+    out = {}
+    for n in ("postgres", "kafka", "oracle"):
+        s = get_sink(n)
+        out[n] = {"enabled": s.enabled}
+        if s.enabled:
+            ok, msg = s.test_connection()
+            out[n].update({"ok": ok, "message": msg})
+    return out
+
+
+# ---- jobs ----------------------------------------------------------------------------------------------------------
+def job_dir(job_id: str) -> Path:
+    if not job_id.replace("-", "").isalnum():          # path traversal guard: ids are uuid hex
+        raise ValueError("invalid job id")
+    return settings.OUTPUT_DIR / job_id
+
+
+def read_meta(job_id: str) -> Optional[dict[str, Any]]:
+    try:
+        return json.loads((job_dir(job_id) / "meta.json").read_text())
+    except (FileNotFoundError, ValueError, json.JSONDecodeError):
+        return None
+
+
+def write_meta(job_id: str, **changes) -> dict[str, Any]:
+    d = job_dir(job_id)
+    d.mkdir(parents=True, exist_ok=True)
+    meta = read_meta(job_id) or {"job_id": job_id, "created_at": time.time(), "status": "pending", "progress": 0.0}
+    meta.update(changes)
+    tmp = d / "meta.json.tmp"
+    tmp.write_text(json.dumps(meta))
+    tmp.replace(d / "meta.json")                        # atomic: a reader on the other pod never sees half a file
+    return meta
+
+
+def new_job() -> str:
+    job_id = uuid.uuid4().hex[:16]
+    write_meta(job_id)
+    return job_id
+
+
+def cleanup_old_jobs() -> int:
+    removed, limit = 0, time.time() - settings.MAX_JOB_AGE_HOURS * 3600
+    for d in settings.OUTPUT_DIR.iterdir():
+        if d.is_dir() and (d / "meta.json").exists():
+            meta = read_meta(d.name) or {}
+            if meta.get("created_at", 0) < limit:
+                shutil.rmtree(d, ignore_errors=True)
+                removed += 1
+    return removed
+
+
+def build_config(locale: str, count: int, rules: dict, ages: Optional[dict] = None, seed=None, id_start: int = 1) -> GeneratorConfig:
+    ages = ages or {}
+    d = AgeRanges()
+    return GeneratorConfig(
+        locale=locale, record_count=count, seed=seed, id_start=id_start, quality_rules=QualityRules(**rules),
+        age_ranges=AgeRanges(normal=AgeRange(**ages.get("normal", {"min": d.normal.min, "max": d.normal.max})),
+                             senior=AgeRange(**ages.get("senior", {"min": d.senior.min, "max": d.senior.max})),
+                             anomaly=AgeRange(**ages.get("anomaly", {"min": d.anomaly.min, "max": d.anomaly.max}))))
+
+
+def run_generation(job_id: str, config: GeneratorConfig) -> None:
+    try:
+        write_meta(job_id, status="running", locale=config.locale, record_count=config.record_count)
+        last = [0.0]
+
+        def progress(p: float):
+            if p - last[0] >= 2 or p >= 100:
+                last[0] = p
+                write_meta(job_id, progress=round(p, 1))
+
+        customers, policies = InsuranceDataGenerator(config).generate_data(callback=progress)
+        c_recs, p_recs = [customer_record(c) for c in customers], [policy_record(p) for p in policies]
+        d = job_dir(job_id)
+        write_jsonl(d / "customers.jsonl", c_recs)
+        write_jsonl(d / "policies.jsonl", p_recs)
+        for kind, recs, fields in (("customers", c_recs, CUSTOMER_FIELDS), ("policies", p_recs, POLICY_FIELDS)):
+            with open(d / f"{kind}.csv", "w", newline="", encoding="utf-8") as fh:
+                w = csv.writer(fh)
+                w.writerow(CSV_HEADERS[kind][config.locale])
+                w.writerows(csv_row(r, fields, config.locale) for r in recs)
+        gov = {}
+        for r in c_recs:
+            for tag in filter(None, (r["Governance"] or "").split(",")):
+                gov[tag] = gov.get(tag, 0) + 1
+        write_meta(job_id, status="completed", progress=100.0, customers=len(c_recs), policies=len(p_recs), governance=gov,
+                   download_url=f"/download/{job_id}")
+    except Exception as e:
+        log.error("generation_failed", job_id=job_id, error=str(e))
+        write_meta(job_id, status="failed", error=str(e))
+
+
+def load_job_records(job_id: str) -> tuple[list[dict], list[dict], str]:
+    meta = read_meta(job_id)
+    if not meta:
+        raise FileNotFoundError("job not found")
+    if meta.get("status") != "completed":
+        raise RuntimeError("job not completed")
+    d = job_dir(job_id)
+    return read_jsonl(d / "customers.jsonl"), read_jsonl(d / "policies.jsonl"), meta.get("locale", "en_US")
+
+
+def make_zip(job_id: str) -> Path:
+    d = job_dir(job_id)
+    z = d / "insurance_data.zip"
+    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+        for kind in ("customers", "policies"):
+            if (d / f"{kind}.csv").exists():
+                zf.write(d / f"{kind}.csv", f"{kind}.csv")
+    return z
+
+
+def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None) -> WriteResult:
+    customers, policies, locale = load_job_records(job_id)
+    sink = get_sink(sink_name, message_format=message_format)
+    if not sink.enabled:
+        return WriteResult(sink_name, False, message=f"{sink_name} is not enabled in this deployment")
+    ok, msg = sink.test_connection()
+    if not ok:
+        return WriteResult(sink_name, False, message=msg)
+    return sink.write(customers, policies, locale)
+
+
+# ---- streaming round (CronJob / "run now" in the UI) -----------------------------------------------------------------
+def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, customers: Optional[int] = None,
+                 updates: Optional[int] = None) -> dict[str, Any]:
+    """One round: N new customers with one policy each into every sink, plus M updates in PostgreSQL (CDC update events).
+    Several pods may run this at once: PostgreSQL ids come from sequences, Kafka/Oracle assign their own."""
+    t0 = time.time()
+    sinks = sinks or settings.stream_sink_list
+    n, m = customers if customers is not None else settings.STREAM_CUSTOMERS, updates if updates is not None else settings.STREAM_UPDATES
+    cfg = build_config(settings.STREAM_LOCALE, n, dict(
+        missing_emails=settings.STREAM_MISSING_EMAILS, malformed_emails=settings.STREAM_MALFORMED_EMAILS,
+        missing_marital_status=settings.STREAM_MISSING_MARITAL, out_of_range_ages=settings.STREAM_OUT_OF_RANGE_AGES))
+    # PostgreSQL and Oracle assign their own ids, Kafka uses the CustID of the record as it is. A random base keeps ids unique
+    # across rounds and pods (Avro int is 32 bit), otherwise every round would overwrite customers 1..N in a compacted/upsert view.
+    cfg.id_start = random.randint(1_000_000, 2_000_000_000 - n - 1)
+    cust, pol = InsuranceDataGenerator(cfg).generate_data()
+    c_recs, p_recs = [customer_record(c) for c in cust], [policy_record(p) for p in pol]
+    results, updated = [], 0
+    for name in sinks:
+        sink = get_sink(name)
+        if not sink.enabled:
+            results.append(WriteResult(name, False, message="not enabled").as_dict())
+            continue
+        res = sink.write(c_recs, p_recs, cfg.locale)
+        results.append(res.as_dict())
+    pg = PostgresSink()
+    if "postgres" in sinks and pg.enabled and m:
+        try:
+            updated = pg.apply_updates(m)
+        except Exception as e:
+            results.append(WriteResult("postgres-updates", False, message=str(e)).as_dict())
+    trimmed = 0
+    if "postgres" in sinks and pg.enabled and settings.STREAM_MAX_CUSTOMERS:
+        try:
+            trimmed = pg.trim(settings.STREAM_MAX_CUSTOMERS)
+        except Exception as e:
+            log.warning("trim_failed", error=str(e))
+    ok = all(r["ok"] for r in results if r["message"] != "not enabled") and bool(results)
+    ms = int((time.time() - t0) * 1000)
+    if pg.enabled:
+        err = "; ".join(r["message"] for r in results if not r["ok"]) or None
+        pg.log_run(trigger, ",".join(sinks), n, n, updated, ok, ms, err)
+    return {"ok": ok, "trigger": trigger, "customers": n, "policies": n, "updates": updated, "deleted": trimmed, "duration_ms": ms, "results": results,
+            "pod": settings.POD_NAME}
+
+
+def stream_loop(interval: int, duration: int, trigger: str = "cron") -> dict[str, Any]:
+    """Run stream_round every `interval` seconds for `duration` seconds (Kubernetes CronJobs cannot fire more than once a minute)."""
+    start, rounds, failed, last = time.time(), 0, 0, {}
+    while True:
+        tick = time.time()
+        last = stream_round(trigger)
+        rounds += 1
+        failed += 0 if last["ok"] else 1
+        log.info("stream_round", n=rounds, ok=last["ok"], ms=last["duration_ms"], updates=last["updates"])
+        nxt = tick + interval
+        if nxt - start >= duration or duration <= 0:
+            break
+        time.sleep(max(0.0, nxt - time.time()))
+    return {"ok": failed == 0, "rounds": rounds, "failed": failed, "last": last}

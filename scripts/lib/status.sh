@@ -60,7 +60,7 @@ _json_plugins() {
 for p in json.load(sys.stdin): print(p["class"]+"\t"+p.get("version","-"))' 2>/dev/null
   fi
 }
-_connect_get() { pod_get "$_NS" connect-0 connect "https://localhost:8083$1" 8; }
+_connect_get() { pod_get "$_NS" connect-0 connect "https://connect-0.connect.confluent.svc.cluster.local:8083$1" 8; }
 
 # ---- cmd_status ------------------------------------------------------------------------------------------------
 _status_once() {
