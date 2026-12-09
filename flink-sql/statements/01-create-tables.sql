@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS `retail.curated.orders-flat` (
+CREATE TABLE IF NOT EXISTS `retail.silver.orders_flat` (
   `id` INT,
   `customer_id` INT,
   `product` STRING,

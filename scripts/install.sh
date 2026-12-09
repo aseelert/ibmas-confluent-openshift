@@ -7,11 +7,15 @@ set -euo pipefail
 NS=confluent
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/scripts/connect.sh"
+. "$DIR/scripts/lib/ui.sh"
 . "$DIR/versions.env"   # CFK_CHART, FLINK_OP, CMF (exact pins)
 STEP=${STEP:-all}
 step() { echo; echo "=================== $(date +%T) $*"; }
-helm repo add confluentinc https://packages.confluent.io/helm >/dev/null 2>&1 || true
-helm repo update confluentinc >/dev/null
+case "$STEP" in
+  all|operator|flink)
+    helm repo add confluentinc https://packages.confluent.io/helm >/dev/null 2>&1 || true
+    helm repo update confluentinc >/dev/null;;
+esac
 
 if [ "$STEP" = all ] || [ "$STEP" = operator ]; then
   step "1 namespace and Confluent for Kubernetes operator $CFK_CHART"
@@ -26,6 +30,7 @@ if [ "$STEP" = all ] || [ "$STEP" = platform ]; then
   step "2 Confluent Platform: 3 KRaft controllers, 3 brokers, Schema Registry, Control Center"
   # security and placement first: CA for the generated certificates, node zone labels, Kafka service account, NetworkPolicy
   bash "$DIR/scripts/tls-ca.sh"
+  bash "$DIR/scripts/auth-secrets.sh"   # kafka-users, <component>-kafka-cred, basic-c3 (idempotent, writes env/auth-admin.txt)
   bash "$DIR/scripts/label-zones.sh"
   oc apply -f "$DIR/manifests/rbac-kafka.yaml" -f "$DIR/manifests/networkpolicy.yaml"
   oc apply -f "$DIR/manifests/confluent-platform.yaml" --dry-run=server
@@ -56,20 +61,27 @@ if [ "$STEP" = all ] || [ "$STEP" = connect ]; then
     [ "$s" = RUNNING ] && break; sleep 10
   done
   echo "connect phase=$s"; [ "$s" = RUNNING ] || { oc get pods -n $NS; echo "STOP: connect not running"; exit 1; }
+  wait_connector "$NS" cfk-connect-retail-datagen
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = cdc ]; then
   step "2c Debezium PostgreSQL CDC connector and its topics"
   oc apply -f "$DIR/manifests/postgres-cdc.yaml"
-  for i in $(seq 1 30); do
-    st=$(oc exec -n $NS connect-0 -c connect -- curl -sk -m 8 https://connect-0.connect.confluent.svc.cluster.local:8083/connectors/cfk-connect-postgres/status 2>/dev/null || true)
-    echo "$st" | grep -q '"tasks":\[{[^]]*"state":"RUNNING"' && break; sleep 10
-  done
-  echo "$st"
+  wait_connector "$NS" cfk-connect-retail-postgres
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = kafkaui ]; then
   step "2d Kafbat UI (Kafka, Schema Registry and Connect browser, TLS trust from retail-truststore)"
+  if [ -z "$(oc get secret kafka-ui-credentials -n "$NS" --ignore-not-found -o name)" ]; then
+    oc get secret admin-kafka-cred -n "$NS" -o jsonpath='{.data.plain\.txt}' | python3 -c '
+import base64, json, secrets, sys
+creds = dict(line.split("=", 1) for line in base64.b64decode(sys.stdin.read()).decode().splitlines() if "=" in line)
+jaas = "org.apache.kafka.common.security.plain.PlainLoginModule required username=%s password=%s;" % (
+    json.dumps(creds["username"]), json.dumps(creds["password"]))
+print(json.dumps({"apiVersion":"v1", "kind":"Secret", "metadata":{"name":"kafka-ui-credentials"},
+                  "stringData":{"sasl-jaas-config":jaas,"ui-password":secrets.token_urlsafe(24)}}))
+' | oc create -n "$NS" -f -
+  fi
   oc apply -f "$DIR/manifests/kafka-ui.yaml"
   oc rollout status deploy/kafka-ui -n $NS --timeout=300s
 fi
@@ -80,12 +92,26 @@ if [ "$STEP" = all ] || [ "$STEP" = flink ]; then
   # Helm installs a chart's crds/ only on first install and never upgrades them (Apache Flink operator upgrade docs): apply them
   # explicitly, server-side, before every install or upgrade. CFK is different: its operator upgrades its own CRDs (manageCRDs=true).
   helm show crds confluentinc/flink-kubernetes-operator --version "$FLINK_OP" | oc apply --server-side --force-conflicts -f -
-  helm upgrade --install cp-flink-kubernetes-operator confluentinc/flink-kubernetes-operator --version "$FLINK_OP" \
+  helm upgrade --install --skip-crds cp-flink-kubernetes-operator confluentinc/flink-kubernetes-operator --version "$FLINK_OP" \
     --namespace $NS --set watchNamespaces="{$NS}" \
     --set podSecurityContext.runAsUser=null --set podSecurityContext.runAsGroup=null --wait --timeout 10m
   step "4 Confluent Manager for Apache Flink (CMF)"
+  if helm status cmf -n "$NS" >/dev/null 2>&1; then
+    if ! helm get values cmf -a -n "$NS" -o json | python3 -c '
+import json, sys
+sys.exit(0 if json.load(sys.stdin).get("encryption", {}).get("enabled") is True else 1)
+'; then
+      echo "STOP: this CMF release requires a planned migration to an encrypted database" >&2
+      exit 1
+    fi
+  fi
+  if [ -z "$(oc get secret cmf-encryption-key -n "$NS" --ignore-not-found -o name)" ]; then
+    openssl rand 32 | oc create secret generic cmf-encryption-key -n "$NS" --from-file=encryption-key=/dev/stdin
+  fi
   helm upgrade --install cmf confluentinc/confluent-manager-for-apache-flink --version "$CMF" \
-    --namespace $NS --set encryption.enabled=false --set watchNamespaces="{$NS}" \
+    --namespace $NS --set encryption.enabled=true --set watchNamespaces="{$NS}" \
+    --set encryption.key.kubernetesSecretName=cmf-encryption-key \
+    --set encryption.key.kubernetesSecretProperty=encryption-key \
     --set podSecurity.securityContext.fsGroup=null --set podSecurity.securityContext.runAsUser=null --wait --timeout 10m
   oc get pods -n $NS
 fi

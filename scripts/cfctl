@@ -53,17 +53,12 @@ A1=${ARGS[1]:-}; A2=${ARGS[2]:-}
 
 do_login() {
   [ "$DRY_RUN" = 1 ] && { ui_dim "+ (login skipped in --dry-run)"; return 0; }
-  if [ -n "$OCP_SERVER" ]; then
-    export OCP_API=$OCP_SERVER
-    [ -n "$OCP_USER_ARG" ] && export OCP_USER=$OCP_USER_ARG
-    if [ "$PW_STDIN" = 1 ]; then IFS= read -r OCP_PASSWORD; export OCP_PASSWORD; fi
-    command -v oc >/dev/null || die "oc not found in PATH"
-    if [ -n "${OCP_USER:-}" ] && [ -n "${OCP_PASSWORD:-}" ]; then
-      oc login "$OCP_API" -u "$OCP_USER" -p "$OCP_PASSWORD" --insecure-skip-tls-verify=true >/dev/null || die "oc login failed"
-    fi
-  elif [ -n "$OCP_USER_ARG" ] || [ "$PW_STDIN" = 1 ]; then
-    [ -n "$OCP_USER_ARG" ] && export OCP_USER=$OCP_USER_ARG
-    if [ "$PW_STDIN" = 1 ]; then IFS= read -r OCP_PASSWORD; export OCP_PASSWORD; fi
+  if [ -n "$OCP_SERVER" ]; then export CFCTL_OCP_SERVER=$OCP_SERVER; fi
+  if [ -n "$OCP_USER_ARG" ]; then export CFCTL_OCP_USER=$OCP_USER_ARG; fi
+  if [ "$PW_STDIN" = 1 ]; then
+    IFS= read -r CFCTL_OCP_PASSWORD || die "could not read password"
+    [ -n "$CFCTL_OCP_PASSWORD" ] || die "empty password"
+    export CFCTL_OCP_PASSWORD
   fi
   # shellcheck disable=SC1091
   . "$ROOT/scripts/connect.sh" || die "cannot log in to the cluster"

@@ -1,4 +1,4 @@
-CREATE TABLE IF NOT EXISTS `retail.agg.sales-by-country` (
+CREATE TABLE IF NOT EXISTS `retail.gold.sales_by_country` (
   `country` STRING,
   `orders` BIGINT,
   `revenue` DOUBLE,

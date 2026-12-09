@@ -45,7 +45,7 @@ _h_ocok() { command -v oc >/dev/null 2>&1 && return 0; _h_rec WARN "${_H_SEC:-he
 _h_pyok() { command -v python3 >/dev/null 2>&1 && return 0; _h_rec WARN "$1" "python3 not found, check skipped"; return 1; }
 # In-pod Kafka tools: port 9092 needs SASL/PLAIN + TLS now. scripts/kafka-admin.sh writes the admin client config to /tmp/admin.properties in kafka-0.
 _h_kx() { _h_to 90 oc exec -n "$NS" kafka-0 -c kafka -- "$@" 2>/dev/null; }
-_h_bs=localhost:9092
+_h_bs=kafka-0.kafka.${NS:-confluent}.svc.cluster.local:9092
 _h_kcfg() { _h_to 60 bash "${CFCTL_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}/scripts/kafka-admin.sh" >/dev/null 2>&1 || true; }
 
 # _h_route_get <route> <path> <outfile>: prints the HTTP code (000 when unreachable); pins the host to the router node if DNS fails
@@ -86,18 +86,20 @@ for label,rx in want:
 
 chk_crs() {
   _h_sec "Confluent for Kubernetes resources"; _h_ocok || return 0
-  local k out nm ph
-  for k in kraftcontroller kafka schemaregistry controlcenter connect connector kafkatopic; do
-    if ! out=$(_h_oc get "$k" -n "$NS" -o custom-columns=N:.metadata.name,P:.status.phase --no-headers 2>&1); then
+  local k out nm ph column
+  for k in kraftcontroller kafka schemaregistry controlcenter connect connectors.platform.confluent.io kafkatopics.platform.confluent.io; do
+    column=.status.phase
+    [ "$k" != connectors.platform.confluent.io ] || column=.status.state
+    if ! out=$(_h_oc get "$k" -n "$NS" -o "custom-columns=N:.metadata.name,P:$column" --no-headers 2>&1); then
       _h_rec WARN crs "$k: cannot read (CRD missing or no permission)"; continue; fi
     out=$(printf '%s\n' "$out" | grep -v '^No resources')
     if [ -z "$out" ]; then
-      case "$k" in connector|kafkatopic) ;; *) _h_rec WARN crs "$k: none found";; esac; continue; fi
+      case "$k" in connectors.*|kafkatopics.*) ;; *) _h_rec WARN crs "$k: none found";; esac; continue; fi
     while read -r nm ph; do
       [ -n "$nm" ] || continue
       case "$ph" in
         RUNNING) _h_rec PASS crs "$k/$nm phase RUNNING";;
-        CREATED) case "$k" in connector|kafkatopic) _h_rec PASS crs "$k/$nm phase CREATED";; *) _h_rec WARN crs "$k/$nm phase CREATED";; esac;;
+        CREATED) case "$k" in connectors.*|kafkatopics.*) _h_rec PASS crs "$k/$nm phase CREATED";; *) _h_rec WARN crs "$k/$nm phase CREATED";; esac;;
         PROVISIONING|PENDING|CREATING|"<none>"|"") _h_rec WARN crs "$k/$nm phase ${ph:-unknown} (not RUNNING yet)";;
         *) _h_rec FAIL crs "$k/$nm phase $ph";;
       esac
@@ -166,9 +168,15 @@ _h_desc() {
 chk_kafka() {
   _h_sec "Kafka partitions"; _h_ocok || return 0
   if ! _h_desc; then _h_rec WARN kafka "cannot run kafka-topics in kafka-0 (pod missing or not ready)"; return 0; fi
-  local urp off n sample
-  urp=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --describe --under-replicated-partitions | grep -c 'Partition:')
-  off=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --describe --unavailable-partitions | grep -c 'Partition:')
+  local urp off n sample out
+  if ! out=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --describe --under-replicated-partitions); then
+    _h_rec FAIL kafka "cannot check under-replicated partitions"; return 0
+  fi
+  urp=$(printf '%s\n' "$out" | awk '/Partition:/ {n++} END {print n+0}')
+  if ! out=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --describe --unavailable-partitions); then
+    _h_rec FAIL kafka "cannot check unavailable partitions"; return 0
+  fi
+  off=$(printf '%s\n' "$out" | awk '/Partition:/ {n++} END {print n+0}')
   # ISR shrink: partitions whose ISR is smaller than the replica set (sample of the first five)
   sample=$(printf '%s\n' "$_H_DESC" | awk '/Replicas:/ && /Isr:/ {
       t="";p="";r="";i="";for(k=1;k<=NF;k++){if($k=="Topic:")t=$(k+1);if($k=="Partition:")p=$(k+1);if($k=="Replicas:")r=$(k+1);if($k=="Isr:")i=$(k+1)}
@@ -268,7 +276,7 @@ for n,v in sorted(d.items()):
 
 # run SQL in the postgres pod as admin (password comes from the container environment); prints rows, returns non-zero on failure
 _h_psql() {
-  _h_to 60 oc exec -n "$NS" deploy/postgres -c postgres -- bash -c 'PGPASSWORD="$POSTGRESQL_ADMIN_PASSWORD" psql -h 127.0.0.1 -U postgres -d demo -Atq -c "$1"' _ "$1" 2>/dev/null
+  _h_to 60 oc exec -n "$NS" deploy/postgres -c postgres -- bash -c 'PGPASSWORD="$POSTGRESQL_ADMIN_PASSWORD" psql -h 127.0.0.1 -U postgres -d retail -Atq -c "$1"' _ "$1" 2>/dev/null
 }
 
 chk_debezium() {
@@ -406,7 +414,7 @@ _h_endoff() {
 
 chk_freshness() {
   _h_sec "End-to-end freshness"; _h_ocok || return 0
-  local wait=${HEALTH_FRESH_WAIT:-60} topics=${HEALTH_FRESH_TOPICS:-"retail.cdc.orders retail.curated.orders-flat"} t a0 a1 start now el done_
+  local wait=${HEALTH_FRESH_WAIT:-60} topics=${HEALTH_FRESH_TOPICS:-"retail.bronze.orders retail.silver.orders_flat"} t a0 a1 start now el done_
   local names=() base=() i=0 st=()
   for t in $topics; do
     a0=$(_h_endoff "$t")
@@ -480,8 +488,9 @@ for lab,u,a,fmt in (("CPU",rc,ac,"%.1f cores"),("memory",rm,am,"%.1f GiB")):
 
 # ---------- entry point ----------
 cmd_health() {
-  _h_kcfg
   NS=${NS:-confluent}
+  _h_bs=kafka-0.kafka.$NS.svc.cluster.local:9092
+  NS=$NS _h_kcfg
   local sel="" c bad="" ok
   _H_N=0; _H_PASS=0; _H_WARN=0; _H_FAIL=0; _H_JSON=0; _H_DESC=""; _H_DESC_RC=""; _H_LVL=(); _H_CMP=(); _H_MSG=()
   while [ $# -gt 0 ]; do

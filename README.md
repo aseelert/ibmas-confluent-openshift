@@ -22,7 +22,7 @@ Versions are the target of the 2026-12-09 upgrade (CP 8.4.1). Tags were checked 
 | Flink Kubernetes Operator | 1.16.1-cp2 | chart `flink-kubernetes-operator` 1.161.2, image `confluentinc/cp-flink-kubernetes-operator:1.16.1-cp2` | Helm |
 | Confluent Manager for Apache Flink (CMF) | 2.5.1 | chart `confluent-manager-for-apache-flink` 2.5.1, image `confluentinc/cp-cmf:2.5.1` | Helm |
 | Flink for the test job | 2.0.x | `confluentinc/cp-flink:2.0.2-cp5-java17` (unchanged; newer tags exist, e.g. `2.3.0-cp2-java17`, not tested) | CMF (`FlinkApplication`) |
-| Flink for SQL statements | 2.3 | `confluentinc/cp-flink-sql:2.3-cmf2.5-cp2` | CMF (compute pool `pool`) |
+| Flink for SQL statements | 2.3 | `confluentinc/cp-flink-sql:2.3-cmf2.5-cp2` | CMF (compute pool `retail-sql-pool`) |
 | PostgreSQL | 18 | `quay.io/sclorg/postgresql-18-c9s:20261202` (tag exists on quay.io) | plain manifest |
 | OpenShift / Kubernetes | 4.20.46 / 1.33.13 | CFK 3.4.1 supports OpenShift 4.15-4.22 | |
 | Storage | | `managed-nfs-storage` | |
@@ -33,7 +33,7 @@ Trial layout (docs/SIZING.md): 3 KRaft controllers, 3 brokers, 2 Schema Registry
 
 Images come from Docker Hub (anonymous pull limit: 100 per 6 hours per IP). cert-manager must already exist on the cluster (the Flink operator needs its CRDs); it is not installed here.
 
-Chart versions are pinned in `versions.env`; the full lifecycle (CFK, Flink operator, CMF, CRDs) is in [docs/UPGRADE.md](docs/UPGRADE.md) and sizing in [docs/SIZING.md](docs/SIZING.md).
+New CMF installations encrypt the metadata database using the `cmf-encryption-key` Secret. Existing unencrypted installations require a separate migration before switching modes. Chart versions are pinned in `versions.env`; the full lifecycle (CFK, Flink operator, CMF, CRDs) is in [docs/UPGRADE.md](docs/UPGRADE.md) and sizing in [docs/SIZING.md](docs/SIZING.md).
 
 ## Upgrade order and notes
 
@@ -45,9 +45,9 @@ Upgrade to CP 8.4.1 (the stack in the table above). Sources: docs.confluent.io v
 4. **CMF and the Flink operator** are separate Helm releases and are already on the latest charts (CMF 2.5.1, operator chart 1.161.2). CMF 2.5.x supports CP 7.7.x to 8.4.x and Flink 1.18 to 2.3, so no change is needed for CP 8.4.1. The only change is the SQL image `cp-flink-sql:2.3-cmf2.5-cp2` in the compute pool: delete and recreate the compute pool (and its running statements), `STEP=flinksql scripts/install.sh`.
 5. **Rolling concerns**: with 1 KRaft controller the metadata quorum is down while that pod restarts (brokers keep serving but cannot elect leaders or change metadata). With 2 brokers and replication factor 2, `min.insync.replicas=2` blocks producers while one broker restarts; topics with replication 1 are unavailable. Expect a short outage, this is a demo size.
 6. **Known upgrade notes (CFK 3.4.0)**: the default JVM heap is now capped (brokers 50% of `requests.memory`, controllers 80%, max 32 Gi); malformed heap entries in `configOverrides.jvm` (the release notes mention values like `---Xmx3G`) end up as invalid JVM options and the pods fail with `Unrecognized option`; check `configOverrides.jvm` if you set one (this repo sets none that were checked). Control Center 2.2.0 to 2.7.1 is a jump over several minors (2.7.x is the line for CP 8.4); the existing `configOverrides` were not re-tested and Control Center stores its data in its own PVC.
-7. **Result of the upgrade on 2026-12-09 (executed on this cluster)**: KRaft controller, both brokers, both Schema Registry replicas, Connect and Control Center run 8.4.1 / 2.7.1; 0 under-replicated partitions; the metadata version was raised with `kafka-features upgrade --metadata 4.4` (never `--release-version`) and reads `CP-8.4-IV2A`. Debezium 3.2.6-4 and Datagen 0.7.4 load in Connect 8.4.1; Debezium reads PostgreSQL 18.1; `retail-orders-flat` and `retail-sales-by-country` run on `cp-flink-sql:2.3-cmf2.5-cp2` with CMF 2.5.1. The Flink test job (`flink-test.sh`) was not retested with a newer cp-flink image.
+7. **Result of the upgrade on 2026-12-09 (executed on this cluster)**: KRaft controller, both brokers, both Schema Registry replicas, Connect and Control Center run 8.4.1 / 2.7.1; 0 under-replicated partitions; the metadata version was raised with `kafka-features upgrade --metadata 4.4` (never `--release-version`) and reads `CP-8.4-IV2A`. Debezium 3.2.6-4 and Datagen 0.7.4 load in Connect 8.4.1; Debezium reads PostgreSQL 18.1; `retail-silver-orders-flat` and `retail-gold-sales-by-country` run on `cp-flink-sql:2.3-cmf2.5-cp2` with CMF 2.5.1. The Flink test job (`flink-test.sh`) was not retested with a newer cp-flink image.
 8. **Connect takes 15+ minutes to become ready on 8.4.1** with the two plugins, because it scans every plugin directory (about 20 s each). The default liveness probe killed the worker during the scan (exit code 143, restart loop). `manifests/connect.yaml` sets `podTemplate.probe` (liveness `initialDelaySeconds: 1200`) so the first start completes; a later restart is faster.
-9. **A new PostgreSQL needs reset connector offsets.** The Debezium offset (LSN) lives in Connect's offsets topic and survives deleting the `Connector`. After replacing PostgreSQL the task fails with `...no longer available on the server`. Stop the connector, `DELETE /connectors/postgres-cdc/offsets`, then resume (Connect REST API, `PUT /stop`, `DELETE /offsets`, `PUT /resume`). `scripts/reset-cdc-demo.sh` does this first, then removes the demo data (topics, schemas, statements, PostgreSQL volume).
+9. **A new PostgreSQL needs reset connector offsets.** The Debezium offset (LSN) lives in Connect's offsets topic and survives deleting the `Connector`. After replacing PostgreSQL the task fails with `...no longer available on the server`. Stop the connector, `DELETE /connectors/postgres-cdc/offsets`, then resume (Connect REST API, `PUT /stop`, `DELETE /offsets`, `PUT /resume`). `scripts/reset-cdc-demo.sh` does this first, then removes the retail topics, schemas, Flink statements and PostgreSQL source tables while preserving the shared volume.
 10. **Use fully qualified resource names for CFK objects**: `connectors.platform.confluent.io` and `kafkatopics.platform.confluent.io`. `connector` and `kafkatopic` alone are ambiguous on a cluster that has other operators (the Dex `connectors.dex.coreos.com` also matches).
 
 ## Connect to the cluster
@@ -100,7 +100,7 @@ User and password work too: set `OCP_USER` and `OCP_PASSWORD` instead of `OCP_TO
 STEP=platform scripts/on-bastion.sh scripts/install.sh
 ```
 
-The laptop needs `oc` and `helm` only for modes B and C. Mode A and D need them on the bastion.
+Modes B and C run `oc` and Helm on the laptop. Modes A and D run them on the bastion. The bastion upload selects project source files and excludes local credentials.
 
 ## Install
 
@@ -110,13 +110,13 @@ The laptop needs `oc` and `helm` only for modes B and C. Mode A and D need them 
 |---|---|
 | `operator` | namespace, CFK operator |
 | `platform` | `manifests/confluent-platform.yaml` (KRaft, Kafka, Schema Registry, Control Center), waits for `RUNNING` |
-| `connect` | `manifests/connect.yaml` (Connect, topic `retail.demo.users`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
+| `connect` | `manifests/connect.yaml` (Connect, topic `retail.bronze.users_datagen`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
 | `postgres` | Secret `pg-credentials` (random passwords, created by `scripts/pg-secret.sh`, never in git), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
-| `cdc` | Debezium connector `cfk-connect-postgres` and the topics `retail.cdc.customers`, `retail.cdc.orders` (`manifests/postgres-cdc.yaml`) |
+| `cdc` | Debezium connector `cfk-connect-retail-postgres` and the topics `retail.bronze.customers`, `retail.bronze.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
 | `kafkaui` | Kafbat UI deployment, config map and service |
 | `routes` | routes `controlcenter`, `kafka-ui` and `cmf` |
-| `flinksql` | `scripts/flink-sql-setup.sh`: CMF environment `retail-demo`, Kafka catalog, Kafka database, compute pool, the two tables, topic replication 2, and the two streaming statements. Takes about 8 minutes on a fresh cluster. Skips what already exists |
+| `flinksql` | `scripts/flink-sql-setup.sh`: CMF environment `retail-demo`, Kafka catalog, Kafka database, compute pool, the two tables, topic replication 3, and the two streaming statements. Takes about 8 minutes on a fresh cluster. Skips what already exists |
 | `all` | all of the above (default) |
 
 ```bash
@@ -130,10 +130,14 @@ oc get kraftcontroller,kafka,schemaregistry,controlcenter,connect,connectors.pla
 ```
 
 ```bash
-oc exec -n confluent connect-0 -c connect -- curl -s http://localhost:8083/connectors/cfk-connect-datagen/status
+scripts/cfctl health --component connect
 ```
 
 ### cfctl
+
+Deleting safely (order, finalizers, what to do when it stops): [docs/DELETE.md](docs/DELETE.md).
+
+If the namespace ever hangs in `Terminating` (CFK resources keep finalizers that only the operator can run), `scripts/unstick-namespace.sh` shows the holders and `--fix` clears them; `cfctl delete all` avoids the hang by deleting everything in dependency order before it removes the operator, and stops with the reason if a resource cannot finish (`FORCE=1` strips the finalizers anyway).
 
 `scripts/cfctl` wraps install, delete and rebuild, so a 30-day trial cluster can be rebuilt from scratch. `create` calls `install.sh` with `STEP`. Components: `operator platform postgres connect cdc flink routes flinksql` (or `all`).
 
@@ -158,10 +162,12 @@ The hosts are created by OpenShift. Read them from the routes:
 oc get route -n confluent
 ```
 
-* Control Center: route `controlcenter` (no login configured in this demo)
-* Kafbat UI (topics, messages, schemas, connectors, consumer groups): route `kafka-ui` (no login, `manifests/kafka-ui.yaml`)
+Print the live URLs and available UI logins in your terminal with `bash scripts/ui-access.sh`.
+
+* Control Center: route `controlcenter`, with the `admin` login in `env/auth-admin.txt`
+* Kafbat UI: read-only topics, messages, schemas, connectors and consumer groups on route `kafka-ui`. Sign in as `admin` with the `ui-password` key of the `kafka-ui-credentials` Secret.
 * CMF web UI and REST API: route `cmf`
-* Inside the cluster: Kafka `kafka.confluent.svc.cluster.local:9071` (plaintext), Schema Registry `http://schemaregistry.confluent.svc.cluster.local:8081`, Connect `http://connect.confluent.svc.cluster.local:8083`
+* Inside the cluster: Kafka `kafka.confluent.svc.cluster.local:9071` (SASL/PLAIN over TLS), Schema Registry `https://schemaregistry.confluent.svc.cluster.local:8081`, Connect `https://connect.confluent.svc.cluster.local:8083`
 
 If the `*.apps` names do not resolve from your machine (private DNS), add them to `/etc/hosts` with the router IP. `scripts/flink-test.sh` does this automatically with `curl --resolve`.
 
@@ -171,19 +177,9 @@ If the `*.apps` names do not resolve from your machine (private DNS), add them t
 generator pod --INSERT/UPDATE/DELETE--> PostgreSQL (WAL, pgoutput) --Debezium--> Connect --Avro--> Kafka topics --> Schema Registry
 ```
 
-The generator inserts an order every 2 seconds, moves orders through `NEW`, `PAID`, `SHIPPED`, adds a customer every 20 seconds and cancels and deletes some orders. Debezium reads the write-ahead log (logical replication slot `debezium_demo`, publication `dbz_demo`) and writes one event per change into `retail.cdc.customers` and `retail.cdc.orders`, with the schema registered in Schema Registry. The first start takes a snapshot of the existing rows.
+The generator inserts an order every 2 seconds, moves orders through `NEW`, `PAID`, `SHIPPED`, adds a customer every 20 seconds and cancels and deletes some orders. Debezium reads the write-ahead log (logical replication slot `debezium_retail`, publication `dbz_retail`) and writes one event per change into `retail.bronze.customers` and `retail.bronze.orders`, with the schema registered in Schema Registry. The first start takes a snapshot of the existing rows.
 
-Look at the events (no password needed, Kafka is plaintext inside the cluster):
-
-```bash
-oc exec -n confluent schemaregistry-0 -c schemaregistry -- kafka-avro-console-consumer --bootstrap-server kafka.confluent.svc.cluster.local:9071 --property schema.registry.url=http://localhost:8081 --topic retail.cdc.orders --max-messages 5 --from-beginning 2>/dev/null
-```
-
-The consumer prints a harmless log4j permission error to stderr (hence `2>/dev/null`). Each event has `before`, `after`, `source` and `op` (`c` insert, `u` update, `d` delete, `r` snapshot). Or open Control Center, Topics, `retail.cdc.orders`, Messages. Change a row by hand to watch it arrive:
-
-```bash
-oc exec -n confluent deploy/postgres -- psql -U postgres -d demo -c "update orders set status='SHIPPED' where id=1"
-```
+Open Control Center or Kafbat, sign in, and select `retail.bronze.orders` to see Avro events. Each event has `before`, `after`, `source`, and `op` (`c` insert, `u` update, `d` delete, `r` snapshot). The generator continuously produces examples.
 
 ## Flink SQL on the CDC topics (split and enrich)
 
@@ -191,9 +187,9 @@ CMF runs Flink SQL against the Kafka topics, with table schemas read from Schema
 
 | Object | File | Value |
 |---|---|---|
-| Kafka catalog `retail-catalog` | `flink-sql/catalog.json` | Schema Registry `http://schemaregistry.confluent.svc.cluster.local:8081` |
+| Kafka catalog `retail-catalog` | `flink-sql/catalog.json` | Schema Registry `https://schemaregistry.confluent.svc.cluster.local:8081` |
 | Kafka database `retail` | `flink-sql/database.json` | brokers `kafka.confluent.svc.cluster.local:9071`, DDL allowed from environment `retail-demo` |
-| Compute pool `pool` | `flink-sql/compute-pool.json` | dedicated, Flink 2.3, image `confluentinc/cp-flink-sql:2.3-cmf2.5-cp2`, checkpoint every 10 s, 1 task manager of 1 CPU and 1.5 Gi |
+| Compute pool `retail-sql-pool` | `flink-sql/compute-pool.json` | dedicated, Flink 2.3, image `confluentinc/cp-flink-sql:2.3-cmf2.5-cp2`, checkpoint every 60 s, 1 task manager of 1 CPU and 1.5 Gi |
 
 ```bash
 bash scripts/cmf-api.sh POST /catalogs/kafka flink-sql/catalog.json
@@ -207,20 +203,20 @@ bash scripts/cmf-api.sh POST /catalogs/kafka/retail-catalog/databases flink-sql/
 bash scripts/cmf-api.sh POST /environments/retail-demo/compute-pools flink-sql/compute-pool.json
 ```
 
-`STEP=flinksql bash scripts/install.sh` does all of this in order and can be run again; the commands below are the manual way. The Debezium topics show up as tables `retail.cdc.orders` and `retail.cdc.customers` (columns `before`, `after`, `source`, `op`, `ts_ms`). `scripts/flink-sql.sh <name> <file.sql>` submits a statement and waits for its phase.
+`STEP=flinksql bash scripts/install.sh` does all of this in order and can be run again; the commands below are the manual way. The Debezium topics show up as tables `retail.bronze.orders` and `retail.bronze.customers` (columns `before`, `after`, `source`, `op`, `ts_ms`). `scripts/flink-sql.sh <name> <file.sql>` submits a statement and waits for its phase.
 
 | Statement | What it does | Output topic |
 |---|---|---|
-| `01-create-tables.sql` | creates the flat table (and its topic and Avro schema) | `retail.curated.orders-flat` |
-| `02-orders-flat.sql` | **splits** the change events: unpacks `after`, drops deletes, adds `order_size` (SMALL, MEDIUM, LARGE) and `change_type` | `retail.curated.orders-flat` |
-| `03-create-sales-by-country.sql` | creates an upsert table | `retail.agg.sales-by-country` |
-| `04-sales-by-country.sql` | **enriches**: joins new orders with customers and counts orders and revenue per country | `retail.agg.sales-by-country` |
+| `01-create-tables.sql` | creates the flat table (and its topic and Avro schema) | `retail.silver.orders_flat` |
+| `02-orders-flat.sql` | **splits** the change events: unpacks `after`, drops deletes, adds `order_size` (SMALL, MEDIUM, LARGE) and `change_type` | `retail.silver.orders_flat` |
+| `03-create-sales-by-country.sql` | creates an upsert table | `retail.gold.sales_by_country` |
+| `04-sales-by-country.sql` | **enriches**: joins new orders with customers and counts orders and revenue per country | `retail.gold.sales_by_country` |
 
 ```bash
-bash scripts/flink-sql.sh retail-orders-flat flink-sql/statements/02-orders-flat.sql
+bash scripts/flink-sql.sh retail-silver-orders-flat flink-sql/statements/02-orders-flat.sql
 ```
 
-`retail.agg.sales-by-country` counts every order **created** since the connector started (`op = 'c'`). It does not subtract deleted orders and does not include the 151 rows of the initial snapshot, so it is higher than `select count(*)` in Postgres (checked: 26,549 insert events, 1,763 deletes, 151 snapshot rows, 24,937 rows left). The statements use the default `TopicNameStrategy`, so the schemas are the subjects `retail.curated.orders-flat-value` and `retail.agg.sales-by-country-value`.
+`retail.gold.sales_by_country` counts every order **created** since the connector started (`op = 'c'`). It does not subtract deleted orders and does not include the 151 rows of the initial snapshot, so it is higher than `select count(*)` in Postgres (checked: 26,549 insert events, 1,763 deletes, 151 snapshot rows, 24,937 rows left). The statements use the default `TopicNameStrategy`, so the schemas are the subjects `retail.silver.orders_flat-value` and `retail.gold.sales_by_country-value`.
 
 The `CREATE TABLE` statements create the two output topics with `DISTRIBUTED INTO 3 BUCKETS` and `kafka.replication-factor` 3 (do not pre-create them as `KafkaTopic` resources: Flink would then read them as raw bytes). Stop a statement with `scripts/flink-sql.sh --delete <name>`. A new statement takes about 3 to 4 minutes to reach `RUNNING`: CMF starts one Flink cluster (job manager and task manager) per statement, and the first pull of the SQL image takes about a minute. Each statement needs about 1.5 CPU and 2.5 Gi.
 
@@ -240,7 +236,7 @@ Creates the CMF environment `retail-demo` in namespace `confluent` and the appli
 * **Control Center** logs `connection refused localhost:8080` because it looks for a Flink manager it is not linked to. Harmless.
 * **CMF route.** It must use the port name `cmf-service-https` (service port 80 maps to pod port 8080), otherwise the router answers 503.
 * **Connect memory.** Requests 500m CPU and 1.5 Gi, limit 2.5 Gi. Idle use was about 1.3 Gi.
-* **Debezium needs a pre-created publication.** The `debezium` role is not the table owner, so Debezium cannot create the publication itself (`must be owner of table customers`). The setup job creates `dbz_demo` and the connector runs with `publication.autocreate.mode: disabled`.
+* **Debezium needs a pre-created publication.** The `debezium` role is not the table owner, so Debezium cannot create the publication itself (`must be owner of table customers`). The setup job creates `dbz_retail` and the connector runs with `publication.autocreate.mode: disabled`.
 * **Debezium needs `topic.creation.default.replication.factor` and `topic.creation.default.partitions`** even with topic creation off, otherwise the connector fails on start with "Missing required configuration".
 * **Connect restarts take longer with two plugins** (about 5 minutes here): every plugin directory is scanned at about 12 seconds each.
 * **Datagen** stops after 100000 records (`iterations`). Raise it or use `-1` for no limit.
@@ -253,13 +249,13 @@ Creates the CMF environment `retail-demo` in namespace `confluent` and the appli
 
 ```text
 manifests/confluent-platform.yaml   KRaftController, Kafka, SchemaRegistry, ControlCenter
-manifests/connect.yaml              Connect (Datagen + Debezium plugins), KafkaTopic retail.demo.users, Connector cfk-connect-datagen
+manifests/connect.yaml              Connect (Datagen + Debezium plugins), KafkaTopic retail.bronze.users_datagen, Connector cfk-connect-retail-datagen
 manifests/postgres.yaml             PostgreSQL, setup job, data generator
 manifests/postgres-cdc.yaml         Debezium connector postgres-cdc and its topics
 scripts/pg-secret.sh                creates Secret pg-credentials with random passwords
 scripts/connect.sh                  source it: gets oc logged in (bastion, kubeconfig, token, password)
 scripts/install.sh                  install by STEP
-scripts/reset-cdc-demo.sh           delete the CDC demo data (connector, topics, schemas, Flink statements, PostgreSQL) so it can be rebuilt
+scripts/reset-cdc-demo.sh           reset the retail pipeline and source tables without deleting the shared PostgreSQL volume
 scripts/on-bastion.sh               copy to the bastion and run in tmux
 scripts/flink-test.sh               Flink example job through the CMF REST API
 scripts/cmf-api.sh                  call the CMF REST API through the route
@@ -274,4 +270,4 @@ env/cluster.env.example             access settings template
 
 ## Data generator
 
-`datagen/insurance/` generates insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and Flink SQL governance. See [datagen/insurance/README.md](datagen/README.md).
+`datagen/insurance/` generates insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and Flink SQL governance. See [datagen/insurance/README.md](datagen/insurance/README.md).

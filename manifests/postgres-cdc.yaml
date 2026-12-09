@@ -1,24 +1,24 @@
-# Debezium PostgreSQL CDC: change events of public.customers and public.orders go to Kafka as Avro (Schema Registry).
-# Topics: retail.cdc.customers, retail.cdc.orders. Credentials come from the mounted Secret pg-credentials (see connect.yaml).
+# Debezium PostgreSQL CDC: change events of retail.customers and retail.orders go to Kafka as Avro (Schema Registry).
+# Topics: retail.bronze.customers, retail.bronze.orders. Credentials come from the mounted Secret pg-credentials (see connect.yaml).
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: retail.cdc.customers, namespace: confluent}
+metadata: {name: retail.bronze.customers, namespace: confluent}
 spec:
   replicas: 3
   partitionCount: 3
-  configs: {retention.ms: "604800000"}
+  configs: {retention.ms: "345600000"}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
-metadata: {name: retail.cdc.orders, namespace: confluent}
+metadata: {name: retail.bronze.orders, namespace: confluent}
 spec:
   replicas: 3
   partitionCount: 3
-  configs: {retention.ms: "604800000"}
+  configs: {retention.ms: "345600000"}
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: Connector
-metadata: {name: cfk-connect-postgres, namespace: confluent}
+metadata: {name: cfk-connect-retail-postgres, namespace: confluent}
 spec:
   class: io.debezium.connector.postgresql.PostgresConnector
   taskMax: 1
@@ -28,18 +28,18 @@ spec:
     database.port: "5432"
     database.user: "${file:/mnt/secrets/pg-credentials/pg.properties:username}"
     database.password: "${file:/mnt/secrets/pg-credentials/pg.properties:password}"
-    database.dbname: demo
+    database.dbname: retail
     topic.prefix: pg
-    # Debezium names topics <prefix>.<schema>.<table>; the router renames pg.public.orders to retail.cdc.orders.
+    # Debezium names topics <prefix>.<schema>.<table>; the router renames pg.retail.orders to retail.bronze.orders.
     transforms: route
     transforms.route.type: org.apache.kafka.connect.transforms.RegexRouter
-    transforms.route.regex: pg\.public\.(.*)
-    transforms.route.replacement: retail.cdc.$1
-    table.include.list: public.customers,public.orders
+    transforms.route.regex: pg\.retail\.(.*)
+    transforms.route.replacement: retail.bronze.$1
+    table.include.list: retail.customers,retail.orders
     plugin.name: pgoutput
-    slot.name: debezium_demo
-    publication.name: dbz_demo
-    publication.autocreate.mode: disabled   # publication dbz_demo is created by the postgres-setup job (debezium is not table owner)
+    slot.name: debezium_retail
+    publication.name: dbz_retail
+    publication.autocreate.mode: disabled   # publication dbz_retail is created by the postgres-setup job (debezium is not table owner)
     snapshot.mode: initial
     # Heartbeats keep the slot position moving even when the captured tables are idle, so Postgres can free WAL (Debezium docs).
     heartbeat.interval.ms: "10000"

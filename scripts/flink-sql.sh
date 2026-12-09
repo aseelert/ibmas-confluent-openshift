@@ -14,11 +14,18 @@ print(json.dumps({"apiVersion":"cmf.confluent.io/v1","kind":"Statement","metadat
  "spec":{"statement":open(f).read().strip(),"computePoolName":"retail-sql-pool",
  "properties":{"sql.current-catalog":"retail-catalog","sql.current-database":"retail"}}}))
 PY
-bash "$D/cmf-api.sh" POST /environments/retail-demo/statements "$t" | tail -1
-for i in $(seq 1 60); do
+if [ "${FLINK_WAIT_ONLY:-0}" != 1 ]; then
+  bash "$D/cmf-api.sh" POST /environments/retail-demo/statements "$t" | tail -1
+fi
+for _ in $(seq 1 60); do
   out=$(bash "$D/cmf-api.sh" GET "/environments/retail-demo/statements/$N" | sed '$d')
   ph=$(echo "$out" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['status']['phase'], '-', d['status'].get('detail'))")
   echo "$N: $ph"
-  case "$ph" in RUNNING*|COMPLETED*|FAILED*|STOPPED*) break;; esac
+  case "$ph" in
+    RUNNING*|COMPLETED*) exit 0;;
+    FAILED*|STOPPED*|CANCELED*|CANCELLED*) exit 1;;
+  esac
   sleep 8
 done
+echo "STOP: $N did not reach RUNNING or COMPLETED" >&2
+exit 1

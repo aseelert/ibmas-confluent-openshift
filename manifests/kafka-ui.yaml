@@ -3,21 +3,23 @@
 # TLS trust: the Secret retail-truststore (created by scripts/tls-ca.sh) holds the CA as truststore.jks; it is set as the JVM default
 #   truststore (JAVA_OPTS), so Kafka, Schema Registry and Connect clients all trust the CFK-generated certificates. The JKS is opened
 #   without a password (allowed for read-only trust stores), so the password does not have to be passed in.
-# No client authentication on the cluster yet (see confluent-platform.yaml), so no credentials here. The UI itself has no login
-#   (like Control Center in this demo): dynamic config is off and the cluster is read-write. Set READ-ONLY with KAFKA_CLUSTERS_0_READONLY=true.
+# The UI is read-only and requires a separate web login. The installer stores both credentials in kafka-ui-credentials.
 # OpenShift: restricted-v2 SCC (random UID, no securityContext set), writable /tmp as emptyDir. Route: scripts/install.sh step routes.
 apiVersion: v1
 kind: ConfigMap
 metadata: {name: kafka-ui-config, namespace: confluent}
 data:
   DYNAMIC_CONFIG_ENABLED: "false"
-  AUTH_TYPE: "DISABLED"
+  AUTH_TYPE: LOGIN_FORM
+  SPRING_SECURITY_USER_NAME: admin
   KAFKA_CLUSTERS_0_NAME: ibmas-cfk
+  KAFKA_CLUSTERS_0_READONLY: "true"
   # Topic messages are decoded with Schema Registry by default (Avro); the serde can still be switched per topic in the UI.
   KAFKA_CLUSTERS_0_DEFAULTKEYSERDE: SchemaRegistry
   KAFKA_CLUSTERS_0_DEFAULTVALUESERDE: SchemaRegistry
   KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka.confluent.svc.cluster.local:9071
-  KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SSL
+  KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SASL_SSL
+  KAFKA_CLUSTERS_0_PROPERTIES_SASL_MECHANISM: PLAIN
   KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /certs/truststore.jks
   KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE: JKS
   KAFKA_CLUSTERS_0_SCHEMAREGISTRY: https://schemaregistry.confluent.svc.cluster.local:8081
@@ -40,6 +42,11 @@ spec:
           ports: [{name: http, containerPort: 8080}]
           envFrom:
             - configMapRef: {name: kafka-ui-config}
+          env:
+            - name: KAFKA_CLUSTERS_0_PROPERTIES_SASL_JAAS_CONFIG
+              valueFrom: {secretKeyRef: {name: kafka-ui-credentials, key: sasl-jaas-config}}
+            - name: SPRING_SECURITY_USER_PASSWORD
+              valueFrom: {secretKeyRef: {name: kafka-ui-credentials, key: ui-password}}
           readinessProbe:
             httpGet: {path: /actuator/health, port: http}
             initialDelaySeconds: 20

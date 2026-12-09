@@ -2,9 +2,10 @@
 # Write a Kafka client config for the admin user to /tmp/admin.properties inside kafka-0, so kafka-topics & co work against the
 # SASL_SSL listener (9092). The password is read from the Secret admin-kafka-cred and never printed.
 set -euo pipefail
-NS=confluent
+NS=${NS:-confluent}
 . "$(dirname "${BASH_SOURCE[0]}")/connect.sh" >/dev/null
-if ! oc get secret admin-kafka-cred -n $NS >/dev/null 2>&1; then
+secret=$(oc get secret admin-kafka-cred -n "$NS" --ignore-not-found -o name)
+if [ -z "$secret" ]; then
   # authentication not enabled (yet): plain client config
   oc exec -n $NS kafka-0 -c kafka -- sh -c 'printf "security.protocol=PLAINTEXT\n" > /tmp/admin.properties'; exit 0
 fi

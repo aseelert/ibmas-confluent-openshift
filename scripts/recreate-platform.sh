@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Delete the four Confluent Platform resources AND their data volumes, then create them again from confluent-platform.yaml.
 # Needed when the KRaft controller count changes (quorum). The operator, Flink operator and CMF stay. Destroys Kafka data.
-set -uo pipefail
+set -euo pipefail
 NS=confluent; DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/scripts/connect.sh"
 oc delete controlcenter,schemaregistry,kafka,kraftcontroller --all -n $NS --wait=true --timeout=600s

@@ -45,3 +45,30 @@ try: print(urllib.request.urlopen(sys.argv[1],timeout=int(sys.argv[2]),context=c
 except urllib.error.HTTPError as e: print(e.code)
 except Exception: pass" "$u" "$t"; fi' sh "$4" "${5:-10}" 2>/dev/null
 }
+
+wait_connector() {
+  local ns=$1 name=$2 body result
+  for _ in $(seq 1 30); do
+    body=$(pod_get "$ns" connect-0 connect "https://connect-0.connect.$ns.svc.cluster.local:8083/connectors/$name/status" 8) || body=
+    result=$(printf '%s' "$body" | python3 -c '
+import json, sys
+try:
+    status = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+worker = status.get("connector", {}).get("state")
+tasks = [task.get("state") for task in status.get("tasks", [])]
+if "FAILED" in [worker, *tasks]:
+    print("FAILED")
+elif worker == "RUNNING" and tasks and all(task == "RUNNING" for task in tasks):
+    print("RUNNING")
+')
+    case "$result" in
+      RUNNING) echo "$name and all tasks are RUNNING"; return 0;;
+      FAILED) echo "STOP: $name or one of its tasks failed" >&2; return 1;;
+    esac
+    sleep 10
+  done
+  echo "STOP: $name did not reach RUNNING with all tasks" >&2
+  return 1
+}

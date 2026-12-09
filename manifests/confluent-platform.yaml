@@ -45,6 +45,15 @@ spec:
     type: simple
     superUsers:
       - User:kafka
+      # controller and replication listeners have no SASL: peers arrive as User:ANONYMOUS (co-simple-acls). Without it the quorum
+      # fails with ClusterAuthorizationException (errorCode 31) on the first vote. Reachable only inside the namespace (NetworkPolicy + TLS).
+      - User:ANONYMOUS
+      # the controller re-checks requests the brokers forward (CreateTopics ...) under the ORIGINAL user, so the client users belong here too
+      - User:admin
+      - User:sr
+      - User:connect
+      - User:c3
+      - User:flink
   listeners:
     controller:
       tls:
@@ -76,6 +85,7 @@ spec:
     type: simple
     superUsers:
       - User:kafka
+      - User:ANONYMOUS   # inter-broker replication listener (TLS, no SASL), see the KRaftController note
       - User:admin
       - User:sr
       - User:connect
@@ -131,7 +141,7 @@ spec:
       - auto.create.topics.enable=false      # topics are KafkaTopic resources or created by Flink DDL; typos must not create topics
       - num.partitions=3
       - log.segment.bytes=268435456          # 256 MiB, fits the 20Gi demo disk (default 1 GiB)
-      - log.retention.hours=168
+      - log.retention.hours=96
       - group.initial.rebalance.delay.ms=3000
       - replica.lag.time.max.ms=30000
     # Small-pod heap (see header). Production: -Xms6g -Xmx6g.

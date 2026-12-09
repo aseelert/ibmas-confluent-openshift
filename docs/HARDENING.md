@@ -7,7 +7,7 @@ Written 2026-12-09. **C** = read on a Confluent or Debezium docs page, **J** = m
 | Item | Setting | Status |
 |---|---|---|
 | Kafka listeners | SASL/PLAIN over TLS on `internal` (9071) and `external` (9092); users in Secret `kafka-users` (`plain-users.json`, `plain-interbroker.txt`) | C (co-authenticate-kafka) |
-| Replication and controller listeners | TLS only (auto-generated certs); the inter-broker user comes from `plain-interbroker.txt` | C |
+| Replication and controller listeners | Inter-broker SASL/PLAIN over TLS with `plain-interbroker.txt`; controller TLS with auto-generated certificates | C |
 | Components to Kafka | `dependencies.kafka.authentication` type `plain`, Secret key `plain.txt` (`username=`, `password=`), one user per component: `sr`, `connect`, `c3`, `flink`, `admin` | C |
 | Authorization | `authorization.type: simple` with `superUsers` on Kafka and the KRaft controller. All component accounts are super users: coarse, there are no per-topic ACLs yet | C (co-simple-acls), J |
 | Control Center UI | basic login, Secret `basic-c3` (`admin: <password>,Administrators`); password in git-ignored `env/auth-admin.txt` | C |
@@ -26,7 +26,7 @@ Written 2026-12-09. **C** = read on a Confluent or Debezium docs page, **J** = m
 | `auto.create.topics.enable` | false | false | default C, "false in prod" U |
 | `num.partitions` | 3 | by throughput | C |
 | `log.segment.bytes` | 256 MiB | 1 GiB (default) | J |
-| `log.retention.hours`, `replica.lag.time.max.ms`, `group.initial.rebalance.delay.ms` | 168, 30000, 3000 (defaults, made explicit) | same | C |
+| `log.retention.hours`, `replica.lag.time.max.ms`, `group.initial.rebalance.delay.ms` | 96, 30000, 3000 (explicit overrides) | same | C |
 | JVM | `-Xms1g -Xmx1g`, G1, `MaxGCPauseMillis=20`, `InitiatingHeapOccupancyPercent=35`, `ExplicitGCInvokesConcurrent` | `-Xms6g -Xmx6g`; the doc example's `G1HeapRegionSize=16M` is dropped for a 1 GiB heap | doc example C (tuned on JDK 8), `ExplicitGCInvokesConcurrent` U |
 | Controllers | 3 dedicated, 1 CPU / 2Gi | 3 to 5, 4 cores, 4 GB, 64 GB SSD | C: far below the documented size |
 | Self-Balancing Clusters | on (CFK default, `confluent.balancer.enable=true`) | on | C; heavy for pods this small |

@@ -37,7 +37,7 @@ spec:
           ports: [{containerPort: 5432}]
           env:
             - {name: POSTGRESQL_USER, value: app}
-            - {name: POSTGRESQL_DATABASE, value: demo}
+            - {name: POSTGRESQL_DATABASE, value: retail}
             - name: POSTGRESQL_PASSWORD
               valueFrom: {secretKeyRef: {name: pg-credentials, key: admin-password}}
             - name: POSTGRESQL_ADMIN_PASSWORD
@@ -71,9 +71,11 @@ metadata: {name: postgres-demo-sql, namespace: confluent}
 data:
   setup.sh: |
     set -euo pipefail
-    export PGHOST=postgres PGUSER=postgres PGDATABASE=demo
+    export PGHOST=postgres PGUSER=postgres PGDATABASE=retail
     until pg_isready -q; do sleep 3; done
     psql -v ON_ERROR_STOP=1 -v dbz="$(cat /secrets/debezium-password)" <<'SQL'
+    CREATE SCHEMA IF NOT EXISTS retail;
+    SET search_path TO retail;
     CREATE TABLE IF NOT EXISTS customers (
       id serial PRIMARY KEY, name text NOT NULL, email text NOT NULL, country text NOT NULL,
       created_at timestamptz NOT NULL DEFAULT now());
@@ -89,14 +91,15 @@ data:
     SELECT format('CREATE ROLE debezium LOGIN REPLICATION PASSWORD %L', :'dbz')
       WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'debezium') \gexec
     SELECT format('ALTER ROLE debezium PASSWORD %L', :'dbz') \gexec
-    GRANT SELECT ON customers, orders TO debezium;
-    SELECT 'CREATE PUBLICATION dbz_demo FOR TABLE public.customers, public.orders'
-      WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'dbz_demo') \gexec
+    GRANT USAGE ON SCHEMA retail TO debezium;
+    GRANT SELECT ON retail.customers, retail.orders TO debezium;
+    SELECT 'CREATE PUBLICATION dbz_retail FOR TABLE retail.customers, retail.orders'
+      WHERE NOT EXISTS (SELECT 1 FROM pg_publication WHERE pubname = 'dbz_retail') \gexec
     SQL
     echo "setup done"
   generate.sh: |
     set -uo pipefail
-    export PGHOST=postgres PGUSER=postgres PGDATABASE=demo
+    export PGHOST=postgres PGUSER=postgres PGDATABASE=retail PGOPTIONS='-c search_path=retail'
     until psql -qtAc "select 1 from orders limit 0" >/dev/null 2>&1; do echo "waiting for setup"; sleep 5; done
     n=0
     while true; do

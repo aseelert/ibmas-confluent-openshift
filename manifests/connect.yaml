@@ -85,19 +85,20 @@ spec:
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
 metadata:
-  name: retail.demo.users
+  name: retail.bronze.users-datagen   # Kubernetes names allow no underscore; the Kafka topic name is spec.name
   namespace: confluent
 spec:
+  name: retail.bronze.users_datagen
   replicas: 3
   partitionCount: 3
   configs:
     cleanup.policy: "delete"
-    retention.ms: "86400000"
+    retention.ms: "345600000"
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: Connector
 metadata:
-  name: cfk-connect-datagen
+  name: cfk-connect-retail-datagen
   namespace: confluent
 spec:
   class: io.confluent.kafka.connect.datagen.DatagenConnector
@@ -105,10 +106,10 @@ spec:
   connectClusterRef:
     name: connect
   configs:
-    kafka.topic: retail.demo.users
+    kafka.topic: retail.bronze.users_datagen
     quickstart: users
     max.interval: "1000"
-    iterations: "100000"
+    iterations: "-1"
     key.converter: org.apache.kafka.connect.storage.StringConverter
     value.converter: io.confluent.connect.avro.AvroConverter
     value.converter.schema.registry.url: https://schemaregistry.confluent.svc.cluster.local:8081

@@ -1,52 +1,73 @@
 #!/usr/bin/env bash
-# Remove the CDC demo data so it can be created again from scratch (needed after PostgreSQL is replaced, because the replication slot is gone).
-# DELETES: the two Flink statements and their Flink clusters, the topics retail.curated.orders-flat, retail.agg.sales-by-country, retail.cdc.*, their schemas,
-# the Debezium connector, the PostgreSQL deployment, generator, setup job and data volume.
-# KEEPS: Kafka, Schema Registry, Connect, Control Center, CMF, the catalog, database and compute pool, the Datagen connector and its topic.
-# Rebuild with:  STEP=postgres bash scripts/install.sh; STEP=cdc bash scripts/install.sh; STEP=flinksql bash scripts/install.sh
-set -uo pipefail
-D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-. "$D/scripts/connect.sh" >/dev/null
+# Clear the retail CDC pipeline and its source tables. Rebuild with STEP=postgres, then cdc, then flinksql.
+set -euo pipefail
+ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 NS=confluent
-api() { bash "$D/scripts/cmf-api.sh" "$@" | tail -1; }
-echo "== Flink statements"
-for s in retail-sales-by-country retail-orders-flat retail-create-sales-by-country retail-create-orders-flat; do echo "$s: $(api DELETE /environments/retail-demo/statements/$s)"; done
-echo "== Debezium connector and topics"
-# The Debezium offset (LSN) lives in Connect's offsets topic and survives deleting the Connector; a new PostgreSQL would fail with
-# "no longer available on the server". Stop the connector and clear its offsets first (the Connect image has Python, not curl).
-oc exec -i -n $NS connect-0 -c connect -- python3 - <<'PY' 2>&1 | tail -3
-import urllib.request, urllib.error, time, ssl
-X = ssl._create_unverified_context()
-B = "https://connect-0.connect.confluent.svc.cluster.local:8083/connectors/cfk-connect-postgres"
-def call(m, p=""):
-    try:
-        return urllib.request.urlopen(urllib.request.Request(B + p, method=m), context=X).status
-    except urllib.error.HTTPError as e:
-        return e.code
-print("stop", call("PUT", "/stop")); time.sleep(10); print("delete offsets", call("DELETE", "/offsets"))
-PY
-oc delete connectors.platform.confluent.io cfk-connect-postgres -n $NS --ignore-not-found --wait=true --timeout=120s
-oc delete kafkatopics.platform.confluent.io retail.cdc.customers retail.cdc.orders -n $NS --ignore-not-found --wait=true --timeout=120s
-bash "$(dirname "$0")/kafka-admin.sh" >/dev/null 2>&1; oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --command-config /tmp/admin.properties --delete --if-exists --topic retail.curated.orders-flat 2>&1 | tail -1
-bash "$(dirname "$0")/kafka-admin.sh" >/dev/null 2>&1; oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --command-config /tmp/admin.properties --delete --if-exists --topic retail.agg.sales-by-country 2>&1 | tail -1
-echo "== Schema Registry subjects (soft then hard delete)"
-# The Schema Registry image has no curl, the Connect image has Python.
-sr_delete() {
-  oc exec -n $NS connect-0 -c connect -- python3 -c '
-import sys, ssl, urllib.request, urllib.error
-X = ssl._create_unverified_context()
-url = "https://schemaregistry.confluent.svc.cluster.local:8081/subjects/" + sys.argv[1]
+. "$ROOT/scripts/connect.sh" >/dev/null
+. "$ROOT/scripts/lib/ui.sh"
+. "$ROOT/scripts/lib/lifecycle.sh"
+
+case "${1:-}" in
+  --yes) ;;
+  '') ui_confirm "Reset retail source tables, Kafka topics, schemas and Flink statements?" || exit 1;;
+  *) echo "usage: $0 [--yes]" >&2; exit 2;;
+esac
+
+# Check the shared database before changing any pipeline state.
+oc exec -n "$NS" deploy/postgres -c postgres -- pg_isready -h 127.0.0.1
+del_flinksql
+
+connector=cfk-connect-retail-postgres
+resource=$(oc get connectors.platform.confluent.io "$connector" -n "$NS" --ignore-not-found -o name)
+oc exec -i -n "$NS" connect-0 -c connect -- python3 - "$connector" "$resource" <<'PY'
+import json
+import ssl
+import sys
+import time
+import urllib.error
+import urllib.request
+
+name, resource = sys.argv[1:]
+base = f"https://connect-0.connect.confluent.svc.cluster.local:8083/connectors/{name}"
+context = ssl._create_unverified_context()
+
+
+def call(method, suffix):
+    return urllib.request.urlopen(urllib.request.Request(base + suffix, method=method), context=context, timeout=10)
+
+
 try:
-    print(sys.argv[1], urllib.request.urlopen(urllib.request.Request(url, method="DELETE"), context=X).status)
-except urllib.error.HTTPError as e:
-    print(sys.argv[1], e.code)
-' "$1"
-}
-for sub in retail.curated.orders-flat-value retail.agg.sales-by-country-key retail.agg.sales-by-country-value retail.cdc.customers-key retail.cdc.customers-value retail.cdc.orders-key retail.cdc.orders-value; do
-  sr_delete "$sub"; sr_delete "$sub?permanent=true"
-done
-echo "== PostgreSQL"
-oc delete deploy postgres-generator postgres -n $NS --ignore-not-found --wait=true --timeout=120s
-oc delete job postgres-setup -n $NS --ignore-not-found --wait=true --timeout=60s
-oc delete pvc postgres-data -n $NS --ignore-not-found --wait=true --timeout=120s
-oc get pods -n $NS --no-headers | grep -E "postgres|orders-flat|sales-by" || echo "none left"
+    with call("PUT", "/stop"):
+        pass
+except urllib.error.HTTPError as error:
+    if error.code == 404 and not resource:
+        sys.exit(0)
+    raise
+
+for _ in range(30):
+    with call("GET", "/status") as response:
+        status = json.load(response)
+    if status["connector"]["state"] == "STOPPED" and not status["tasks"]:
+        break
+    time.sleep(2)
+else:
+    sys.exit(f"{name} did not stop")
+
+with call("DELETE", "/offsets"):
+    pass
+PY
+del_cdc
+oc delete deploy postgres-generator -n "$NS" --ignore-not-found --wait=true --timeout=120s
+oc delete job postgres-setup -n "$NS" --ignore-not-found --wait=true --timeout=60s
+oc exec -i -n "$NS" deploy/postgres -c postgres -- sh -ec '
+  export PGPASSWORD="$POSTGRESQL_ADMIN_PASSWORD"
+  exec psql -h 127.0.0.1 -U postgres -d retail -v ON_ERROR_STOP=1
+' <<'SQL'
+SELECT pg_drop_replication_slot(slot_name)
+FROM pg_replication_slots WHERE slot_name = 'debezium_retail' AND database = current_database();
+BEGIN;
+DROP PUBLICATION IF EXISTS dbz_retail;
+DROP TABLE IF EXISTS retail.orders, retail.customers;
+COMMIT;
+SQL
+echo "Retail CDC reset complete. Rebuild with STEP=postgres, then cdc, then flinksql."
