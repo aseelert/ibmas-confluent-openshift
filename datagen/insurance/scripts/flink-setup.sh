@@ -6,7 +6,7 @@
 # Reuses the platform scripts: ../../../scripts/cmf-api.sh (route + REST), same environment retail-demo, catalog, database and compute pool.
 set -euo pipefail
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); ROOT=$(cd "$D/../.." && pwd)
-. "$ROOT/scripts/connect.sh" >/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/_login.sh"
 SQL="$D/flink-sql"; ENV=retail-demo
 api() { bash "$ROOT/scripts/cmf-api.sh" "$@"; }
 RECREATE=0; KAFKA=0

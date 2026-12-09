@@ -1,0 +1,66 @@
+# Kafbat UI (open source Kafka UI, https://github.com/kafbat/kafka-ui) for the existing cluster "retail", namespace "confluent".
+# Talks to Kafka (9071, TLS), Schema Registry (8081, TLS) and Connect (8083, TLS) through the in-namespace service names.
+# TLS trust: the Secret retail-truststore (created by scripts/tls-ca.sh) holds the CA as truststore.jks; it is set as the JVM default
+#   truststore (JAVA_OPTS), so Kafka, Schema Registry and Connect clients all trust the CFK-generated certificates. The JKS is opened
+#   without a password (allowed for read-only trust stores), so the password does not have to be passed in.
+# No client authentication on the cluster yet (see confluent-platform.yaml), so no credentials here. The UI itself has no login
+#   (like Control Center in this demo): dynamic config is off and the cluster is read-write. Set READ-ONLY with KAFKA_CLUSTERS_0_READONLY=true.
+# OpenShift: restricted-v2 SCC (random UID, no securityContext set), writable /tmp as emptyDir. Route: scripts/install.sh step routes.
+apiVersion: v1
+kind: ConfigMap
+metadata: {name: kafka-ui-config, namespace: confluent}
+data:
+  DYNAMIC_CONFIG_ENABLED: "false"
+  AUTH_TYPE: "DISABLED"
+  KAFKA_CLUSTERS_0_NAME: retail
+  KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: kafka.confluent.svc.cluster.local:9071
+  KAFKA_CLUSTERS_0_PROPERTIES_SECURITY_PROTOCOL: SSL
+  KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_LOCATION: /certs/truststore.jks
+  KAFKA_CLUSTERS_0_PROPERTIES_SSL_TRUSTSTORE_TYPE: JKS
+  KAFKA_CLUSTERS_0_SCHEMAREGISTRY: https://schemaregistry.confluent.svc.cluster.local:8081
+  KAFKA_CLUSTERS_0_KAFKACONNECT_0_NAME: connect
+  KAFKA_CLUSTERS_0_KAFKACONNECT_0_ADDRESS: https://connect.confluent.svc.cluster.local:8083
+  JAVA_OPTS: "-Xms256m -Xmx512m -Djavax.net.ssl.trustStore=/certs/truststore.jks -Djavax.net.ssl.trustStoreType=JKS"
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: {name: kafka-ui, namespace: confluent, labels: {app: kafka-ui}}
+spec:
+  replicas: 1
+  selector: {matchLabels: {app: kafka-ui}}
+  template:
+    metadata: {labels: {app: kafka-ui}}
+    spec:
+      containers:
+        - name: kafka-ui
+          image: ghcr.io/kafbat/kafka-ui:v1.5.1
+          ports: [{name: http, containerPort: 8080}]
+          envFrom:
+            - configMapRef: {name: kafka-ui-config}
+          readinessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            initialDelaySeconds: 20
+            periodSeconds: 10
+          livenessProbe:
+            httpGet: {path: /actuator/health, port: http}
+            initialDelaySeconds: 60
+            periodSeconds: 20
+          resources:
+            requests: {cpu: 100m, memory: 512Mi}
+            limits: {cpu: "1", memory: 768Mi}
+          volumeMounts:
+            - {name: truststore, mountPath: /certs, readOnly: true}
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - name: truststore
+          secret:
+            secretName: retail-truststore
+            items: [{key: truststore.jks, path: truststore.jks}]
+        - {name: tmp, emptyDir: {}}
+---
+apiVersion: v1
+kind: Service
+metadata: {name: kafka-ui, namespace: confluent, labels: {app: kafka-ui}}
+spec:
+  selector: {app: kafka-ui}
+  ports: [{name: http, port: 8080, targetPort: http}]

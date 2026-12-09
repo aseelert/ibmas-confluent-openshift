@@ -4,7 +4,7 @@
 # Needs: oc logged in as admin, the platform from ../../../scripts/install.sh (Kafka, Schema Registry, PostgreSQL, Connect, CMF).
 set -euo pipefail
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd); ROOT=$(cd "$D/../.." && pwd); NS=confluent
-. "$ROOT/scripts/connect.sh" >/dev/null
+. "$(dirname "${BASH_SOURCE[0]}")/_login.sh"
 STEP=${STEP:-all}; step() { echo; echo "=================== $(date +%T) $*"; }
 want() { [ "$STEP" = all ] || [ "$STEP" = "$1" ]; }
 
@@ -17,8 +17,20 @@ fi
 if want build; then
   step "2 Image build in the cluster (BuildConfig, binary build from this folder, result: ImageStream insurance-datagen:latest)"
   oc apply -f "$D/openshift/datagen.yaml" --dry-run=server >/dev/null
-  oc get is insurance-datagen -n $NS >/dev/null 2>&1 || oc create imagestream insurance-datagen -n $NS
-  oc get bc insurance-datagen -n $NS >/dev/null 2>&1 || oc new-build --name insurance-datagen --binary --strategy=docker --to=insurance-datagen:latest -n $NS
+  oc apply -f - <<YAML
+apiVersion: image.openshift.io/v1
+kind: ImageStream
+metadata: {name: insurance-datagen, namespace: $NS}
+spec: {lookupPolicy: {local: true}}
+---
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata: {name: insurance-datagen, namespace: $NS}
+spec:
+  source: {type: Binary}
+  strategy: {type: Docker, dockerStrategy: {}}
+  output: {to: {kind: ImageStreamTag, name: "insurance-datagen:latest"}}
+YAML
   oc start-build insurance-datagen --from-dir="$D" --follow --wait -n $NS
 fi
 

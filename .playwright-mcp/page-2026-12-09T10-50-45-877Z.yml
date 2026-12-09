@@ -1,0 +1,69 @@
+- generic [active] [ref=e1]:
+  - banner [ref=e2]:
+    - generic [ref=e3]:
+      - generic "Pod that served this page (2 replicas)" [ref=e4]: "pod: local"
+      - heading "Insurance Data Generator" [level=1] [ref=e5]
+      - paragraph [ref=e6]: Customers and policies with controlled quality issues for PostgreSQL, Kafka and Oracle, and end-to-end pipeline validation
+      - navigation [ref=e7]:
+        - link "Application documentation" [ref=e8] [cursor=pointer]:
+          - /url: /app-docs
+        - link "API documentation" [ref=e9] [cursor=pointer]:
+          - /url: /api-docs
+        - link "OpenAPI" [ref=e10] [cursor=pointer]:
+          - /url: /swagger
+  - main [ref=e11]:
+    - generic [ref=e12]:
+      - generic [ref=e13]:
+        - button "Generate" [ref=e14] [cursor=pointer]
+        - button "Live stream" [ref=e15] [cursor=pointer]
+        - button "Validate pipeline" [ref=e16] [cursor=pointer]
+        - button "Runs" [ref=e17] [cursor=pointer]
+      - generic [ref=e18]:
+        - heading "Targets" [level=2] [ref=e19]
+        - generic [ref=e20]: checking targets ...
+        - generic [ref=e22]:
+          - heading "Settings" [level=2] [ref=e23]
+          - generic [ref=e24]:
+            - generic [ref=e25]:
+              - generic [ref=e26]: Locale
+              - generic [ref=e27]:
+                - generic [ref=e28]:
+                  - radio "English (US)" [checked] [ref=e29]
+                  - text: English (US)
+                - generic [ref=e30]:
+                  - radio "German" [ref=e31]
+                  - text: German
+              - generic [ref=e32]: Language of the values, CSV headers and the Oracle table set (_EN / _DE)
+            - generic [ref=e33]:
+              - generic [ref=e34]: Number of records
+              - spinbutton "Number of records" [ref=e35]: "2000"
+              - generic [ref=e36]: Customers to generate, each gets one policy (10 to 100,000)
+          - heading "Data quality rules (% of customers with the issue)" [level=2] [ref=e37]
+          - generic [ref=e38]:
+            - generic [ref=e39]:
+              - generic [ref=e40]: Missing e-mail
+              - spinbutton "Missing e-mail" [ref=e41]: "5"
+              - generic [ref=e42]:
+                - text: Governance flag
+                - code [ref=e43]: missingmail
+            - generic [ref=e44]:
+              - generic [ref=e45]: Malformed e-mail
+              - spinbutton "Malformed e-mail" [ref=e46]: "2"
+              - generic [ref=e47]:
+                - text: No top-level domain, flag
+                - code [ref=e48]: wrongmail
+            - generic [ref=e49]:
+              - generic [ref=e50]: Missing marital status
+              - spinbutton "Missing marital status" [ref=e51]: "3"
+              - generic [ref=e52]:
+                - text: Flag
+                - code [ref=e53]: missingmarital
+            - generic [ref=e54]:
+              - generic [ref=e55]: Out-of-range age
+              - spinbutton "Out-of-range age" [ref=e56]: "1"
+              - generic [ref=e57]:
+                - text: Younger than 18 or older than 90, flag
+                - code [ref=e58]: outofrangeage
+          - generic [ref=e59]:
+            - button "Preview (10 records)" [ref=e60] [cursor=pointer]
+            - button "Generate all records" [ref=e61] [cursor=pointer]

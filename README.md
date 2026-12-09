@@ -114,7 +114,8 @@ The laptop needs `oc` and `helm` only for modes B and C. Mode A and D need them 
 | `postgres` | Secret `pg-credentials` (random passwords, created by `scripts/pg-secret.sh`, never in git), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
 | `cdc` | Debezium connector `retail-cdc-postgres` and the topics `retail.cdc.customers`, `retail.cdc.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
-| `routes` | edge-TLS routes `controlcenter` and `cmf` |
+| `kafkaui` | Kafbat UI deployment, config map and service |
+| `routes` | routes `controlcenter`, `kafka-ui` and `cmf` |
 | `flinksql` | `scripts/flink-sql-setup.sh`: CMF environment `retail-demo`, Kafka catalog, Kafka database, compute pool, the two tables, topic replication 2, and the two streaming statements. Takes about 8 minutes on a fresh cluster. Skips what already exists |
 | `all` | all of the above (default) |
 
@@ -158,6 +159,7 @@ oc get route -n confluent
 ```
 
 * Control Center: route `controlcenter` (no login configured in this demo)
+* Kafbat UI (topics, messages, schemas, connectors, consumer groups): route `kafka-ui` (no login, `manifests/kafka-ui.yaml`)
 * CMF web UI and REST API: route `cmf`
 * Inside the cluster: Kafka `kafka.confluent.svc.cluster.local:9071` (plaintext), Schema Registry `http://schemaregistry.confluent.svc.cluster.local:8081`, Connect `http://connect.confluent.svc.cluster.local:8083`
 
@@ -220,7 +222,7 @@ bash scripts/flink-sql.sh retail-orders-flat flink-sql/statements/02-orders-flat
 
 `retail.agg.sales-by-country` counts every order **created** since the connector started (`op = 'c'`). It does not subtract deleted orders and does not include the 151 rows of the initial snapshot, so it is higher than `select count(*)` in Postgres (checked: 26,549 insert events, 1,763 deletes, 151 snapshot rows, 24,937 rows left). The statements use the default `TopicNameStrategy`, so the schemas are the subjects `retail.curated.orders-flat-value` and `retail.agg.sales-by-country-value`.
 
-The two output topics are `KafkaTopic` resources (`manifests/flink-topics.yaml`, replication factor 3) applied before the `CREATE TABLE`, so Flink finds them instead of creating replication factor 1 topics. Stop a statement with `scripts/flink-sql.sh --delete <name>`. A new statement takes about 3 to 4 minutes to reach `RUNNING`: CMF starts one Flink cluster (job manager and task manager) per statement, and the first pull of the SQL image takes about a minute. Each statement needs about 1.5 CPU and 2.5 Gi.
+The `CREATE TABLE` statements create the two output topics with `DISTRIBUTED INTO 3 BUCKETS` and `kafka.replication-factor` 3 (do not pre-create them as `KafkaTopic` resources: Flink would then read them as raw bytes). Stop a statement with `scripts/flink-sql.sh --delete <name>`. A new statement takes about 3 to 4 minutes to reach `RUNNING`: CMF starts one Flink cluster (job manager and task manager) per statement, and the first pull of the SQL image takes about a minute. Each statement needs about 1.5 CPU and 2.5 Gi.
 
 ## Flink test job
 

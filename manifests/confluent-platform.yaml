@@ -188,6 +188,8 @@ spec:
       - confluent.controlcenter.command.topic.replication=3
       # Flink pages in Control Center (environments, applications; statements, compute pools and catalogs from C3 2.5).
       # The ControlCenter CRD has no CMF dependency field, so the two C3 properties go in here (checked with oc explain 2026-12-09).
+      # The route host (controlcenter-confluent.apps...) is not in the generated certificate: without this Jetty answers 400 Invalid SNI.
+      - confluent.controlcenter.rest.sni.host.check.enabled=false
       - confluent.controlcenter.cmf.enable=true
       - confluent.controlcenter.cmf.url=http://cmf-service.confluent.svc.cluster.local:80
   podTemplate:

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Set up Flink SQL on the CDC topics through the CMF REST API. Safe to run again: anything that exists is skipped.
-#   environment retail-demo -> Kafka catalog -> Kafka database -> compute pool -> tables (topics from manifests/flink-topics.yaml) -> the two streaming statements
+#   environment retail-demo -> Kafka catalog -> Kafka database -> compute pool -> tables (the topics are created by the CREATE TABLE, RF 3, 3 buckets) -> the two streaming statements
 # Needs: CMF and its route (STEP=flink and STEP=routes), Kafka, Schema Registry and the CDC topics retail.cdc.* (STEP=cdc).
 set -euo pipefail
 D=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
@@ -33,8 +33,8 @@ ensure "catalog retail-catalog" /catalogs/kafka/retail-catalog /catalogs/kafka "
 ensure "database retail" /catalogs/kafka/retail-catalog/databases/retail /catalogs/kafka/retail-catalog/databases "$D/flink-sql/database.json"
 ensure "compute pool retail-sql-pool" /environments/retail-demo/compute-pools/retail-sql-pool /environments/retail-demo/compute-pools "$D/flink-sql/compute-pool.json"
 
-# The output topics are KafkaTopic resources (replication factor 3), applied before the tables so Flink finds them instead of creating RF 1 topics
-oc apply -f "$D/manifests/flink-topics.yaml"
+# The output topics are created by the CREATE TABLE statements (RF 3 and 3 buckets in the SQL). A KafkaTopic resource would create them
+# without an Avro schema and Flink would then read the topic as raw key/val bytes.
 stmt retail-create-orders-flat "$D/flink-sql/statements/01-create-tables.sql"
 stmt retail-create-sales-by-country "$D/flink-sql/statements/03-create-sales-by-country.sql"
 stmt retail-orders-flat "$D/flink-sql/statements/02-orders-flat.sql"

@@ -3,4 +3,5 @@ CREATE TABLE IF NOT EXISTS `retail.agg.sales-by-country` (
   `orders` BIGINT,
   `revenue` DOUBLE,
   PRIMARY KEY (`country`) NOT ENFORCED
-) WITH ('changelog.mode' = 'upsert')
+) DISTRIBUTED INTO 3 BUCKETS
+WITH ('changelog.mode' = 'upsert', 'kafka.replication-factor' = '3')

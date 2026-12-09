@@ -1,5 +1,9 @@
 # Changelog
 
+## 2026-12-09 (kafka-ui)
+
+* New `manifests/kafka-ui.yaml`: Kafbat UI 1.5.1 (Deployment, ConfigMap `kafka-ui-config`, Service) for the existing cluster: Kafka 9071, Schema Registry and Connect over TLS, CA trust from Secret `retail-truststore`. `install.sh` step `kafkaui` and an edge route `kafka-ui`. Not yet applied on the cluster.
+
 ## 2026-12-09 (datagen)
 
 * New `datagen/insurance/`: insurance data generator (Kafka Avro, PostgreSQL, Oracle) with UI, 2-replica Deployment, a CronJob that generates every 10 seconds (loop inside a per-minute run), Debezium connector, Flink SQL merge and governance statements, and an end-to-end validation (`python -m app.cli validate`). See `datagen/insurance/README.md`. Not yet tested on the cluster.

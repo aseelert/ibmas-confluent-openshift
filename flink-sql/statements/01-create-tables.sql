@@ -9,3 +9,5 @@ CREATE TABLE IF NOT EXISTS `retail.curated.orders-flat` (
   `change_type` STRING,
   `changed_at` BIGINT
 )
+DISTRIBUTED INTO 3 BUCKETS
+WITH ('kafka.replication-factor' = '3')
