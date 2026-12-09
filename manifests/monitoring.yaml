@@ -1,7 +1,7 @@
 # Alerts for the OpenShift monitoring stack (PrometheusRule is picked up from user namespaces once user-workload monitoring is on:
 # scripts/install.sh step "monitoring" creates the cluster-monitoring-config switch). Metric names are the ones the CFK pods expose
 # through the JMX exporter on port 7778 (Kafka, KRaft) and Kubernetes itself (kube-state-metrics, cAdvisor).
-# UNCONFIRMED: the exact kafka_* metric names depend on the JMX exporter rules CFK ships; check with the first scrape and adjust.
+# Metric names below were read from the live /metrics endpoint of kafka-0, kraftcontroller-0 and connect-0 (2026-12-09), not guessed.
 apiVersion: monitoring.coreos.com/v1
 kind: PodMonitor
 metadata: {name: confluent-jmx, namespace: confluent}
@@ -10,7 +10,7 @@ spec:
     matchExpressions:
       - {key: platform.confluent.io/type, operator: In, values: [kafka, kraftcontroller, schemaregistry, connect]}
   podMetricsEndpoints:
-    - {port: jmx-prometheus, path: /, scheme: http, interval: 30s}
+    - {port: prometheus, path: /metrics, scheme: http, interval: 30s}
 ---
 apiVersion: monitoring.coreos.com/v1
 kind: PrometheusRule
@@ -30,20 +30,47 @@ spec:
           labels: {severity: warning}
           annotations: {summary: "A KRaft controller is not Ready", description: "The quorum survives one loss; two losses stop metadata changes."}
         - alert: KafkaUnderReplicatedPartitions
-          expr: sum(kafka_server_replicamanager_underreplicatedpartitions) > 0
+          expr: sum(kafka_server_replicamanager_value{name="UnderReplicatedPartitions"}) > 0
           for: 10m
           labels: {severity: warning}
           annotations: {summary: "Under-replicated partitions", description: "A follower is behind or a broker is down."}
         - alert: KafkaOfflinePartitions
-          expr: sum(kafka_controller_kafkacontroller_offlinepartitionscount) > 0
+          expr: max(kafka_controller_kafkacontroller_value{name="OfflinePartitionsCount"}) > 0
           for: 2m
           labels: {severity: critical}
           annotations: {summary: "Offline partitions: no leader"}
+        - alert: KafkaNoActiveController
+          expr: sum(kafka_controller_kafkacontroller_value{name="ActiveControllerCount"}) != 1
+          for: 3m
+          labels: {severity: critical}
+          annotations: {summary: "The cluster has {{ $value }} active controllers (must be exactly 1)"}
+        - alert: KafkaUnderMinIsr
+          expr: sum(kafka_server_replicamanager_value{name="UnderMinIsrPartitionCount"}) > 0
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "Partitions below min.insync.replicas: producers with acks=all fail"}
+        - alert: KafkaRequestHandlersBusy
+          expr: min(kafka_server_kafkarequesthandlerpool_oneminuterate{name="BrokerRequestHandlerAvgIdlePercent"}) < 0.3
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Broker request handler threads are over 70% busy"}
         - alert: KafkaDiskAlmostFull
           expr: max by (persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace="confluent", persistentvolumeclaim=~"data0-kafka-.*"} / kubelet_volume_stats_capacity_bytes{namespace="confluent", persistentvolumeclaim=~"data0-kafka-.*"}) > 0.8
           for: 15m
           labels: {severity: warning}
           annotations: {summary: "Broker data volume above 80%"}
+    - name: confluent.connect
+      rules:
+        - alert: ConnectTaskFailed
+          expr: sum by (connector) (kafka_connect_connect_worker_metrics_connector_failed_task_count) > 0
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "Connector {{ $labels.connector }} has a failed task"}
+        - alert: ConnectConnectorHasNoRunningTask
+          expr: sum by (connector) (kafka_connect_connect_worker_metrics_connector_running_task_count) == 0
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Connector {{ $labels.connector }} has no running task"}
     - name: confluent.pods
       rules:
         - alert: ConfluentPodRestarting

@@ -24,7 +24,14 @@ python3 - "$t" <<'PY'
 import json,subprocess,sys
 ca=subprocess.check_output(["oc","get","secret","retail-truststore","-n","confluent","-o","jsonpath={.data.ca\\.crt}"]).decode()
 import base64; pem=base64.b64decode(ca).decode()
-json.dump({"apiVersion":"cmf.confluent.io/v1","kind":"Secret","metadata":{"name":"retail-ca-secret"},"spec":{"data":{"ssl.truststore.certificates":pem,"schema.registry.ssl.truststore.certificates":pem}}},open(sys.argv[1],"w"))
+data={"ssl.truststore.certificates":pem,"schema.registry.ssl.truststore.certificates":pem}
+# SASL/PLAIN login of the flink user (secret flink-kafka-cred, key plain.txt), when client authentication is enabled
+try:
+    cred=base64.b64decode(subprocess.check_output(["oc","get","secret","flink-kafka-cred","-n","confluent","-o","jsonpath={.data.plain\\.txt}"],stderr=subprocess.DEVNULL)).decode()
+    kv=dict(l.split("=",1) for l in cred.splitlines() if "=" in l)
+    data["sasl.jaas.config"]='org.apache.kafka.common.security.plain.PlainLoginModule required username="%s" password="%s";'%(kv["username"],kv["password"])
+except Exception: pass
+json.dump({"apiVersion":"cmf.confluent.io/v1","kind":"Secret","metadata":{"name":"retail-ca-secret"},"spec":{"data":data}},open(sys.argv[1],"w"))
 PY
 ensure "secret retail-ca-secret" /secrets/retail-ca-secret /secrets "$t"
 echo '{"apiVersion":"cmf.confluent.io/v1","kind":"EnvironmentSecretMapping","metadata":{"name":"retail-ca-secret"},"spec":{"secretName":"retail-ca-secret"}}' > "$t"

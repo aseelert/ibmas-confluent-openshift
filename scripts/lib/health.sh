@@ -43,8 +43,10 @@ _h_to() { local s=$1; shift
 _h_oc() { _h_to 60 oc "$@"; }
 _h_ocok() { command -v oc >/dev/null 2>&1 && return 0; _h_rec WARN "${_H_SEC:-health}" "oc not found in PATH, check skipped"; return 1; }
 _h_pyok() { command -v python3 >/dev/null 2>&1 && return 0; _h_rec WARN "$1" "python3 not found, check skipped"; return 1; }
+# In-pod Kafka tools: port 9092 needs SASL/PLAIN + TLS now. scripts/kafka-admin.sh writes the admin client config to /tmp/admin.properties in kafka-0.
 _h_kx() { _h_to 90 oc exec -n "$NS" kafka-0 -c kafka -- "$@" 2>/dev/null; }
 _h_bs=localhost:9092
+_h_kcfg() { _h_to 60 bash "${CFCTL_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}/scripts/kafka-admin.sh" >/dev/null 2>&1 || true; }
 
 # _h_route_get <route> <path> <outfile>: prints the HTTP code (000 when unreachable); pins the host to the router node if DNS fails
 _h_route_get() {
@@ -156,7 +158,7 @@ EOF
 _H_DESC=""; _H_DESC_RC=""
 _h_desc() {
   [ -n "$_H_DESC_RC" ] && return "$_H_DESC_RC"
-  _H_DESC=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --describe); _H_DESC_RC=$?
+  _H_DESC=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --describe); _H_DESC_RC=$?
   [ -n "$_H_DESC" ] || _H_DESC_RC=1
   return "$_H_DESC_RC"
 }
@@ -165,8 +167,8 @@ chk_kafka() {
   _h_sec "Kafka partitions"; _h_ocok || return 0
   if ! _h_desc; then _h_rec WARN kafka "cannot run kafka-topics in kafka-0 (pod missing or not ready)"; return 0; fi
   local urp off n sample
-  urp=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --describe --under-replicated-partitions | grep -c 'Partition:')
-  off=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --describe --unavailable-partitions | grep -c 'Partition:')
+  urp=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --describe --under-replicated-partitions | grep -c 'Partition:')
+  off=$(_h_kx kafka-topics --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --describe --unavailable-partitions | grep -c 'Partition:')
   # ISR shrink: partitions whose ISR is smaller than the replica set (sample of the first five)
   sample=$(printf '%s\n' "$_H_DESC" | awk '/Replicas:/ && /Isr:/ {
       t="";p="";r="";i="";for(k=1;k<=NF;k++){if($k=="Topic:")t=$(k+1);if($k=="Partition:")p=$(k+1);if($k=="Replicas:")r=$(k+1);if($k=="Isr:")i=$(k+1)}
@@ -180,7 +182,7 @@ chk_kafka() {
 chk_quorum() {
   _h_sec "KRaft controller quorum"; _h_ocok || return 0
   local q leader lag voters
-  q=$(_h_kx kafka-metadata-quorum --bootstrap-server "$_h_bs" describe --status)
+  q=$(_h_kx kafka-metadata-quorum --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties describe --status)
   [ -n "$q" ] || { _h_rec WARN quorum "kafka-metadata-quorum failed or kafka-0 unavailable"; return 0; }
   leader=$(printf '%s\n' "$q" | sed -n 's/^LeaderId:[[:space:]]*//p' | head -1)
   lag=$(printf '%s\n' "$q" | sed -n 's/^MaxFollowerLag:[[:space:]]*//p' | head -1)
@@ -200,7 +202,7 @@ chk_topics() {
   local brokers dmin
   brokers=$(_h_oc get kafka kafka -n "$NS" -o jsonpath='{.spec.replicas}' 2>/dev/null)
   case "$brokers" in ''|*[!0-9]*) brokers=$(_h_oc get pods -n "$NS" --no-headers 2>/dev/null | grep -c '^kafka-[0-9]');; esac
-  dmin=$(_h_kx kafka-configs --bootstrap-server "$_h_bs" --entity-type brokers --entity-name 0 --describe --all | grep -o 'min.insync.replicas=[0-9]*' | head -1 | cut -d= -f2)
+  dmin=$(_h_kx kafka-configs --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --entity-type brokers --entity-name 0 --describe --all | grep -o 'min.insync.replicas=[0-9]*' | head -1 | cut -d= -f2)
   case "$dmin" in ''|*[!0-9]*) dmin=1;; esac
   if [ "${brokers:-0}" -lt 1 ]; then _h_rec WARN topics "broker count unknown, replication check skipped"; return 0; fi
   printf '%s\n' "$_H_DESC" | awk -v B="$brokers" -v D="$dmin" '
@@ -397,8 +399,8 @@ if not seen: print("WARN|flink|%s: checkpoint data not parseable"%fd)
 # sum of end offsets of a topic (empty on failure)
 _h_endoff() {
   local o
-  o=$(_h_kx kafka-run-class kafka.tools.GetOffsetShell --bootstrap-server "$_h_bs" --topic "$1" --time -1)
-  [ -n "$o" ] || o=$(_h_kx kafka-run-class org.apache.kafka.tools.GetOffsetShell --bootstrap-server "$_h_bs" --topic "$1" --time -1)
+  o=$(_h_kx kafka-run-class kafka.tools.GetOffsetShell --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --topic "$1" --time -1)
+  [ -n "$o" ] || o=$(_h_kx kafka-run-class org.apache.kafka.tools.GetOffsetShell --bootstrap-server "$_h_bs" --command-config /tmp/admin.properties --topic "$1" --time -1)
   printf '%s\n' "$o" | awk -F: 'NF>=3 && $3 ~ /^[0-9]+$/ {s+=$3; n++} END{if(n) print s}'
 }
 
@@ -478,6 +480,7 @@ for lab,u,a,fmt in (("CPU",rc,ac,"%.1f cores"),("memory",rm,am,"%.1f GiB")):
 
 # ---------- entry point ----------
 cmd_health() {
+  _h_kcfg
   NS=${NS:-confluent}
   local sel="" c bad="" ok
   _H_N=0; _H_PASS=0; _H_WARN=0; _H_FAIL=0; _H_JSON=0; _H_DESC=""; _H_DESC_RC=""; _H_LVL=(); _H_CMP=(); _H_MSG=()

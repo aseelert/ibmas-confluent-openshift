@@ -1,6 +1,7 @@
 # Insurance data generator for OpenShift. No Oracle Instant Client: python-oracledb runs in thin mode (pure Python).
 # Runs as an arbitrary non-root UID (OpenShift restricted-v2 SCC): everything the app writes is group-0 writable.
-FROM python:3.13-slim
+ARG BASE_IMAGE=python:3.13-slim
+FROM ${BASE_IMAGE}
 ENV PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 PIP_NO_CACHE_DIR=1
 WORKDIR /app
 COPY requirements.txt .

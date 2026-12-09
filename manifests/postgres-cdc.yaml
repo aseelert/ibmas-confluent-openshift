@@ -18,7 +18,7 @@ spec:
 ---
 apiVersion: platform.confluent.io/v1beta1
 kind: Connector
-metadata: {name: retail-cdc-postgres, namespace: confluent}
+metadata: {name: cfk-connect-postgres, namespace: confluent}
 spec:
   class: io.debezium.connector.postgresql.PostgresConnector
   taskMax: 1
@@ -41,6 +41,11 @@ spec:
     publication.name: dbz_demo
     publication.autocreate.mode: disabled   # publication dbz_demo is created by the postgres-setup job (debezium is not table owner)
     snapshot.mode: initial
+    # Heartbeats keep the slot position moving even when the captured tables are idle, so Postgres can free WAL (Debezium docs).
+    heartbeat.interval.ms: "10000"
+    slot.drop.on.stop: "false"
+    max.queue.size: "16384"
+    max.batch.size: "4096"
     decimal.handling.mode: double
     tombstones.on.delete: "false"
     topic.creation.enable: "false"

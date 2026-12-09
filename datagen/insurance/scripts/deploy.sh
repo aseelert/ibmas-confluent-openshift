@@ -15,23 +15,9 @@ if want secret; then
 fi
 
 if want build; then
-  step "2 Image build in the cluster (BuildConfig, binary build from this folder, result: ImageStream insurance-datagen:latest)"
-  oc apply -f "$D/openshift/datagen.yaml" --dry-run=server >/dev/null
-  oc apply -f - <<YAML
-apiVersion: image.openshift.io/v1
-kind: ImageStream
-metadata: {name: insurance-datagen, namespace: $NS}
-spec: {lookupPolicy: {local: true}}
----
-apiVersion: build.openshift.io/v1
-kind: BuildConfig
-metadata: {name: insurance-datagen, namespace: $NS}
-spec:
-  source: {type: Binary}
-  strategy: {type: Docker, dockerStrategy: {}}
-  output: {to: {kind: ImageStreamTag, name: "insurance-datagen:latest"}}
-YAML
-  oc start-build insurance-datagen --from-dir="$D" --follow --wait -n $NS
+  step "2 Image: local buildx (linux/amd64) and push to Docker Hub (needs docker login; the OpenShift internal registry is disabled)"
+  IMAGE=${IMAGE:-docker.io/aseelert/insurance-data-generator:CFK-ORA-PG}
+  docker buildx build --platform linux/amd64 --build-arg BASE_IMAGE="${BASE_IMAGE:-python:3.13-slim}" -t "$IMAGE" --push "$D"
 fi
 
 if want topics; then

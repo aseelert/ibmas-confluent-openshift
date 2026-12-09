@@ -112,7 +112,7 @@ The laptop needs `oc` and `helm` only for modes B and C. Mode A and D need them 
 | `platform` | `manifests/confluent-platform.yaml` (KRaft, Kafka, Schema Registry, Control Center), waits for `RUNNING` |
 | `connect` | `manifests/connect.yaml` (Connect, topic `retail.demo.users`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
 | `postgres` | Secret `pg-credentials` (random passwords, created by `scripts/pg-secret.sh`, never in git), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
-| `cdc` | Debezium connector `retail-cdc-postgres` and the topics `retail.cdc.customers`, `retail.cdc.orders` (`manifests/postgres-cdc.yaml`) |
+| `cdc` | Debezium connector `cfk-connect-postgres` and the topics `retail.cdc.customers`, `retail.cdc.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
 | `kafkaui` | Kafbat UI deployment, config map and service |
 | `routes` | routes `controlcenter`, `kafka-ui` and `cmf` |
@@ -130,7 +130,7 @@ oc get kraftcontroller,kafka,schemaregistry,controlcenter,connect,connectors.pla
 ```
 
 ```bash
-oc exec -n confluent connect-0 -c connect -- curl -s http://localhost:8083/connectors/retail-datagen-users/status
+oc exec -n confluent connect-0 -c connect -- curl -s http://localhost:8083/connectors/cfk-connect-datagen/status
 ```
 
 ### cfctl
@@ -253,7 +253,7 @@ Creates the CMF environment `retail-demo` in namespace `confluent` and the appli
 
 ```text
 manifests/confluent-platform.yaml   KRaftController, Kafka, SchemaRegistry, ControlCenter
-manifests/connect.yaml              Connect (Datagen + Debezium plugins), KafkaTopic retail.demo.users, Connector retail-datagen-users
+manifests/connect.yaml              Connect (Datagen + Debezium plugins), KafkaTopic retail.demo.users, Connector cfk-connect-datagen
 manifests/postgres.yaml             PostgreSQL, setup job, data generator
 manifests/postgres-cdc.yaml         Debezium connector postgres-cdc and its topics
 scripts/pg-secret.sh                creates Secret pg-credentials with random passwords

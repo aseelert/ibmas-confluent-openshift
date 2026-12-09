@@ -2,7 +2,10 @@
 
 ## 2026-12-09 (kafka-ui)
 
-* New `manifests/kafka-ui.yaml`: Kafbat UI 1.5.1 (Deployment, ConfigMap `kafka-ui-config`, Service) for the existing cluster: Kafka 9071, Schema Registry and Connect over TLS, CA trust from Secret `retail-truststore`. `install.sh` step `kafkaui` and an edge route `kafka-ui`. Not yet applied on the cluster.
+* Kafbat UI shows the cluster as `ibmas-cfk` and the Connect cluster as `cfk-connect`; topic keys and values default to the Schema Registry serde. Connectors renamed in the manifests: `retail-cdc-postgres` -> `cfk-connect-postgres`, `retail-datagen-users` -> `cfk-connect-datagen` (not yet applied to the live cluster).
+
+* New `manifests/kafka-ui.yaml`: Kafbat UI 1.5.1 (Deployment, ConfigMap `kafka-ui-config`, Service) for the existing cluster: Kafka 9071, Schema Registry and Connect over TLS, CA trust from Secret `retail-truststore`. `install.sh` step `kafkaui` and an edge route `kafka-ui`. Applied and verified on the cluster: 3 brokers, 21 topics, Schema Registry and Connect reachable. (The only TLS error in its log is the UI's update check against api.github.com.)
+* `scripts/connect.sh` now logs in with `env/cluster.env` whenever `oc` points at a server other than `OCP_API` (before, any working `oc` context such as a local one was used silently).
 
 ## 2026-12-09 (datagen)
 

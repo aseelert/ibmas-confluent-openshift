@@ -60,7 +60,7 @@ del_flinksql() {
   if [ "${DRY_RUN:-0}" = 1 ] || oc get pod kafka-0 -n "$NS" >/dev/null 2>&1; then
     local t
     for t in retail.curated.orders-flat retail.agg.sales-by-country; do
-      soft oc exec -n "$NS" kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic "$t"
+      soft oc exec -n "$NS" kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --command-config /tmp/admin.properties --delete --if-exists --topic "$t"
     done
     sr_subjects retail.curated.orders-flat-value retail.agg.sales-by-country-value
   fi

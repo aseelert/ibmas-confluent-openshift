@@ -11,3 +11,4 @@ datagen/output/
 datagen/.env
 __pycache__/
 *.pyc
+env/auth-admin.txt

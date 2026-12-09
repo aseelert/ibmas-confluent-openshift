@@ -1,6 +1,6 @@
 # Insurance data generator on OpenShift, namespace confluent: web UI/API with 2 replicas, a one-time DB init Job and a CronJob that
 # generates data every 10 seconds (the CronJob fires every minute and loops inside the run, Kubernetes cannot schedule faster than 1/min).
-# Image: built in-cluster by scripts/deploy.sh into the internal registry (ImageStream insurance-datagen). Secrets are created by deploy.sh.
+# Image: docker.io/aseelert/insurance-data-generator:CFK-ORA-PG (built and pushed by scripts/deploy.sh STEP=build; the cluster has no internal registry). Secrets are created by deploy.sh.
 # Shared state: job files live on an RWX volume so either replica can serve a /status or /download for a job the other one generated.
 apiVersion: v1
 kind: ConfigMap
@@ -39,11 +39,6 @@ spec:
   accessModes: [ReadWriteMany]            # NFS (managed-nfs-storage) supports RWX; both replicas see the same job files
   resources: {requests: {storage: 2Gi}}
 ---
-apiVersion: image.openshift.io/v1
-kind: ImageStream
-metadata: {name: insurance-datagen, namespace: confluent}
-spec: {lookupPolicy: {local: true}}      # lets pods use image: insurance-datagen:latest
----
 apiVersion: apps/v1
 kind: Deployment
 metadata: {name: insurance-datagen, namespace: confluent, labels: {app: insurance-datagen}}
@@ -61,7 +56,7 @@ spec:
               podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: insurance-datagen, component: web}}}
       containers:
         - name: web
-          image: insurance-datagen:latest
+          image: docker.io/aseelert/insurance-data-generator:CFK-ORA-PG
           args: [serve]
           ports: [{name: http, containerPort: 8087}]
           envFrom: [{configMapRef: {name: datagen-config}}]
@@ -120,7 +115,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: init
-          image: insurance-datagen:latest
+          image: docker.io/aseelert/insurance-data-generator:CFK-ORA-PG
           args: [init-db]
           envFrom: [{configMapRef: {name: datagen-config}}]
           env:
@@ -155,7 +150,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: stream
-              image: insurance-datagen:latest
+              image: docker.io/aseelert/insurance-data-generator:CFK-ORA-PG
               args: [stream, --loop]
               envFrom: [{configMapRef: {name: datagen-config}}]
               env:

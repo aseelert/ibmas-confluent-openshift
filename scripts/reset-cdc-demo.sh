@@ -17,7 +17,7 @@ echo "== Debezium connector and topics"
 oc exec -i -n $NS connect-0 -c connect -- python3 - <<'PY' 2>&1 | tail -3
 import urllib.request, urllib.error, time, ssl
 X = ssl._create_unverified_context()
-B = "https://connect-0.connect.confluent.svc.cluster.local:8083/connectors/retail-cdc-postgres"
+B = "https://connect-0.connect.confluent.svc.cluster.local:8083/connectors/cfk-connect-postgres"
 def call(m, p=""):
     try:
         return urllib.request.urlopen(urllib.request.Request(B + p, method=m), context=X).status
@@ -25,10 +25,10 @@ def call(m, p=""):
         return e.code
 print("stop", call("PUT", "/stop")); time.sleep(10); print("delete offsets", call("DELETE", "/offsets"))
 PY
-oc delete connectors.platform.confluent.io retail-cdc-postgres -n $NS --ignore-not-found --wait=true --timeout=120s
+oc delete connectors.platform.confluent.io cfk-connect-postgres -n $NS --ignore-not-found --wait=true --timeout=120s
 oc delete kafkatopics.platform.confluent.io retail.cdc.customers retail.cdc.orders -n $NS --ignore-not-found --wait=true --timeout=120s
-oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic retail.curated.orders-flat 2>&1 | tail -1
-oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic retail.agg.sales-by-country 2>&1 | tail -1
+bash "$(dirname "$0")/kafka-admin.sh" >/dev/null 2>&1; oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --command-config /tmp/admin.properties --delete --if-exists --topic retail.curated.orders-flat 2>&1 | tail -1
+bash "$(dirname "$0")/kafka-admin.sh" >/dev/null 2>&1; oc exec -n $NS kafka-0 -c kafka -- kafka-topics --bootstrap-server localhost:9092 --command-config /tmp/admin.properties --delete --if-exists --topic retail.agg.sales-by-country 2>&1 | tail -1
 echo "== Schema Registry subjects (soft then hard delete)"
 # The Schema Registry image has no curl, the Connect image has Python.
 sr_delete() {
