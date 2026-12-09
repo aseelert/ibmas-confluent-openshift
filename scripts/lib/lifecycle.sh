@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # create / delete / recreate / scale for cfctl. Source it after ui.sh; uses DRY_RUN, ASSUME_YES, NS, CRDS, ROOT set by cfctl.
-COMPONENTS="operator platform postgres connect cdc flink routes flinksql"   # create order; delete runs it reversed
+COMPONENTS="operator platform postgres connect cdc flink monitoring routes flinksql"   # create order; delete runs it reversed
 
 # run <cmd...>: execute, or print when --dry-run
 run() {
@@ -13,7 +13,7 @@ soft() { run "$@" || ui_warn "failed (ignored): $*"; }
 norm_component() {
   case "$1" in
     all|"") echo all;;
-    operator|platform|postgres|connect|cdc|flink|routes|flinksql) echo "$1";;
+    operator|platform|postgres|connect|cdc|flink|monitoring|routes|flinksql) echo "$1";;
     kraft|kafka|sr|schemaregistry|c3|controlcenter) echo platform;;
     cmf) echo flink;;
     *) return 1;;
@@ -69,7 +69,7 @@ sr_subjects() { # soft then hard delete of Schema Registry subjects
   local sub perm
   if [ "${DRY_RUN:-0}" != 1 ] && ! oc get pod schemaregistry-0 -n "$NS" >/dev/null 2>&1; then return 0; fi
   for sub in "$@"; do for perm in "" "?permanent=true"; do
-    soft oc exec -n "$NS" schemaregistry-0 -c schemaregistry -- curl -s -o /dev/null -X DELETE "http://localhost:8081/subjects/$sub$perm"
+    soft oc exec -n "$NS" schemaregistry-0 -c schemaregistry -- curl -sk -o /dev/null -X DELETE "https://localhost:8081/subjects/$sub$perm"
   done; done
 }
 del_routes() { soft oc delete route controlcenter cmf -n "$NS" --ignore-not-found; }
@@ -93,8 +93,13 @@ del_platform() {
   local k
   for k in controlcenter schemaregistry kafka kraftcontroller; do purge "$k" 600; done
   soft oc delete pvc -n "$NS" -l 'platform.confluent.io/type in (kafka,kraft,controlcenter,schemaregistry)' --ignore-not-found --wait=true --timeout=300s
-  soft oc delete pvc data0-kafka-0 data0-kraftcontroller-0 data0-controlcenter-0 prometheus-data-controlcenter-0 -n "$NS" --ignore-not-found --wait=true --timeout=300s
+  soft oc delete pvc data0-kafka-0 data0-kafka-1 data0-kafka-2 data0-kraftcontroller-0 data0-kraftcontroller-1 data0-kraftcontroller-2 data0-controlcenter-0 prometheus-data-controlcenter-0 -n "$NS" --ignore-not-found --wait=true --timeout=300s
+  # a rebuild gets a new CA: remove the old CA, truststore and generated certificate secrets, and the policies
+  soft oc delete secret ca-pair-sslcerts retail-truststore -n "$NS" --ignore-not-found
+  soft oc delete secret -n "$NS" -l 'platform.confluent.io/managed-by=confluent-operator' --ignore-not-found
+  soft oc delete -f "$ROOT/manifests/networkpolicy.yaml" -f "$ROOT/manifests/rbac-kafka.yaml" --ignore-not-found
 }
+del_monitoring() { soft oc delete -f "$ROOT/manifests/monitoring.yaml" --ignore-not-found; }
 del_operator() { helm_rm confluent-operator; }
 del_namespace() {
   run oc delete project "$NS" --ignore-not-found --wait=true --timeout=600s || ui_warn "namespace $NS still terminating; check: oc get ns $NS -o yaml (spec.finalizers / status.conditions)"

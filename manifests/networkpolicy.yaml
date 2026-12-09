@@ -1,0 +1,53 @@
+# Namespace isolation for "confluent": default deny for ingress, then explicit allows. Egress is left open (Connect downloads plugins from
+# Confluent Hub, pods pull from Docker Hub, Flink reaches the API server). OVN-Kubernetes enforces these on OpenShift 4.20.
+# Pod-to-pod traffic inside the namespace is allowed (Kafka, Schema Registry, Connect, Control Center, CMF, Flink and Postgres talk to
+# each other on many ports); what this blocks is every OTHER namespace except the router, monitoring, the API server webhooks and the
+# operator namespaces listed below.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny-ingress, namespace: confluent}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-same-namespace, namespace: confluent}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from: [{podSelector: {}}]
+---
+# OpenShift router: Control Center (9021) and CMF (8080/8443) are published through routes.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-from-openshift-ingress, namespace: confluent}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {network.openshift.io/policy-group: ingress}}
+---
+# Cluster monitoring (and user workload monitoring) scrape the JMX/metrics ports of the PodMonitors in monitoring.yaml.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-from-monitoring, namespace: confluent}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {network.openshift.io/policy-group: monitoring}}
+---
+# Kubernetes API server and the Flink operator webhook (host network).
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: allow-from-host-network, namespace: confluent}
+spec:
+  podSelector: {}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - namespaceSelector: {matchLabels: {policy-group.network.openshift.io/host-network: ""}}

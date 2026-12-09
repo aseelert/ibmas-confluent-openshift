@@ -219,13 +219,13 @@ chk_topics() {
 chk_schemaregistry() {
   _h_sec "Schema Registry"; _h_ocok || return 0
   local code mode
-  code=$(pod_code "$NS" schemaregistry-0 schemaregistry http://localhost:8081/subjects 10)
+  code=$(pod_code "$NS" schemaregistry-0 schemaregistry https://localhost:8081/subjects 10)
   case "$code" in
     200) _h_rec PASS schemaregistry "/subjects answers 200";;
     '') _h_rec WARN schemaregistry "cannot exec into schemaregistry-0 (pod missing or curl absent)"; return 0;;
     *) _h_rec FAIL schemaregistry "/subjects answers $code"; return 0;;
   esac
-  mode=$(pod_get "$NS" schemaregistry-0 schemaregistry http://localhost:8081/mode 10 | sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([A-Z_]*\)".*/\1/p')
+  mode=$(pod_get "$NS" schemaregistry-0 schemaregistry https://localhost:8081/mode 10 | sed -n 's/.*"mode"[[:space:]]*:[[:space:]]*"\([A-Z_]*\)".*/\1/p')
   case "$mode" in
     READWRITE) _h_rec PASS schemaregistry "mode READWRITE";;
     '') _h_rec WARN schemaregistry "mode not readable";;
@@ -236,13 +236,13 @@ chk_schemaregistry() {
 chk_connect() {
   _h_sec "Kafka Connect"; _h_ocok || return 0; _h_pyok connect || return 0
   local code j
-  code=$(pod_code "$NS" connect-0 connect http://localhost:8083/ 10)
+  code=$(pod_code "$NS" connect-0 connect https://localhost:8083/ 10)
   case "$code" in
     200) _h_rec PASS connect "REST API answers 200";;
     '') _h_rec WARN connect "cannot exec into connect-0 (pod missing or curl absent)"; return 0;;
     *) _h_rec FAIL connect "REST API answers $code"; return 0;;
   esac
-  j=$(pod_get "$NS" connect-0 connect 'http://localhost:8083/connectors?expand=status' 20)
+  j=$(pod_get "$NS" connect-0 connect 'https://localhost:8083/connectors?expand=status' 20)
   printf '%s' "$j" | python3 -c '
 import sys,json
 try: d=json.load(sys.stdin)

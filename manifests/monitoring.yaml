@@ -1,0 +1,74 @@
+# Alerts for the OpenShift monitoring stack (PrometheusRule is picked up from user namespaces once user-workload monitoring is on:
+# scripts/install.sh step "monitoring" creates the cluster-monitoring-config switch). Metric names are the ones the CFK pods expose
+# through the JMX exporter on port 7778 (Kafka, KRaft) and Kubernetes itself (kube-state-metrics, cAdvisor).
+# UNCONFIRMED: the exact kafka_* metric names depend on the JMX exporter rules CFK ships; check with the first scrape and adjust.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata: {name: confluent-jmx, namespace: confluent}
+spec:
+  selector:
+    matchExpressions:
+      - {key: platform.confluent.io/type, operator: In, values: [kafka, kraftcontroller, schemaregistry, connect]}
+  podMetricsEndpoints:
+    - {port: jmx-prometheus, path: /, scheme: http, interval: 30s}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata: {name: confluent-alerts, namespace: confluent, labels: {role: alert-rules}}
+spec:
+  groups:
+    - name: confluent.kafka
+      rules:
+        - alert: KafkaBrokerDown
+          expr: count(kube_pod_status_ready{namespace="confluent", pod=~"kafka-[0-9]+", condition="true"} == 1) < 3
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "Fewer than 3 Kafka brokers are Ready", description: "min.insync.replicas=2 with RF 3 tolerates one broker down, not two."}
+        - alert: KRaftQuorumDegraded
+          expr: count(kube_pod_status_ready{namespace="confluent", pod=~"kraftcontroller-[0-9]+", condition="true"} == 1) < 3
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "A KRaft controller is not Ready", description: "The quorum survives one loss; two losses stop metadata changes."}
+        - alert: KafkaUnderReplicatedPartitions
+          expr: sum(kafka_server_replicamanager_underreplicatedpartitions) > 0
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Under-replicated partitions", description: "A follower is behind or a broker is down."}
+        - alert: KafkaOfflinePartitions
+          expr: sum(kafka_controller_kafkacontroller_offlinepartitionscount) > 0
+          for: 2m
+          labels: {severity: critical}
+          annotations: {summary: "Offline partitions: no leader"}
+        - alert: KafkaDiskAlmostFull
+          expr: max by (persistentvolumeclaim) (kubelet_volume_stats_used_bytes{namespace="confluent", persistentvolumeclaim=~"data0-kafka-.*"} / kubelet_volume_stats_capacity_bytes{namespace="confluent", persistentvolumeclaim=~"data0-kafka-.*"}) > 0.8
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "Broker data volume above 80%"}
+    - name: confluent.pods
+      rules:
+        - alert: ConfluentPodRestarting
+          expr: increase(kube_pod_container_status_restarts_total{namespace="confluent"}[15m]) > 2
+          labels: {severity: warning}
+          annotations: {summary: "{{ $labels.pod }} restarted more than twice in 15 minutes"}
+        - alert: ConfluentPodNotReady
+          expr: kube_pod_status_ready{namespace="confluent", condition="false", pod!~".*-setup-.*|.*datagen.*"} == 1
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "{{ $labels.pod }} is not Ready"}
+        - alert: ConfluentMemoryNearLimit
+          expr: max by (pod) (container_memory_working_set_bytes{namespace="confluent", container!=""} / on (namespace, pod, container) kube_pod_container_resource_limits{namespace="confluent", resource="memory"}) > 0.9
+          for: 15m
+          labels: {severity: warning}
+          annotations: {summary: "{{ $labels.pod }} uses over 90% of its memory limit (OOM risk)"}
+    - name: confluent.pipeline
+      rules:
+        - alert: FlinkJobNotRunning
+          expr: kube_pod_status_ready{namespace="confluent", pod=~"retail-.*", pod!~".*taskmanager.*", condition="true"} == 0
+          for: 10m
+          labels: {severity: warning}
+          annotations: {summary: "Flink statement {{ $labels.pod }} is not running"}
+        - alert: PostgresDown
+          expr: kube_deployment_status_replicas_available{namespace="confluent", deployment="postgres"} < 1
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "PostgreSQL is down: Debezium stops and the replication slot holds WAL"}

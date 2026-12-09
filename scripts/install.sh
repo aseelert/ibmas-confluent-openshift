@@ -2,7 +2,7 @@
 # Install Confluent Platform (KRaft, small) + Flink on OpenShift in the namespace "confluent". Run in tmux (or via scripts/on-bastion.sh).
 # Needs: oc logged in as cluster-admin (oc whoami), helm 3/4, internet access to packages.confluent.io and Docker Hub.
 # Stops at the first error. Re-runnable (helm upgrade --install, oc apply).
-#   STEP=operator|platform|postgres|connect|cdc|flink|routes|flinksql|all   (default all)
+#   STEP=operator|platform|postgres|connect|cdc|flink|monitoring|routes|flinksql|all   (default all)
 set -euo pipefail
 NS=confluent
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,6 +24,10 @@ fi
 
 if [ "$STEP" = all ] || [ "$STEP" = platform ]; then
   step "2 Confluent Platform: 3 KRaft controllers, 3 brokers, Schema Registry, Control Center"
+  # security and placement first: CA for the generated certificates, node zone labels, Kafka service account, NetworkPolicy
+  bash "$DIR/scripts/tls-ca.sh"
+  bash "$DIR/scripts/label-zones.sh"
+  oc apply -f "$DIR/manifests/rbac-kafka.yaml" -f "$DIR/manifests/networkpolicy.yaml"
   oc apply -f "$DIR/manifests/confluent-platform.yaml" --dry-run=server
   oc apply -f "$DIR/manifests/confluent-platform.yaml"
   for r in kraftcontroller kafka schemaregistry controlcenter; do
@@ -58,7 +62,7 @@ if [ "$STEP" = all ] || [ "$STEP" = cdc ]; then
   step "2c Debezium PostgreSQL CDC connector and its topics"
   oc apply -f "$DIR/manifests/postgres-cdc.yaml"
   for i in $(seq 1 30); do
-    st=$(oc exec -n $NS connect-0 -c connect -- curl -s -m 8 http://localhost:8083/connectors/retail-cdc-postgres/status 2>/dev/null || true)
+    st=$(oc exec -n $NS connect-0 -c connect -- curl -sk -m 8 https://localhost:8083/connectors/retail-cdc-postgres/status 2>/dev/null || true)
     echo "$st" | grep -q '"tasks":\[{[^]]*"state":"RUNNING"' && break; sleep 10
   done
   echo "$st"
@@ -79,9 +83,24 @@ if [ "$STEP" = all ] || [ "$STEP" = flink ]; then
     --set podSecurity.securityContext.fsGroup=null --set podSecurity.securityContext.runAsUser=null --wait --timeout 10m
   oc get pods -n $NS
 fi
+if [ "$STEP" = all ] || [ "$STEP" = monitoring ]; then
+  step "4b alerts: user workload monitoring on, PodMonitor and PrometheusRule for namespace confluent"
+  # Adds enableUserWorkload to the existing cluster-monitoring-config (all other keys stay); cluster-wide switch, harmless if already on.
+  if ! oc get cm cluster-monitoring-config -n openshift-monitoring -o jsonpath='{.data.config\.yaml}' | grep -q enableUserWorkload; then
+    cur=$(oc get cm cluster-monitoring-config -n openshift-monitoring -o jsonpath='{.data.config\.yaml}')
+    printf 'enableUserWorkload: true\n%s\n' "$cur" > /tmp/cmc.yaml
+    oc create cm cluster-monitoring-config -n openshift-monitoring --from-file=config.yaml=/tmp/cmc.yaml --dry-run=client -o yaml | oc apply -f -
+  fi
+  oc apply -f "$DIR/manifests/monitoring.yaml"
+fi
+
 if [ "$STEP" = all ] || [ "$STEP" = routes ]; then
   step "5 routes (edge TLS, router certificate) for Control Center and CMF"
-  oc get route controlcenter -n $NS >/dev/null 2>&1 || oc create route edge controlcenter --service=controlcenter --port=9021 -n $NS
+  # Control Center speaks TLS now (CFK generated cert), so the route re-encrypts and trusts our CA
+  if ! oc get route controlcenter -n $NS >/dev/null 2>&1; then
+    ca=$(mktemp); oc get secret retail-truststore -n $NS -o jsonpath='{.data.ca\.crt}' | base64 -d > "$ca"
+    oc create route reencrypt controlcenter --service=controlcenter --port=9021 --dest-ca-cert="$ca" -n $NS; rm -f "$ca"
+  fi
   oc get route cmf -n $NS >/dev/null 2>&1 || oc create route edge cmf --service=cmf-service --port=cmf-service-https -n $NS
   oc get route -n $NS
 fi

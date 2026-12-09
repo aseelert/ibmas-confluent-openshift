@@ -15,11 +15,12 @@ echo "== Debezium connector and topics"
 # The Debezium offset (LSN) lives in Connect's offsets topic and survives deleting the Connector; a new PostgreSQL would fail with
 # "no longer available on the server". Stop the connector and clear its offsets first (the Connect image has Python, not curl).
 oc exec -i -n $NS connect-0 -c connect -- python3 - <<'PY' 2>&1 | tail -3
-import urllib.request, urllib.error, time
-B = "http://localhost:8083/connectors/retail-cdc-postgres"
+import urllib.request, urllib.error, time, ssl
+X = ssl._create_unverified_context()
+B = "https://localhost:8083/connectors/retail-cdc-postgres"
 def call(m, p=""):
     try:
-        return urllib.request.urlopen(urllib.request.Request(B + p, method=m)).status
+        return urllib.request.urlopen(urllib.request.Request(B + p, method=m), context=X).status
     except urllib.error.HTTPError as e:
         return e.code
 print("stop", call("PUT", "/stop")); time.sleep(10); print("delete offsets", call("DELETE", "/offsets"))
@@ -32,10 +33,11 @@ echo "== Schema Registry subjects (soft then hard delete)"
 # The Schema Registry image has no curl, the Connect image has Python.
 sr_delete() {
   oc exec -n $NS connect-0 -c connect -- python3 -c '
-import sys, urllib.request, urllib.error
-url = "http://schemaregistry.confluent.svc.cluster.local:8081/subjects/" + sys.argv[1]
+import sys, ssl, urllib.request, urllib.error
+X = ssl._create_unverified_context()
+url = "https://schemaregistry.confluent.svc.cluster.local:8081/subjects/" + sys.argv[1]
 try:
-    print(sys.argv[1], urllib.request.urlopen(urllib.request.Request(url, method="DELETE")).status)
+    print(sys.argv[1], urllib.request.urlopen(urllib.request.Request(url, method="DELETE"), context=X).status)
 except urllib.error.HTTPError as e:
     print(sys.argv[1], e.code)
 ' "$1"

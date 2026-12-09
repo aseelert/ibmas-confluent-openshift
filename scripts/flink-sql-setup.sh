@@ -18,6 +18,17 @@ stmt() { # stmt <name> <sql file>: submit once, wait for the phase
 t=$(mktemp); trap 'rm -f "$t"' EXIT
 echo '{"name":"retail-demo","kubernetesNamespace":"confluent"}' > "$t"
 ensure "environment retail-demo" /environments/retail-demo /environments "$t"
+# TLS to Kafka and Schema Registry: the CA certificate (PEM) goes into a CMF secret that is mapped to the environment and merged into the connection
+# config as ssl.truststore.certificates. UNCONFIRMED: the exact secret / mapping REST paths and whether SR clients accept PEM; check the first run.
+python3 - "$t" <<'PY'
+import json,subprocess,sys
+ca=subprocess.check_output(["oc","get","secret","retail-truststore","-n","confluent","-o","jsonpath={.data.ca\\.crt}"]).decode()
+import base64; pem=base64.b64decode(ca).decode()
+json.dump({"apiVersion":"cmf.confluent.io/v1","kind":"Secret","metadata":{"name":"retail-ca-secret"},"spec":{"data":{"ssl.truststore.certificates":pem,"schema.registry.ssl.truststore.certificates":pem}}},open(sys.argv[1],"w"))
+PY
+ensure "secret retail-ca-secret" /secrets/retail-ca-secret /secrets "$t"
+echo '{"apiVersion":"cmf.confluent.io/v1","kind":"EnvironmentSecretMapping","metadata":{"name":"retail-ca-secret"},"spec":{"secretName":"retail-ca-secret"}}' > "$t"
+ensure "secret mapping" /environments/retail-demo/secret-mappings/retail-ca-secret /environments/retail-demo/secret-mappings "$t"
 ensure "catalog retail-catalog" /catalogs/kafka/retail-catalog /catalogs/kafka "$D/flink-sql/catalog.json"
 ensure "database retail" /catalogs/kafka/retail-catalog/databases/retail /catalogs/kafka/retail-catalog/databases "$D/flink-sql/database.json"
 ensure "compute pool retail-sql-pool" /environments/retail-demo/compute-pools/retail-sql-pool /environments/retail-demo/compute-pools "$D/flink-sql/compute-pool.json"
