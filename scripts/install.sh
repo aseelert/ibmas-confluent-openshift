@@ -2,7 +2,7 @@
 # Install Confluent Platform (KRaft, small) + Flink on OpenShift in the namespace "confluent". Run in tmux (or via scripts/on-bastion.sh).
 # Needs: oc logged in as cluster-admin (oc whoami), helm 3/4, internet access to packages.confluent.io and Docker Hub.
 # Stops at the first error. Re-runnable (helm upgrade --install, oc apply).
-#   STEP=operator|platform|postgres|connect|cdc|flink|routes|all   (default all)
+#   STEP=operator|platform|postgres|connect|cdc|flink|routes|flinksql|all   (default all)
 set -euo pipefail
 NS=confluent
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -83,6 +83,10 @@ if [ "$STEP" = all ] || [ "$STEP" = routes ]; then
   oc get route controlcenter -n $NS >/dev/null 2>&1 || oc create route edge controlcenter --service=controlcenter --port=9021 -n $NS
   oc get route cmf -n $NS >/dev/null 2>&1 || oc create route edge cmf --service=cmf-service --port=cmf-service-https -n $NS
   oc get route -n $NS
+fi
+if [ "$STEP" = all ] || [ "$STEP" = flinksql ]; then
+  step "6 Flink SQL on the CDC topics: environment, Kafka catalog and database, compute pool, tables, streaming statements (about 8 minutes)"
+  bash "$DIR/scripts/flink-sql-setup.sh"
 fi
 step "done"; helm list -n $NS; oc get pods -n $NS
 echo "=== CONFLUENT-INSTALL-DONE"

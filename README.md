@@ -6,17 +6,30 @@ Everything is declarative: the Confluent for Kubernetes (CFK) operator watches c
 
 ## What gets installed
 
-| Part | Version | Notes |
-|---|---|---|
-| CFK operator | 3.4.1 (chart 0.2038.24) | `namespaced=true`, `podSecurity.enabled=false` so OpenShift's default SCC (`restricted-v2`) assigns the IDs |
-| KRaft controller | cp-server 8.1.0 | 1 replica. The operator rejects 2 ("needs 2N+1 pods or odd number"); next valid size is 3 |
-| Kafka | cp-server 8.1.0 | 2 brokers, 20 Gi each, replication factor 2, min ISR 1 |
-| Schema Registry | 8.1.0 | 2 replicas |
-| Control Center (next gen) | 2.2.0 | own Prometheus and Alertmanager, 10 Gi each |
-| Kafka Connect | cp-server-connect 8.1.0 | 1 worker, Datagen 0.7.4 and Debezium PostgreSQL 3.2.6-4 installed from Confluent Hub at pod start (`build.type: onDemand`) |
-| PostgreSQL (CDC source) | 16 (`quay.io/sclorg/postgresql-16-c9s`) | 1 pod, 5 Gi, `wal_level=logical`, database `demo`, tables `customers` and `orders`, a generator pod that keeps writing rows |
-| Flink Kubernetes Operator | 1.16.x (chart 1.161.2) | watches only `confluent` |
-| CMF | 2.5.1 | web UI and REST API under `/cmf/api/v1`, encryption off |
+Versions are what runs on the cluster (read from Helm and the pod images on 2026-12-09).
+
+| Service | Version | Image or chart | Managed by |
+|---|---|---|---|
+| Confluent for Kubernetes (CFK) operator | 3.4.1 | chart `confluent-for-kubernetes` 0.2038.24, image `confluentinc/confluent-operator:0.2038.24` | Helm |
+| KRaft controller | Confluent Platform 8.1.0 | `confluentinc/cp-server:8.1.0` | CFK (`KRaftController`) |
+| Kafka brokers | Confluent Platform 8.1.0 | `confluentinc/cp-server:8.1.0` | CFK (`Kafka`) |
+| Schema Registry | 8.1.0 | `confluentinc/cp-schema-registry:8.1.0` | CFK (`SchemaRegistry`) |
+| Control Center (next gen) | 2.2.0 | `cp-enterprise-control-center-next-gen:2.2.0`, `cp-enterprise-prometheus:2.2.0`, `cp-enterprise-alertmanager:2.2.0` | CFK (`ControlCenter`) |
+| Kafka Connect | 8.1.0 | `confluentinc/cp-server-connect:8.1.0` | CFK (`Connect`) |
+| Datagen connector | 0.7.4 | Confluent Hub `confluentinc/kafka-connect-datagen`, installed at pod start | CFK (`Connect` plugin, `Connector`) |
+| Debezium PostgreSQL connector | 3.2.6-4 | Confluent Hub `debezium/debezium-connector-postgresql`, installed at pod start | CFK (`Connect` plugin, `Connector`) |
+| CFK init container | 3.4.1 | `confluentinc/confluent-init-container:3.4.1` (all CFK pods) | CFK |
+| Flink Kubernetes Operator | 1.16.1-cp2 | chart `flink-kubernetes-operator` 1.161.2, image `confluentinc/cp-flink-kubernetes-operator:1.16.1-cp2` | Helm |
+| Confluent Manager for Apache Flink (CMF) | 2.5.1 | chart `confluent-manager-for-apache-flink` 2.5.1, image `confluentinc/cp-cmf:2.5.1` | Helm |
+| Flink for the test job | 2.0.x | `confluentinc/cp-flink:2.0.2-cp5-java17` | CMF (`FlinkApplication`) |
+| Flink for SQL statements | 2.3 | `confluentinc/cp-flink-sql:2.3-cmf2.5-cp1` | CMF (compute pool `pool`) |
+| PostgreSQL | 16.15 | `quay.io/sclorg/postgresql-16-c9s:latest` (tag not pinned) | plain manifest |
+| OpenShift / Kubernetes | 4.20.46 / 1.33.13 | | |
+| Storage | | `managed-nfs-storage` | |
+
+**Do we use CFK?** Yes. The CFK operator creates and manages the Confluent Platform parts (KRaft, Kafka, Schema Registry, Control Center, Connect, connectors, topics) from the custom resources in `manifests/`. Flink is not part of CFK: the Flink operator and CMF are installed with Helm, and CMF runs the Flink jobs and SQL statements through its REST API (`flink-sql/`). PostgreSQL and the generator are plain Kubernetes manifests. CFK is `namespaced=true`, so it only manages the project `confluent`.
+
+KRaft controller: 1 replica (the operator rejects 2; the next valid size is 3). Kafka: 2 brokers. Schema Registry: 2 replicas. Connect: 1 worker.
 
 Images come from Docker Hub (anonymous pull limit: 100 per 6 hours per IP). cert-manager must already exist on the cluster (the Flink operator needs its CRDs); it is not installed here.
 
@@ -87,6 +100,7 @@ The laptop needs `oc` and `helm` only for modes B and C. Mode A and D need them 
 | `cdc` | Debezium connector `postgres-cdc` and the topics `pg.public.customers`, `pg.public.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
 | `routes` | edge-TLS routes `controlcenter` and `cmf` |
+| `flinksql` | `scripts/flink-sql-setup.sh`: CMF environment `env1`, Kafka catalog, Kafka database, compute pool, the two tables, topic replication 2, and the two streaming statements. Takes about 8 minutes on a fresh cluster. Skips what already exists |
 | `all` | all of the above (default) |
 
 ```bash
@@ -159,7 +173,7 @@ bash scripts/cmf-api.sh POST /catalogs/kafka/kafka-cat/databases flink-sql/datab
 bash scripts/cmf-api.sh POST /environments/env1/compute-pools flink-sql/compute-pool.json
 ```
 
-The Debezium topics show up as tables `pg.public.orders` and `pg.public.customers` (columns `before`, `after`, `source`, `op`, `ts_ms`). `scripts/flink-sql.sh <name> <file.sql>` submits a statement and waits for its phase.
+`STEP=flinksql bash scripts/install.sh` does all of this in order and can be run again; the commands below are the manual way. The Debezium topics show up as tables `pg.public.orders` and `pg.public.customers` (columns `before`, `after`, `source`, `op`, `ts_ms`). `scripts/flink-sql.sh <name> <file.sql>` submits a statement and waits for its phase.
 
 | Statement | What it does | Output topic |
 |---|---|---|
@@ -215,6 +229,7 @@ scripts/on-bastion.sh               copy to the bastion and run in tmux
 scripts/flink-test.sh               Flink example job through the CMF REST API
 scripts/cmf-api.sh                  call the CMF REST API through the route
 scripts/flink-sql.sh                submit a Flink SQL file as a CMF statement
+scripts/flink-sql-setup.sh          the whole Flink SQL setup in order (STEP=flinksql)
 flink-sql/                          catalog, database, compute pool JSON and the SQL statements
 scripts/fix-topic-replication.sh    raise topics to replication factor 2
 scripts/recreate-platform.sh        recreate the platform resources (data lost)

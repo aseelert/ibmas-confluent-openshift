@@ -2,6 +2,9 @@
 
 ## 2026-12-09
 
+* `install.sh` has a new step `flinksql` (`scripts/flink-sql-setup.sh`) that creates the CMF environment, catalog, database, compute pool, tables and the two streaming statements. Re-runnable. `CREATE TABLE` statements use `IF NOT EXISTS`.
+* README: version table for every service and an explicit answer on what CFK manages.
+
 * Flink SQL: Kafka catalog with Schema Registry, Kafka database and compute pool (Flink 2.3 SQL image) in CMF; statements that flatten and classify the CDC order events (`orders_flat`) and join them with customers (`sales_by_country`).
 
 ## 2026-12-08 (later)

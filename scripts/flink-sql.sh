@@ -15,7 +15,7 @@ print(json.dumps({"apiVersion":"cmf.confluent.io/v1","kind":"Statement","metadat
  "properties":{"sql.current-catalog":"kafka-cat","sql.current-database":"kafka-db"}}}))
 PY
 bash "$D/cmf-api.sh" POST /environments/env1/statements "$t" | tail -1
-for i in $(seq 1 40); do
+for i in $(seq 1 60); do
   out=$(bash "$D/cmf-api.sh" GET "/environments/env1/statements/$N" | sed '$d')
   ph=$(echo "$out" | python3 -c "import sys,json; d=json.load(sys.stdin); print(d['status']['phase'], '-', d['status'].get('detail'))")
   echo "$N: $ph"

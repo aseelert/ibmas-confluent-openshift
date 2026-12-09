@@ -1,4 +1,4 @@
-CREATE TABLE `sales_by_country` (
+CREATE TABLE IF NOT EXISTS `sales_by_country` (
   `country` STRING,
   `orders` BIGINT,
   `revenue` DOUBLE,

@@ -1,4 +1,4 @@
-CREATE TABLE `orders_flat` (
+CREATE TABLE IF NOT EXISTS `orders_flat` (
   `id` INT,
   `customer_id` INT,
   `product` STRING,
