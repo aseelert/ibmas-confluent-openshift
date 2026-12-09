@@ -11,7 +11,7 @@ metadata:
 spec:
   replicas: 1
   image:
-    application: confluentinc/cp-server-connect:8.1.0
+    application: confluentinc/cp-server-connect:8.4.1
     init: confluentinc/confluent-init-container:3.4.1
   build:
     type: onDemand
@@ -42,6 +42,19 @@ spec:
     resources:
       requests: {cpu: 500m, memory: 1536Mi}
       limits: {cpu: "2", memory: 2560Mi}
+    # Connect scans every plugin directory on start (about 20 s each, 15+ minutes
+    # with the Datagen and Debezium plugins). The default liveness probe kills it
+    # during the scan (exit 143), so give it time.
+    probe:
+      liveness:
+        initialDelaySeconds: 1200
+        periodSeconds: 20
+        failureThreshold: 10
+        timeoutSeconds: 30
+      readiness:
+        initialDelaySeconds: 60
+        periodSeconds: 20
+        failureThreshold: 6
 ---
 # A topic and the connector, both managed by the operator.
 apiVersion: platform.confluent.io/v1beta1

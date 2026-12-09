@@ -2,6 +2,10 @@
 
 ## 2026-12-09
 
+* Upgrade to Confluent Platform 8.4.1 (KRaft, Kafka, Schema Registry, Connect), Control Center next-gen 2.7.1 with Prometheus and Alertmanager 2.7.1, Flink SQL image `cp-flink-sql:2.3-cmf2.5-cp2`, PostgreSQL 18.1 (tag pinned). Applied and verified on the cluster: all CRs `RUNNING`, 0 under-replicated partitions, Debezium streams from PostgreSQL 18, both Flink statements `RUNNING`. CFK 3.4.1, CMF 2.5.1, Flink operator chart 1.161.2 and the Datagen and Debezium plugins were already the latest. README has a new section "Upgrade order and notes".
+* Connect: `podTemplate.probe` with a long liveness delay, because Connect 8.4.1 scans every plugin directory for 15+ minutes at start and the default probe killed it in a loop.
+* New `scripts/reset-cdc-demo.sh`: removes the CDC demo data and clears the Debezium connector offsets (needed after PostgreSQL is replaced). Uses fully qualified CFK resource names (`connectors.platform.confluent.io`).
+
 * `install.sh` has a new step `flinksql` (`scripts/flink-sql-setup.sh`) that creates the CMF environment, catalog, database, compute pool, tables and the two streaming statements. Re-runnable. `CREATE TABLE` statements use `IF NOT EXISTS`.
 * README: version table for every service and an explicit answer on what CFK manages.
 

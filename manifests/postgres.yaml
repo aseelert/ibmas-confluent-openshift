@@ -1,4 +1,4 @@
-# PostgreSQL 16 (Red Hat sclorg image, runs with the OpenShift restricted-v2 SCC) with logical decoding switched on,
+# PostgreSQL 18 (Red Hat sclorg image, tag pinned, runs with the OpenShift restricted-v2 SCC) with logical decoding switched on,
 # a setup Job (tables, Debezium role, publication) and a data generator that keeps inserting, updating and deleting rows.
 # The Secret pg-credentials is created by scripts/pg-secret.sh (not stored in git).
 apiVersion: v1
@@ -29,7 +29,7 @@ spec:
     spec:
       containers:
         - name: postgres
-          image: quay.io/sclorg/postgresql-16-c9s:latest
+          image: quay.io/sclorg/postgresql-18-c9s:20261202
           ports: [{containerPort: 5432}]
           env:
             - {name: POSTGRESQL_USER, value: app}
@@ -125,7 +125,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: setup
-          image: quay.io/sclorg/postgresql-16-c9s:latest
+          image: quay.io/sclorg/postgresql-18-c9s:20261202
           command: [bash, /sql/setup.sh]
           env:
             - name: PGPASSWORD
@@ -149,7 +149,7 @@ spec:
     spec:
       containers:
         - name: generator
-          image: quay.io/sclorg/postgresql-16-c9s:latest
+          image: quay.io/sclorg/postgresql-18-c9s:20261202
           command: [bash, /sql/generate.sh]
           env:
             - name: PGPASSWORD

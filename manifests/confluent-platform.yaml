@@ -1,4 +1,4 @@
-# Confluent Platform 8.1 with KRaft, small demo size, namespace "confluent".
+# Confluent Platform 8.4 with KRaft, small demo size, namespace "confluent".
 # Based on IBM-independent Confluent quickstart (confluent-kubernetes-examples/quickstart-deploy/kraft-quickstart), reduced:
 #   1 KRaft controller, 2 brokers, 2 Schema Registry, 1 Control Center (dashboard). No Connect, ksqlDB, REST Proxy (not requested, saves resources).
 # 2 brokers and 2 Schema Registry (user decision 2026-12-08): replication factor 2 with min.insync.replicas=1, so one broker can fail.
@@ -17,7 +17,7 @@ spec:
   replicas: 1
   dataVolumeCapacity: 5Gi
   image:
-    application: confluentinc/cp-server:8.1.0
+    application: confluentinc/cp-server:8.4.1
     init: confluentinc/confluent-init-container:3.4.1
   dependencies:
     metricsClient:
@@ -37,7 +37,7 @@ spec:
   replicas: 2
   dataVolumeCapacity: 20Gi
   image:
-    application: confluentinc/cp-server:8.1.0
+    application: confluentinc/cp-server:8.4.1
     init: confluentinc/confluent-init-container:3.4.1
   dependencies:
     kRaftController:
@@ -74,7 +74,7 @@ metadata:
 spec:
   replicas: 2
   image:
-    application: confluentinc/cp-schema-registry:8.1.0
+    application: confluentinc/cp-schema-registry:8.4.1
     init: confluentinc/confluent-init-container:3.4.1
   dependencies:
     kafka:
@@ -100,7 +100,7 @@ spec:
   replicas: 1
   dataVolumeCapacity: 10Gi
   image:
-    application: confluentinc/cp-enterprise-control-center-next-gen:2.2.0
+    application: confluentinc/cp-enterprise-control-center-next-gen:2.7.1
     init: confluentinc/confluent-init-container:3.4.1
   dependencies:
     kafka:
@@ -116,17 +116,21 @@ spec:
       url: http://controlcenter.confluent.svc.cluster.local:9093
   services:
     prometheus:
-      image: confluentinc/cp-enterprise-prometheus:2.2.0
+      image: confluentinc/cp-enterprise-prometheus:2.7.1
       pvc:
         dataVolumeCapacity: 10Gi
     alertmanager:
-      image: confluentinc/cp-enterprise-alertmanager:2.2.0
+      image: confluentinc/cp-enterprise-alertmanager:2.7.1
   configOverrides:
     server:
       - confluent.controlcenter.internal.topics.replication=2
       - confluent.metrics.topic.replication=2
       - confluent.monitoring.interceptor.topic.replication=2
       - confluent.controlcenter.command.topic.replication=2
+      # Flink pages in Control Center (environments, applications; statements, compute pools and catalogs from C3 2.5).
+      # The ControlCenter CRD has no CMF dependency field, so the two C3 properties go in here (checked with oc explain 2026-12-09).
+      - confluent.controlcenter.cmf.enable=true
+      - confluent.controlcenter.cmf.url=http://cmf-service.confluent.svc.cluster.local:80
   podTemplate:
     podSecurityContext: {}
     resources:
