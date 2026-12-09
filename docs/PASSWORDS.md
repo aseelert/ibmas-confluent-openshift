@@ -28,7 +28,8 @@ Changing only the Secret is not enough, the other side keeps the old password. O
 2. **Kafka secrets**: patch `kafka-users` (all six users and `plain-interbroker.txt`), the five `<user>-kafka-cred` Secrets, `basic-c3`, `kafka-ui-credentials`. Keep a backup first: `oc get secret <name> -n confluent -o yaml > /tmp/backup-<name>.yaml`.
 3. **Brokers**: delete `kafka-0`, `kafka-1`, `kafka-2` one at a time and wait for `1/1` before the next one. They read the user list at start.
 4. **Clients**: restart Schema Registry, Connect, Control Center, Kafka UI and the Flink statements that use the `flink` login (CMF secret `retail-ca-secret` embeds the JAAS string and must be re-created: `scripts/flink-sql-setup.sh`).
-5. **Check**: `scripts/ui-access.sh`, the Kafka UI sign in, `datagen/insurance/scripts/validate.sh`, `oc get connectors.platform.confluent.io`.
+5. **Insurance app**: it reads `datagen-credentials` and `pg-credentials` as environment variables, which are fixed when a pod starts. Delete the Secret, run `STEP=secret datagen/insurance/scripts/deploy.sh`, re-run the init Job (`STEP=app`), then `oc rollout restart deploy/insurance-datagen -n confluent`. Pods that are not restarted keep the old password and fail with `password authentication failed`.
+6. **Check**: `scripts/ui-access.sh`, the Kafka UI sign in, `datagen/insurance/scripts/validate.sh`, `oc get connectors.platform.confluent.io`.
 
 A Kafka user password changed on the broker side only makes every client fail with `SaslAuthenticationException`; changed on the client side only it fails the same way. Both always change together.
 
