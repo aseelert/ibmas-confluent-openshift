@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confluent on OpenShift: how this repo works</title>
+<style>
+:root{
+  --navy:#0b1f3f; --navy2:#12305f; --ink:#13233f; --muted:#5b6b86; --line:#dfe6f1; --bg:#f4f7fc; --card:#fff;
+  --blue:#0a6cff; --cyan:#13b5d6; --teal:#0fb98f; --amber:#f5a524; --red:#e5484d; --violet:#7a5af8;
+  --bronze:#b9783a; --silver:#7d8aa3; --gold:#d8a21a;
+  --r:14px; --shadow:0 1px 2px rgba(11,31,63,.06),0 8px 24px rgba(11,31,63,.07);
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth}
+body{margin:0;font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;color:var(--ink);background:var(--bg)}
+code,pre,.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+a{color:var(--blue)}
+header.hero{background:radial-gradient(1200px 500px at 85% -10%,#1d4fa8 0,transparent 60%),linear-gradient(160deg,var(--navy),#0a2a58);color:#fff;padding:56px 24px 90px}
+.wrap{max-width:1080px;margin:0 auto}
+.eyebrow{letter-spacing:.14em;text-transform:uppercase;font-size:12px;color:#8fb4ff;font-weight:600}
+h1{font-size:clamp(30px,4.6vw,48px);line-height:1.1;margin:10px 0 14px;font-weight:750;letter-spacing:-.02em}
+.hero p{max-width:720px;color:#cfe0ff;font-size:18px;margin:0}
+.chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:22px}
+.chip{background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.18);padding:5px 12px;border-radius:999px;font-size:13px;color:#e6efff}
+nav.tabs{position:sticky;top:0;z-index:20;background:rgba(244,247,252,.92);backdrop-filter:blur(8px);border-bottom:1px solid var(--line)}
+nav.tabs .wrap{display:flex;gap:4px;overflow-x:auto;padding:10px 24px}
+nav.tabs button{border:0;background:none;padding:9px 16px;border-radius:999px;font:600 14px inherit;font-family:inherit;color:var(--muted);cursor:pointer;white-space:nowrap}
+nav.tabs button:hover{background:#e8eef9;color:var(--ink)}
+nav.tabs button.on{background:var(--navy);color:#fff}
+main{margin-top:-52px}
+section.panel{display:none;animation:in .25s ease}
+section.panel.on{display:block}
+@keyframes in{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.card{background:var(--card);border-radius:var(--r);box-shadow:var(--shadow);padding:26px 28px;margin:0 0 22px}
+.card h2{margin:0 0 6px;font-size:24px;letter-spacing:-.01em}
+.card h3{margin:22px 0 6px;font-size:17px}
+.lead{color:var(--muted);margin:0 0 16px}
+.grid{display:grid;gap:16px}
+.g2{grid-template-columns:repeat(auto-fit,minmax(300px,1fr))}
+.g3{grid-template-columns:repeat(auto-fit,minmax(230px,1fr))}
+.tag{display:inline-block;font:700 11px inherit;font-family:inherit;letter-spacing:.06em;text-transform:uppercase;padding:3px 9px;border-radius:999px;color:#fff}
+.t-src{background:var(--violet)}.t-cdc{background:var(--blue)}.t-app{background:var(--teal)}.t-br{background:var(--bronze)}.t-si{background:var(--silver)}.t-go{background:var(--gold)}.t-fl{background:var(--cyan)}.t-ops{background:var(--navy2)}
+.note{border-left:4px solid var(--blue);background:#eef4ff;border-radius:0 10px 10px 0;padding:12px 16px;margin:14px 0;font-size:15px}
+.note.warn{border-color:var(--amber);background:#fff7e8}
+.note.ok{border-color:var(--teal);background:#e9faf4}
+/* flow */
+.flow{display:grid;grid-template-columns:1.1fr 36px 1fr 36px 1.1fr 36px 1fr 36px 1.1fr;align-items:stretch;gap:0;margin:8px 0 4px}
+.col{display:flex;flex-direction:column;gap:10px;justify-content:center}
+.col h4{margin:0 0 2px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);text-align:center}
+.arrow{display:flex;align-items:center;justify-content:center;color:#9fb1cf;font-size:22px}
+.node{border:2px solid var(--line);background:#fff;border-radius:12px;padding:10px 12px;font-size:13.5px;cursor:pointer;transition:.15s;text-align:left;font-family:inherit;color:var(--ink)}
+.node b{display:block;font-size:13.5px}
+.node small{color:var(--muted);display:block;line-height:1.3;margin-top:2px}
+.node:hover{transform:translateY(-2px);box-shadow:var(--shadow);border-color:#b8c9e8}
+.node.sel{border-color:var(--blue);box-shadow:0 0 0 4px rgba(10,108,255,.15)}
+.node.src{border-left:6px solid var(--violet)}.node.con{border-left:6px solid var(--blue)}.node.top{border-left:6px solid var(--bronze)}.node.fl{border-left:6px solid var(--cyan)}.node.sil{border-left:6px solid var(--silver)}.node.gol{border-left:6px solid var(--gold)}
+@media(max-width:900px){.flow{grid-template-columns:1fr}.arrow{transform:rotate(90deg);height:26px}}
+#detail{min-height:120px;background:var(--navy);color:#e6efff;border-radius:12px;padding:18px 22px;margin-top:16px}
+#detail h3{margin:0 0 6px;color:#fff;font-size:18px}
+#detail p{margin:6px 0;color:#cfe0ff}
+#detail code{background:rgba(255,255,255,.12);padding:1px 6px;border-radius:5px;color:#fff}
+/* tables, code */
+pre{background:#0d1b33;color:#d8e6ff;border-radius:12px;padding:16px 18px;overflow:auto;font-size:13px;line-height:1.55;margin:10px 0}
+pre .k{color:#7fb2ff}pre .s{color:#9be3c1}pre .n{color:#ffcf7a}pre .c{color:#7e90b3}pre .r{color:#ff9aa0}
+table{border-collapse:collapse;width:100%;font-size:14px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted)}
+/* buttons */
+.btn{border:0;border-radius:10px;padding:10px 16px;font:600 14px inherit;font-family:inherit;cursor:pointer;background:var(--blue);color:#fff}
+.btn:hover{filter:brightness(1.08)}
+.btn.ghost{background:#e8eef9;color:var(--ink)}
+.btn.red{background:var(--red)}.btn.green{background:var(--teal)}.btn.amber{background:var(--amber);color:#2b1b00}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+/* demo */
+.pipe{display:grid;grid-template-columns:repeat(3,1fr);gap:14px;margin-top:14px}
+@media(max-width:900px){.pipe{grid-template-columns:1fr}}
+.stage{border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff}
+.stage .hd{padding:9px 14px;font:700 12px inherit;font-family:inherit;letter-spacing:.08em;text-transform:uppercase;color:#fff}
+.stage .bd{padding:12px 14px;font-size:13px;min-height:190px}
+.s1 .hd{background:var(--violet)}.s2 .hd{background:var(--bronze)}.s3 .hd{background:var(--silver)}
+.stage pre{margin:0;font-size:12px;padding:12px}
+.flash{animation:fl .9s ease}
+@keyframes fl{0%{background:#fff3c4}100%{background:transparent}}
+.rowt{display:grid;grid-template-columns:34px 1fr 62px;gap:8px;padding:5px 0;border-bottom:1px dashed var(--line);font-size:13px}
+.pill{display:inline-block;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:700;color:#fff}
+.p-small{background:var(--teal)}.p-medium{background:var(--amber)}.p-large{background:var(--red)}
+input[type=range]{width:220px}
+.bars .b{display:grid;grid-template-columns:44px 1fr 120px;gap:10px;align-items:center;margin:8px 0;font-size:13px}
+.bars .bar{height:16px;border-radius:8px;background:linear-gradient(90deg,var(--blue),var(--cyan));transition:width .5s}
+.log{max-height:230px;overflow:auto;font-size:12px}
+.log div{padding:3px 0;border-bottom:1px dashed #22406e;color:#cfe0ff}
+.log div b{color:#ffcf7a}
+.def{display:grid;grid-template-columns:150px 1fr;gap:6px 18px;font-size:15px}
+.def dt{font-weight:700}.def dd{margin:0;color:var(--muted)}
+details{border:1px solid var(--line);border-radius:12px;padding:12px 16px;margin:10px 0;background:#fff}
+summary{cursor:pointer;font-weight:650}
+.q{display:flex;gap:10px;margin:8px 0}
+footer{padding:30px 24px 60px;text-align:center;color:var(--muted);font-size:13px}
+</style>
+</head>
+<body>
+
+<header class="hero"><div class="wrap">
+  <div class="eyebrow">ibmas-openshift-confluent</div>
+  <h1>Data in motion, explained in plain words</h1>
+  <p>A small but production-shaped Confluent Platform on OpenShift. Databases and apps produce data, <b>Kafka Connect</b> moves it into Kafka, and <b>Flink SQL</b> cleans and counts it while it flows. Click around: everything on this page is interactive.</p>
+  <div class="chips"><span class="chip">CP 8.4.1 + KRaft</span><span class="chip">3 brokers, 3 controllers</span><span class="chip">TLS + SASL/PLAIN</span><span class="chip">Debezium CDC</span><span class="chip">Flink SQL via CMF</span><span class="chip">OpenShift 4.20</span></div>
+</div></header>
+
+<nav class="tabs"><div class="wrap" id="tabs">
+  <button data-t="big" class="on">1 · The big picture</button>
+  <button data-t="connect">2 · What is Connect?</button>
+  <button data-t="cdc">3 · Follow one change</button>
+  <button data-t="flink">4 · How Flink SQL changes values</button>
+  <button data-t="gold">5 · Counting live (gold)</button>
+  <button data-t="cluster">6 · The server and the repo</button>
+</div></nav>
+
+<main class="wrap">
+
+<!-- ===================== 1 BIG PICTURE ===================== -->
+<section class="panel on" id="big">
+  <div class="card">
+    <h2>One sentence</h2>
+    <p class="lead">Something happens in a database or an app (a customer orders something). That event lands in a <b>Kafka topic</b>, Flink SQL turns it into a cleaner or summarised topic, and dashboards or other apps read the result seconds later.</p>
+    <div class="flow" id="flow">
+      <div class="col"><h4>Sources</h4>
+        <button class="node src" data-k="rgen"><b>postgres-generator</b><small>retail: 1 order every 2 s</small></button>
+        <button class="node src" data-k="igen"><b>Insurance app</b><small>cron job, every minute</small></button>
+        <button class="node src" data-k="pg"><b>PostgreSQL</b><small>retail + insurance databases</small></button>
+        <button class="node src" data-k="gen"><b>Datagen (no database)</b><small>fake sample users</small></button></div>
+      <div class="arrow">➜</div>
+      <div class="col"><h4>Kafka Connect</h4>
+        <button class="node con" data-k="c1"><b>retail-postgres</b><small>Debezium · CDC</small></button>
+        <button class="node con" data-k="c2"><b>insurance-postgres</b><small>Debezium · CDC</small></button>
+        <button class="node con" data-k="c3"><b>retail-datagen</b><small>Datagen · sample data</small></button></div>
+      <div class="arrow">➜</div>
+      <div class="col"><h4>Kafka · bronze</h4>
+        <button class="node top" data-k="bronze"><b>retail.bronze.*</b><small>raw as it arrives</small></button>
+        <button class="node top" data-k="bronze"><b>insurance.bronze.*</b><small>raw CDC</small></button>
+        <button class="node top" data-k="direct"><b>*_direct topics</b><small>app writes to Kafka itself (optional)</small></button></div>
+      <div class="arrow">➜</div>
+      <div class="col"><h4>Flink SQL</h4>
+        <button class="node fl" data-k="f1"><b>silver statement</b><small>clean, flatten, label</small></button>
+        <button class="node fl" data-k="f2"><b>gold statement</b><small>join + count + sum</small></button></div>
+      <div class="arrow">➜</div>
+      <div class="col"><h4>Kafka · silver / gold</h4>
+        <button class="node sil" data-k="silver"><b>*.silver.*</b><small>trusted, readable rows</small></button>
+        <button class="node gol" data-k="gold"><b>*.gold.*</b><small>numbers for dashboards</small></button></div>
+    </div>
+    <div id="detail"><h3>Click any box</h3><p>Each box explains itself here. Start with <b>PostgreSQL</b>, then a <b>Connect</b> box, then a <b>Flink</b> box.</p></div>
+  </div>
+
+  <div class="card">
+    <h2>Why the colours bronze, silver, gold?</h2>
+    <p class="lead">A naming habit that tells you how trustworthy a topic is. Every topic is called <code>domain.layer.entity</code>.</p>
+    <div class="grid g3">
+      <div><span class="tag t-br">bronze</span><h3>Raw</h3><p>Exactly what came in, even ugly: change envelopes with <code>before</code> and <code>after</code>. Nothing is thrown away.</p></div>
+      <div><span class="tag t-si">silver</span><h3>Clean</h3><p>One flat, readable row per event. Rules applied, personal data removed, wrong rows filtered.</p></div>
+      <div><span class="tag t-go">gold</span><h3>Numbers</h3><p>Aggregates for people and dashboards, such as orders and revenue per country.</p></div>
+    </div>
+    <div class="note">Example: <code class="mono">retail.bronze.orders</code> → <code class="mono">retail.silver.orders_flat</code> → <code class="mono">retail.gold.sales_by_country</code></div>
+  </div>
+</section>
+
+<!-- ===================== 2 CONNECT ===================== -->
+<section class="panel" id="connect">
+  <div class="card">
+    <h2>What does “Connect” mean?</h2>
+    <p class="lead"><b>Kafka Connect</b> is a ready-made moving van between Kafka and the outside world. You do not write code, you write a small config (a <b>connector</b>) that says <i>where to take data from</i> and <i>which topic to put it in</i>. Connect keeps running it, remembers how far it got, and retries when something breaks.</p>
+    <dl class="def">
+      <dt>Worker</dt><dd>A Connect pod. Here there are 2 (<code>connect-0</code>, <code>connect-1</code>) so one can fail.</dd>
+      <dt>Connector</dt><dd>The job description: source, target, settings. One per source, defined as a YAML file in <code>manifests/</code>.</dd>
+      <dt>Task</dt><dd>The part that really does the work. A connector can start several tasks.</dd>
+      <dt>Plugin</dt><dd>The code for one kind of source (Debezium, Datagen). Downloaded from Confluent Hub when a worker starts, which is why a start takes 10 to 15 minutes.</dd>
+      <dt>Source / Sink</dt><dd>Source: into Kafka. Sink: out of Kafka. All three connectors here are sources.</dd>
+    </dl>
+  </div>
+
+  <div class="card">
+    <h2>The three connectors in this repo</h2>
+    <p class="lead">Two read a database (CDC), one invents data. The insurance app’s optional Kafka sink is a fourth way into Kafka that does not use Connect at all.</p>
+    <div class="grid g3">
+      <div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0">
+        <span class="tag t-cdc">CDC</span><h3>cfk-connect-retail-postgres</h3>
+        <p>Watches the <b>retail</b> database: tables <code>customers</code> and <code>orders</code>.</p>
+        <p class="mono" style="font-size:12.5px">→ retail.bronze.customers<br>→ retail.bronze.orders</p></div>
+      <div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0">
+        <span class="tag t-cdc">CDC</span><h3>cfk-connect-insurance-postgres</h3>
+        <p>Watches the <b>insurance</b> database: <code>customers</code> and <code>policies</code>. Feeds the governance demo.</p>
+        <p class="mono" style="font-size:12.5px">→ insurance.bronze.customers<br>→ insurance.bronze.policies</p></div>
+      <div class="card" style="box-shadow:none;border:1px solid var(--line);margin:0">
+        <span class="tag t-src">synthetic</span><h3>cfk-connect-retail-datagen</h3>
+        <p>The <b>Datagen</b> connector invents sample “users” again and again. Good for smoke tests: no database needed.</p>
+        <p class="mono" style="font-size:12.5px">→ retail.bronze.users_datagen</p></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>CDC versus “the application writes to Kafka”</h2>
+    <p class="lead">Two ways to get data into Kafka. The difference is <i>who tells Kafka</i>.</p>
+    <div class="grid g2">
+      <div>
+        <span class="tag t-cdc">CDC · Change Data Capture</span>
+        <h3>Read the database’s own diary</h3>
+        <p>PostgreSQL writes every change to a log (the WAL) so it can recover. Debezium reads <b>that log</b> through a <i>replication slot</i> and turns each change into an event. The application does not know, and does not change.</p>
+        <ul><li>Catches inserts, updates <b>and deletes</b></li><li>Order is kept, nothing is missed after a restart</li><li>First it takes a <b>snapshot</b> (<code>op = r</code>) of what already exists</li><li>Cost: the database keeps log files until Debezium has read them</li></ul>
+      </div>
+      <div>
+        <span class="tag t-app">Application source</span>
+        <h3>The app publishes the event itself</h3>
+        <p>Datagen (retail users) always works this way. The insurance generator can too (optional <code>customers_direct</code> and <code>policies_direct</code>, Avro). There is no database behind these topics.</p>
+        <ul><li>Simple, fast, no log reading</li><li>The app must send every event itself (and not forget deletes)</li><li>No database to rebuild from: if the topic is lost, the data is lost</li></ul>
+      </div>
+    </div>
+    <div class="note warn">That is why <code>*_direct</code> topics are marked <b>cannot be rebuilt</b> in <code>docs/DATA-MODEL.md</code>, while everything from PostgreSQL can be re-snapshotted.</div>
+  </div>
+
+  <div class="card">
+    <h2>Who writes where?</h2>
+    <p class="lead">Most data is written to <b>PostgreSQL first</b> and copied into Kafka by Debezium. Only two feeds skip the database.</p>
+    <table>
+      <tr><th>Feed</th><th>Written by</th><th>Writes to</th><th>Reaches Kafka via</th></tr>
+      <tr><td>retail customers, orders</td><td>pod <code>postgres-generator</code> (shell loop)</td><td>PostgreSQL</td><td><span class="tag t-cdc">Debezium</span></td></tr>
+      <tr><td>insurance customers, policies</td><td>insurance app (cron job, every minute)</td><td>PostgreSQL</td><td><span class="tag t-cdc">Debezium</span></td></tr>
+      <tr><td>retail users (sample)</td><td>Datagen connector</td><td>Kafka</td><td><span class="tag t-src">Connect, no database</span></td></tr>
+      <tr><td>insurance <code>*_direct</code> (optional)</td><td>insurance app, Kafka sink</td><td>Kafka</td><td><span class="tag t-app">the app itself, no Connect</span></td></tr>
+    </table>
+  </div>
+
+  <div class="card">
+    <h2>What a connector looks like</h2>
+    <p class="lead">This is the real retail one, shortened (<code>manifests/postgres-cdc.yaml</code>). Hover the idea, not the syntax.</p>
+<pre><span class="k">kind</span>: Connector
+<span class="k">spec</span>:
+  <span class="k">class</span>: <span class="s">io.debezium.connector.postgresql.PostgresConnector</span>   <span class="c"># which plugin</span>
+  <span class="k">taskMax</span>: <span class="n">1</span>
+  <span class="k">configs</span>:
+    <span class="k">database.hostname</span>: <span class="s">postgres</span>                     <span class="c"># where to read</span>
+    <span class="k">database.dbname</span>: <span class="s">retail</span>
+    <span class="k">table.include.list</span>: <span class="s">retail.customers,retail.orders</span>
+    <span class="k">slot.name</span>: <span class="s">debezium_retail</span>                    <span class="c"># bookmark in the DB log</span>
+    <span class="k">heartbeat.interval.ms</span>: <span class="n">10000</span>                    <span class="c"># keep the bookmark moving</span>
+    <span class="k">transforms.route.regex</span>: <span class="s">pg\.retail\.(.*)</span>      <span class="c"># rename topics ...</span>
+    <span class="k">transforms.route.replacement</span>: <span class="s">retail.bronze.$1</span>  <span class="c"># ... to the bronze naming</span></pre>
+  </div>
+</section>
+
+<!-- ===================== 3 FOLLOW ONE CHANGE ===================== -->
+<section class="panel" id="cdc">
+  <div class="card">
+    <h2>Follow one change, end to end</h2>
+    <p class="lead">Press a button. It changes a row in “PostgreSQL”. Watch what Debezium emits, and what Flink SQL writes to the silver topic.</p>
+    <div class="row">
+      <button class="btn green" id="bIns">INSERT an order</button>
+      <button class="btn amber" id="bUpd">UPDATE the last order</button>
+      <button class="btn red" id="bDel">DELETE the last order</button>
+      <label class="row" style="gap:8px;margin-left:12px">amount <input type="range" id="amt" min="20" max="2000" step="10" value="450"> <b class="mono" id="amtv">450</b></label>
+      <button class="btn ghost" id="bRst">Reset</button>
+    </div>
+    <div class="pipe">
+      <div class="stage s1"><div class="hd">1 · PostgreSQL  retail.orders</div><div class="bd" id="pgTbl"></div></div>
+      <div class="stage s2"><div class="hd">2 · Debezium → retail.bronze.orders</div><div class="bd"><pre id="evt">Press a button.</pre></div></div>
+      <div class="stage s3"><div class="hd">3 · Flink SQL → retail.silver.orders_flat</div><div class="bd" id="silver"><span style="color:var(--muted)">Nothing yet.</span></div></div>
+    </div>
+    <div class="note" id="explain">The three boxes are the real pipeline. A change flows left to right in well under a second on the cluster.</div>
+  </div>
+  <div class="card">
+    <h2>How to read the Debezium event</h2>
+    <dl class="def">
+      <dt><code>op</code></dt><dd><code>c</code> created · <code>u</code> updated · <code>d</code> deleted · <code>r</code> read (the first snapshot)</dd>
+      <dt><code>before</code></dt><dd>The row as it was. Empty for inserts. It is filled because the tables use <code>REPLICA IDENTITY FULL</code>.</dd>
+      <dt><code>after</code></dt><dd>The row as it is now. Empty for deletes.</dd>
+      <dt><code>ts_ms</code></dt><dd>When it happened, in milliseconds since 1970.</dd>
+    </dl>
+  </div>
+</section>
+
+<!-- ===================== 4 FLINK ===================== -->
+<section class="panel" id="flink">
+  <div class="card">
+    <h2>Flink SQL changes values while the data flows</h2>
+    <p class="lead">It is normal SQL, with one big difference: the query <b>never finishes</b>. It sits on the topic and processes every new event as it arrives. Two jobs run for retail.</p>
+    <h3>Job 1 · silver: flatten and label</h3>
+    <pre><span class="k">INSERT INTO</span> `retail.silver.orders_flat`
+<span class="k">SELECT</span>
+  `after`.`id`, `after`.`customer_id`, `after`.`product`, `after`.`quantity`, `after`.`amount`, `after`.`status`,
+  <span class="k">CASE WHEN</span> `after`.`amount` &gt;= <span class="n">1000</span> <span class="k">THEN</span> <span class="s">'LARGE'</span>
+       <span class="k">WHEN</span> `after`.`amount` &gt;= <span class="n">300</span>  <span class="k">THEN</span> <span class="s">'MEDIUM'</span> <span class="k">ELSE</span> <span class="s">'SMALL'</span> <span class="k">END</span>,   <span class="c">-- new value: order_size</span>
+  <span class="k">CASE</span> `op` <span class="k">WHEN</span> <span class="s">'c'</span> <span class="k">THEN</span> <span class="s">'INSERT'</span> <span class="k">WHEN</span> <span class="s">'u'</span> <span class="k">THEN</span> <span class="s">'UPDATE'</span> <span class="k">ELSE</span> <span class="s">'SNAPSHOT'</span> <span class="k">END</span>,  <span class="c">-- readable change_type</span>
+  `ts_ms`
+<span class="k">FROM</span> `retail.bronze.orders`
+<span class="k">WHERE</span> `op` <span class="k">IN</span> (<span class="s">'c'</span>, <span class="s">'u'</span>, <span class="s">'r'</span>)                     <span class="c">-- deletes are filtered out here</span></pre>
+    <div class="grid g3">
+      <div><h3>Flatten</h3><p><code>after.amount</code> becomes a plain column <code>amount</code>. No more envelope.</p></div>
+      <div><h3>Add a value</h3><p><code>order_size</code> did not exist in the database. Flink computes it.</p></div>
+      <div><h3>Filter</h3><p>Only <code>c</code>, <code>u</code>, <code>r</code> pass. A delete event never reaches silver.</p></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Try the CASE expression</h2>
+    <p class="lead">Drag the amount. This is the exact logic of <code>02-orders-flat.sql</code>.</p>
+    <div class="row"><input type="range" id="a2" min="0" max="2000" step="10" value="450"> <b class="mono" id="a2v">450</b>
+      <span id="a2p" class="pill p-medium">MEDIUM</span></div>
+    <pre id="a2c"></pre>
+  </div>
+
+  <div class="card">
+    <h2>Why a table in Flink is also a topic</h2>
+    <p class="lead">There is no separate database. A Flink “table” is just a Kafka topic plus a schema in Schema Registry.</p>
+    <div class="grid g2">
+      <div>
+<pre><span class="k">CREATE TABLE</span> `retail.silver.orders_flat` (
+  `id` INT, `amount` DOUBLE, `order_size` STRING, ...
+)
+<span class="k">DISTRIBUTED INTO</span> <span class="n">3</span> <span class="k">BUCKETS</span>
+<span class="k">WITH</span> (<span class="s">'kafka.replication-factor'</span> = <span class="s">'3'</span>)</pre></div>
+      <div>
+        <p>This statement <b>creates the topic</b> (3 partitions, 3 copies) and its Avro schema. Writing into it later is a normal <code>INSERT</code>.</p>
+        <div class="note warn">Never create such a topic by hand. Without a Flink-made schema Flink reads it as raw bytes and the job fails.</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>Where do the statements run?</h2>
+    <p>You send SQL to <b>CMF</b> (Confluent Manager for Apache Flink). It starts a small Flink cluster in OpenShift for each statement (a JobManager and a TaskManager pod) and keeps it running. Check them with <code>scripts/cfctl status</code>. State, such as running counts, is saved by <b>checkpoints</b> every 60 seconds so a restart does not lose it.</p>
+  </div>
+</section>
+
+<!-- ===================== 5 GOLD ===================== -->
+<section class="panel" id="gold">
+  <div class="card">
+    <h2>Counting live: the gold job</h2>
+    <p class="lead">A new order arrives. Flink looks up the customer’s country, then <b>updates a running total</b>. Click “new order” and watch the changelog.</p>
+<pre><span class="k">INSERT INTO</span> `retail.gold.sales_by_country`
+<span class="k">SELECT</span> c.`country`, <span class="k">COUNT</span>(*) <span class="k">AS</span> `orders`, <span class="k">SUM</span>(o.`amount`) <span class="k">AS</span> `revenue`
+<span class="k">FROM</span> (orders, only <span class="s">op = 'c'</span>) o
+<span class="k">JOIN</span> (customers, <span class="s">op IN ('r','c')</span>) c  <span class="k">ON</span> o.customer_id = c.id
+<span class="k">GROUP BY</span> c.`country`</pre>
+    <div class="row"><button class="btn" id="gNew">+ new order</button><button class="btn ghost" id="gBurst">+ 10 orders</button><button class="btn ghost" id="gRst">Reset</button></div>
+    <div class="grid g2" style="margin-top:16px">
+      <div class="bars" id="gBars"></div>
+      <div style="background:var(--navy);border-radius:12px;padding:14px 16px;color:#e6efff">
+        <div style="font:700 12px inherit;letter-spacing:.08em;text-transform:uppercase;color:#8fb4ff;margin-bottom:6px">topic retail.gold.sales_by_country (upsert, key = country)</div>
+        <div class="log mono" id="gLog"></div>
+      </div>
+    </div>
+    <div class="note">Every order produces <b>a new message with the same key</b>. The topic is <i>compacted</i>, so Kafka eventually keeps only the latest message per country. A reader sees the current totals, not a long history. That is what <code>changelog.mode = upsert</code> and the primary key mean.</div>
+  </div>
+  <div class="card">
+    <h2>Why this needs state</h2>
+    <p>To add one more order to Germany, Flink must <b>remember</b> the current count and sum, and keep the customers table in memory for the join. This memory is Flink state, saved by checkpoints. If you stop the job and start it again from nothing, it re-reads <code>bronze</code> (4 days of data are kept) and rebuilds the totals.</p>
+  </div>
+</section>
+
+<!-- ===================== 6 CLUSTER ===================== -->
+<section class="panel" id="cluster">
+  <div class="card">
+    <h2>What runs on the server</h2>
+    <p class="lead">Namespace <code>confluent</code> on OpenShift 4.20. Real production node counts, with small pods so it fits a trial.</p>
+    <table>
+      <tr><th>Part</th><th>Count</th><th>What it does</th></tr>
+      <tr><td><b>KRaft controllers</b></td><td>3</td><td>Kafka’s brain: who leads which partition. Replaces ZooKeeper.</td></tr>
+      <tr><td><b>Kafka brokers</b></td><td>3</td><td>Store the topics. Every topic has 3 copies, 2 must confirm a write.</td></tr>
+      <tr><td><b>Schema Registry</b></td><td>2</td><td>Remembers the structure (Avro schema) of each topic.</td></tr>
+      <tr><td><b>Kafka Connect</b></td><td>2</td><td>Runs the three connectors.</td></tr>
+      <tr><td><b>Control Center</b></td><td>1</td><td>The Confluent web UI: topics, connectors, Flink.</td></tr>
+      <tr><td><b>CMF + Flink operator</b></td><td>1 + 1</td><td>Start and manage the Flink SQL statements.</td></tr>
+      <tr><td><b>PostgreSQL</b></td><td>1</td><td>The demo source database (retail and insurance).</td></tr>
+      <tr><td><b>Kafbat UI</b></td><td>1</td><td>A simple second browser for topics, messages, schemas.</td></tr>
+    </table>
+    <h3>Security in one line each</h3>
+    <ul><li><b>TLS</b> between all components (certificates made by the operator from one CA).</li><li><b>SASL/PLAIN login + ACLs</b>: every component has its own user.</li><li><b>NetworkPolicy</b>: only the namespace, the router and monitoring may talk in.</li><li><b>Monitoring</b>: OpenShift’s own Prometheus scrapes the pods and evaluates the alert rules.</li></ul>
+  </div>
+
+  <div class="card">
+    <h2>The repo, folder by folder</h2>
+    <table>
+      <tr><th>Path</th><th>What is in it</th></tr>
+      <tr><td><code>manifests/</code></td><td>The desired state as YAML: platform, Connect, connectors, Postgres, network policy, alerts.</td></tr>
+      <tr><td><code>flink-sql/</code></td><td>The retail SQL statements, plus the catalog and compute pool settings.</td></tr>
+      <tr><td><code>datagen/insurance/</code></td><td>The insurance data generator and its own Flink SQL.</td></tr>
+      <tr><td><code>scripts/cfctl</code></td><td>The one command to run everything (see below).</td></tr>
+      <tr><td><code>docs/</code></td><td>RUNBOOK (start, stop, reset), DATA-MODEL, NAMING, HARDENING, UPGRADE, PASSWORDS.</td></tr>
+      <tr><td><code>versions.env</code></td><td>Every Helm chart version in one place.</td></tr>
+    </table>
+    <h3>The commands you need</h3>
+<pre>scripts/cfctl status              <span class="c"># what runs</span>
+scripts/cfctl health              <span class="c"># does it really work end to end?</span>
+scripts/cfctl recreate all --yes  <span class="c"># throw everything away and build again (about 30 to 40 minutes)</span>
+scripts/cfctl delete all --yes    <span class="c"># remove everything, namespace too</span></pre>
+    <div class="note ok">Everything is code. If the 30-day trial ends or something breaks badly, <code>recreate all</code> rebuilds the same system from git.</div>
+  </div>
+
+  <div class="card">
+    <h2>Questions people ask</h2>
+    <details><summary>Why Debezium and not just “SELECT * every minute”?</summary><p>Polling misses deletes and anything that changes twice between two polls, and it loads the database. Reading the log sees every change, in order, with almost no load.</p></details>
+    <details><summary>What if Connect or Flink restarts?</summary><p>Connect stores how far it read inside Kafka itself (and Postgres keeps the replication slot), so it carries on. Flink restores from its last checkpoint.</p></details>
+    <details><summary>Why are there two Prometheus?</summary><p>OpenShift’s Prometheus is used for alerts. Control Center brings its own small one only for its own screens.</p></details>
+    <details><summary>Can I change the SQL?</summary><p>Yes: edit a file in <code>flink-sql/statements/</code> and run <code>scripts/cfctl recreate flinksql</code>. Changing the logic of a running job needs a new statement name or a restart, because Flink cannot change a running query in place.</p></details>
+  </div>
+</section>
+
+</main>
+<footer>Generated from the repo’s manifests, SQL and docs. All numbers in the demos are made up; the structure and the SQL are the real ones.</footer>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+// tabs
+$$('#tabs button').forEach(b=>b.onclick=()=>{
+  $$('#tabs button').forEach(x=>x.classList.toggle('on',x===b));
+  $$('.panel').forEach(p=>p.classList.toggle('on',p.id===b.dataset.t));
+  window.scrollTo({top:0,behavior:'smooth'});
+});
+// flow detail
+const D={
+ rgen:['postgres-generator (retail)','A pod running a shell loop. Every 2 seconds it <b>inserts an order</b> for a random customer and moves one order along (NEW, PAID, SHIPPED). Every 10th round a new customer, every 15th a cancelled and deleted order. It writes <b>only to PostgreSQL</b> and knows nothing about Kafka.'],
+ igen:['Insurance generator app','A cron job (<code>insurance-datagen-stream</code>) that writes fake customers and policies <b>into PostgreSQL</b> (sink <code>postgres</code>). Debezium then copies them to Kafka. Optionally the app can also write straight into Kafka, see <i>*_direct topics</i>.'],
+ direct:['*_direct topics','<code>insurance.bronze.customers_direct</code> and <code>policies_direct</code>: the app publishes Avro rows itself, <b>without Connect and without a database</b>. Optional (the Kafka sink is off in the current manifest). Not rebuildable: if the topic is lost, so is the data.'],
+ pg:['PostgreSQL','One database server, two databases: <code>retail</code> (customers, orders) and <code>insurance</code> (customers, policies). Both generators write here. This is the <b>system of record</b>: if the topics are lost, everything can be rebuilt from here.'],
+ gen:['Synthetic source','The Datagen connector invents sample users and writes <b>straight into Kafka</b>. It needs no database. Useful to check that Connect, Avro and Schema Registry work.'],
+ app:['Generator application','The insurance generator also writes events <b>directly</b> to Kafka (<code>*_direct</code> topics) as a second source. No Connect involved, and no database to rebuild from.'],
+ c1:['Connector retail-postgres','Debezium reads the PostgreSQL log through slot <code>debezium_retail</code> and writes <code>retail.bronze.customers</code> and <code>retail.bronze.orders</code>. A first snapshot, then live changes.'],
+ c2:['Connector insurance-postgres','Same idea for the insurance database: slot <code>debezium_insurance</code>, topics <code>insurance.bronze.customers</code> and <code>.policies</code>.'],
+ c3:['Connector retail-datagen','Produces endless fake users into <code>retail.bronze.users_datagen</code>. A source without a database.'],
+ bronze:['Bronze topics','Raw change events with <code>before</code>, <code>after</code>, <code>op</code>. Kept for 4 days. Three copies on three brokers, so one broker can fail.'],
+ f1:['Flink silver statement','Reads <code>retail.bronze.orders</code>, flattens the envelope, adds <code>order_size</code> and <code>change_type</code>, drops deletes, writes <code>retail.silver.orders_flat</code>.'],
+ f2:['Flink gold statement','Joins orders with customers to find the country, then keeps a running <code>COUNT</code> and <code>SUM</code> per country in <code>retail.gold.sales_by_country</code>.'],
+ silver:['Silver topics','Flat, readable rows. For insurance, silver also removes personal data: only <code>has_email</code>, <code>email_domain</code> and <code>age</code> remain.'],
+ gold:['Gold topics','Small, compacted topics with one row per key. This is what a dashboard or another application reads.']
+};
+$$('#flow .node').forEach(n=>n.onclick=()=>{
+  $$('#flow .node').forEach(x=>x.classList.remove('sel')); n.classList.add('sel');
+  const d=D[n.dataset.k]; $('#detail').innerHTML='<h3>'+d[0]+'</h3><p>'+d[1]+'</p>';
+});
+
+// ---- follow one change
+let rows=[{id:1,customer_id:7,product:'Headphones',quantity:1,amount:120,status:'new'},{id:2,customer_id:3,product:'Monitor',quantity:2,amount:640,status:'paid'}];
+let nextId=3, silverRows=[], ts=Date.now();
+const size=a=>a>=1000?'LARGE':a>=300?'MEDIUM':'SMALL';
+const pill=s=>'<span class="pill p-'+s.toLowerCase()+'">'+s+'</span>';
+const J=o=>o===null?'<span class="c">null</span>':JSON.stringify(o,null,1).replace(/\n\s*/g,' ');
+function drawPg(){ $('#pgTbl').innerHTML='<div class="rowt" style="font-weight:700;color:var(--muted)"><span>id</span><span>product</span><span>amount</span></div>'+rows.map(r=>'<div class="rowt"><span>'+r.id+'</span><span>'+r.product+'</span><span>'+r.amount+'</span></div>').join('')||'(empty)'; }
+function drawSilver(){ $('#silver').innerHTML=silverRows.length?silverRows.slice(-6).map(r=>'<div class="rowt" style="grid-template-columns:30px 1fr 70px"><span>'+r.id+'</span><span>'+r.product+' · '+r.amount+'<br><small style="color:var(--muted)">'+r.change_type+'</small></span><span>'+pill(r.order_size)+'</span></div>').join(''):'<span style="color:var(--muted)">Nothing yet.</span>'; }
+function emit(op,before,after,msg){
+  ts+=1000;
+  $('#evt').innerHTML='{ <span class="k">"op"</span>: <span class="s">"'+op+'"</span>,\n  <span class="k">"before"</span>: '+J(before)+',\n  <span class="k">"after"</span>: '+J(after)+',\n  <span class="k">"ts_ms"</span>: <span class="n">'+ts+'</span> }';
+  if(op==='d'){ $('#silver').classList.remove('flash'); void $('#silver').offsetWidth; $('#silver').classList.add('flash');
+    $('#explain').innerHTML='<b>DELETE</b>: Debezium emits <code>op = d</code> and <code>after = null</code>. The silver statement has <code>WHERE op IN (\'c\',\'u\',\'r\')</code>, so <b>nothing is written</b> to silver. The deleted order stays in silver from before: silver is an event log, not a mirror.'; }
+  else { const a=after, ct=op==='c'?'INSERT':op==='u'?'UPDATE':'SNAPSHOT';
+    silverRows.push({id:a.id,product:a.product,amount:a.amount,order_size:size(a.amount),change_type:ct});
+    $('#silver').classList.remove('flash'); void $('#silver').offsetWidth; $('#silver').classList.add('flash');
+    $('#explain').innerHTML=msg+' Flink took <code>after.amount = '+a.amount+'</code> and computed <code>order_size = '+size(a.amount)+'</code>, which does not exist in the database.'; }
+  $('#pgTbl').classList.remove('flash'); void $('#pgTbl').offsetWidth; $('#pgTbl').classList.add('flash');
+  drawPg(); drawSilver();
+}
+$('#amt').oninput=e=>$('#amtv').textContent=e.target.value;
+$('#bIns').onclick=()=>{const p=['Keyboard','Laptop','Phone','Desk','Camera'][Math.floor(Math.random()*5)];
+  const r={id:nextId++,customer_id:Math.ceil(Math.random()*9),product:p,quantity:1,amount:+$('#amt').value,status:'new'}; rows.push(r);
+  emit('c',null,r,'<b>INSERT</b>: <code>op = c</code>, <code>before</code> is empty, <code>after</code> is the new row.');};
+$('#bUpd').onclick=()=>{ if(!rows.length)return; const r=rows[rows.length-1], b={...r}; r.amount=+$('#amt').value; r.status='paid';
+  emit('u',b,{...r},'<b>UPDATE</b>: <code>op = u</code>. You see both versions: <code>before</code> and <code>after</code> (amount '+b.amount+' → '+r.amount+').');};
+$('#bDel').onclick=()=>{ if(!rows.length)return; const b=rows.pop(); emit('d',b,null);};
+$('#bRst').onclick=()=>{rows=[{id:1,customer_id:7,product:'Headphones',quantity:1,amount:120,status:'new'},{id:2,customer_id:3,product:'Monitor',quantity:2,amount:640,status:'paid'}];nextId=3;silverRows=[];$('#evt').textContent='Press a button.';$('#explain').textContent='Reset.';drawPg();drawSilver();};
+drawPg();
+
+// ---- CASE demo
+function a2(){const v=+$('#a2').value; $('#a2v').textContent=v; const s=size(v); $('#a2p').textContent=s; $('#a2p').className='pill p-'+s.toLowerCase();
+  $('#a2c').innerHTML='<span class="k">CASE WHEN</span> '+v+' &gt;= 1000 <span class="k">THEN</span> <span class="s">\'LARGE\'</span>   <span class="c">'+(v>=1000?'← true, result':'false')+'</span>\n     <span class="k">WHEN</span> '+v+' &gt;= 300  <span class="k">THEN</span> <span class="s">\'MEDIUM\'</span>  <span class="c">'+(v<1000&&v>=300?'← true, result':'false')+'</span>\n     <span class="k">ELSE</span> <span class="s">\'SMALL\'</span>                 <span class="c">'+(v<300?'← result':'')+'</span>';}
+$('#a2').oninput=a2; a2();
+
+// ---- gold demo
+const C=['DE','FR','US','JP','BR'];
+let G={}, glog=[]; function gReset(){G={};C.forEach(c=>G[c]={o:0,r:0});glog=[];gDraw();}
+function gOne(){const c=C[Math.floor(Math.random()*C.length)], a=Math.round(30+Math.random()*900);
+  G[c].o++; G[c].r+=a; glog.unshift('<div>key <b>'+c+'</b> → orders=<b>'+G[c].o+'</b>, revenue=<b>'+G[c].r+'</b> <span style="color:#7e90b3">(+'+a+')</span></div>'); glog=glog.slice(0,40);}
+function gDraw(){const max=Math.max(1,...C.map(c=>G[c].r));
+  $('#gBars').innerHTML=C.map(c=>'<div class="b"><b>'+c+'</b><div><div class="bar" style="width:'+(G[c].r/max*100)+'%"></div></div><span class="mono">'+G[c].o+' orders · '+G[c].r+'</span></div>').join('');
+  $('#gLog').innerHTML=glog.join('')||'<div>no messages yet</div>';}
+$('#gNew').onclick=()=>{gOne();gDraw();};
+$('#gBurst').onclick=()=>{for(let i=0;i<10;i++)gOne();gDraw();};
+$('#gRst').onclick=gReset; gReset();
+</script>
+</body>
+</html>
