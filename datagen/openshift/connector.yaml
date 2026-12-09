@@ -1,0 +1,50 @@
+# Debezium PostgreSQL CDC for the insurance tables -> Kafka (Avro, Schema Registry), applied by scripts/deploy.sh.
+# Reads the publication dbz_insurance that `app.cli init-db` creates, so the debezium role needs no table ownership.
+# Credentials: the existing debezium role from Secret pg-credentials (pg.properties), already mounted into Connect by connect.yaml,
+#   so Connect does not restart. Topics: insurance.cdc.customers / insurance.cdc.policies.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: insurance.cdc.customers, namespace: confluent}
+spec: {replicas: 3, partitionCount: 3, configs: {retention.ms: "604800000", min.insync.replicas: "2"}}
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: insurance.cdc.policies, namespace: confluent}
+spec: {replicas: 3, partitionCount: 3, configs: {retention.ms: "604800000", min.insync.replicas: "2"}}
+---
+apiVersion: platform.confluent.io/v1beta1
+kind: Connector
+metadata: {name: insurance-cdc-postgres, namespace: confluent}
+spec:
+  class: io.debezium.connector.postgresql.PostgresConnector
+  taskMax: 1
+  connectClusterRef: {name: connect}
+  configs:
+    database.hostname: postgres.confluent.svc.cluster.local
+    database.port: "5432"
+    database.user: "${file:/mnt/secrets/pg-credentials/pg.properties:username}"
+    database.password: "${file:/mnt/secrets/pg-credentials/pg.properties:password}"
+    database.dbname: demo
+    topic.prefix: ins
+    # Debezium names topics <prefix>.<schema>.<table>; the router renames ins.insurance.customers to insurance.cdc.customers.
+    transforms: route
+    transforms.route.type: org.apache.kafka.connect.transforms.RegexRouter
+    transforms.route.regex: ins\.insurance\.(.*)
+    transforms.route.replacement: insurance.cdc.$1
+    table.include.list: insurance.customers,insurance.policies
+    plugin.name: pgoutput
+    slot.name: debezium_insurance
+    publication.name: dbz_insurance
+    publication.autocreate.mode: disabled
+    snapshot.mode: initial
+    decimal.handling.mode: double
+    # Dates arrive as epoch days (int) by default; keep it, the Flink statements convert them with DATE '1970-01-01' + days.
+    tombstones.on.delete: "false"
+    topic.creation.enable: "false"
+    topic.creation.default.replication.factor: "3"
+    topic.creation.default.partitions: "3"
+    heartbeat.interval.ms: "10000"
+    key.converter: io.confluent.connect.avro.AvroConverter
+    key.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
+    value.converter: io.confluent.connect.avro.AvroConverter
+    value.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081

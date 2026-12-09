@@ -77,9 +77,8 @@ class OracleSink:
             return False, f"Oracle connection failed: {e}"
 
     def _exists(self, cur, kind: str, owner: str, name: str) -> bool:
-        view = "all_tables" if kind == "table" else "all_sequences"
-        col = "table_name" if kind == "table" else "sequence_name"
-        cur.execute(f"SELECT COUNT(*) FROM {view} WHERE owner = :o AND {col} = :n", o=owner, n=name)
+        view, ocol, ncol = ("all_tables", "owner", "table_name") if kind == "table" else ("all_sequences", "sequence_owner", "sequence_name")
+        cur.execute(f"SELECT COUNT(*) FROM {view} WHERE {ocol} = :o AND {ncol} = :n", o=owner, n=name)
         return cur.fetchone()[0] > 0
 
     def ensure_schema(self, conn) -> None:

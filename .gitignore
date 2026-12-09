@@ -7,3 +7,7 @@ kubeconfig*
 *.token
 env/.trial
 secrets/
+datagen/output/
+datagen/.env
+__pycache__/
+*.pyc

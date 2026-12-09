@@ -1,0 +1,82 @@
+# Insurance data generator (Kafka, PostgreSQL, Oracle) with validation
+
+Generates fake insurance customers and policies (English and German locales, with deliberate data-quality defects),
+writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**, and validates the whole pipeline
+(brokers, Schema Registry, Connect/Debezium, Flink, governance). Ported from `ibmas-versicherungsdaten`.
+
+```
+                         ┌── CronJob (every minute, loops every 10 s) ─┐
+ UI / API (2 replicas) ──┤                                             ├──► PostgreSQL ──Debezium──► insurance.cdc.*
+                         └──────────── generator ──────────────────────┤                                  │
+                                                                       ├──► Kafka (ibmas_customers/policies)   Flink SQL
+                                                                       └──► Oracle (optional)                  │
+                                   insurance.curated.* ◄── merge/enrich ◄─────────────────────────────────────┘
+                                   insurance.governance.violations, insurance.agg.quality-by-source
+```
+
+## Layout
+
+| Path | Purpose |
+|---|---|
+| `app/` | FastAPI app (`api.py`), generator, sinks (`sinks/postgres|kafka|oracle.py`), `validation.py`, `cli.py` |
+| `app/templates`, `app/static` | UI: Generate, Live stream, Validate pipeline, Runs; target status panel |
+| `openshift/datagen.yaml` | ConfigMap, PVC (RWX), ImageStream, Deployment (2 replicas), PDB, Service, Route, init Job, CronJob |
+| `openshift/connector.yaml` | Debezium connector `insurance-cdc-postgres` + CDC topics |
+| `openshift/flink-topics.yaml` | Topics for the Flink results |
+| `flink-sql/` | Curated tables, merge, governance violations, enrichment, quality aggregate |
+| `scripts/deploy.sh` | `STEP=secret|build|topics|app|connector|flink|all` |
+| `scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--kafka` to read the direct topics) |
+| `scripts/validate.sh` | Runs `python -m app.cli validate` inside a pod |
+| `tests/` | 21 pytest tests (`pytest`) |
+
+## Deploy on OpenShift
+
+```bash
+oc project confluent
+datagen/scripts/deploy.sh            # secret, image build (binary BuildConfig), topics, app, connector, Flink
+datagen/scripts/validate.sh          # end-to-end check
+```
+
+* **2 replicas**: Deployment with pod anti-affinity and a PodDisruptionBudget. Job state lives as files on a shared
+  ReadWriteMany PVC (`datagen-output`), so any replica can serve any job. The storage class must support RWX.
+* **Every 10 seconds**: a CronJob cannot run more often than once per minute. The CronJob
+  `insurance-datagen-stream` therefore starts every minute and runs `stream --loop`, which generates a round every
+  `STREAM_INTERVAL_SECONDS` (10) for `STREAM_DURATION_SECONDS` (50), `concurrencyPolicy: Forbid`,
+  `activeDeadlineSeconds: 58`. Each round inserts `STREAM_CUSTOMERS` new customers (+ policies) and applies
+  `STREAM_UPDATES` updates so CDC shows `c` and `u` events. Sinks: `STREAM_SINKS` (default `postgres`).
+* **Init Job** `insurance-datagen-init`: creates roles (`datagen`, `debezium` with REPLICATION), schema `insurance`,
+  tables with `REPLICA IDENTITY FULL`, and the publication `dbz_insurance`.
+* The container runs with an arbitrary UID (restricted-v2). Oracle uses python-oracledb thin mode, no Instant Client.
+
+## Configuration (environment, see `.env.example`)
+
+`KAFKA_*`, `SCHEMA_REGISTRY_URL`, `POSTGRES_*` (+ `POSTGRES_ADMIN_*` for init), `ORACLE_*`, `CONNECT_URL`, `CMF_URL`,
+`CMF_ENVIRONMENT`, topic names (`CDC_*`, `CURATED_*`, `GOVERNANCE_TOPIC`, `AGGREGATE_TOPIC`), `STREAM_*`.
+Empty values count as unset.
+
+## Governance and Flink SQL
+
+Rules: `missingmail`, `wrongmail`, `missingmarital`, `outofrangeage` (18..90). The generator flags records itself;
+Flink recomputes the flags from the CDC data (`21-violations`) and the validation compares both (`governance_match`).
+`flink-sql/20-customers-merge` keeps the latest state per customer (upsert, curated topic), `22-policies-enriched`
+joins policies with customers, `23-quality-aggregate` counts violations per source and rule.
+
+## Validation
+
+`python -m app.cli validate` (also the **Validate pipeline** tab and `/api/validate`): Postgres (counts, integrity,
+replication slot lag), Kafka (brokers, topics, ISR, canary produce/consume), Schema Registry (subjects, compatibility),
+Connect (connector and task state), Flink (CMF statements), and reconciliation (Postgres vs CDC/curated/governance
+topics, end-to-end freshness). Exit code 1 on a failed check.
+
+## Fixed compared with the original code
+
+Exact ages and `age_ranges` honoured; seeded generator; ASCII e-mail slugs; unique ids across runs (sequences instead
+of random ids); Kafka producer idempotent with delivery checking and keyed messages; replication factor capped to the
+broker count; Oracle `ORA-00904` in the sequence lookup; identifiers and topic names validated (no SQL injection);
+UI without CDN dependencies and with correct button ids; job state shared between replicas.
+
+## Tested and not tested
+
+Tested locally: unit tests, PostgreSQL, Kafka Avro, Oracle Free, Debezium CDC, `validate` (25 pass, 0 fail),
+governance SQL in Flink 2.3 batch mode, UI with Playwright. **Not tested on a real OpenShift cluster**: image build,
+`deploy.sh`, the CronJob, `flink-setup.sh` against CMF, and the streaming Flink statements on live CDC data.

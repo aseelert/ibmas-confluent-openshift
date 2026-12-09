@@ -5,6 +5,7 @@ from typing import Optional
 import structlog
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
@@ -19,6 +20,7 @@ app = FastAPI(title="Insurance Data Generator API", version="2.0.0",
                           "and validates the pipeline PostgreSQL -> Debezium -> Kafka -> Flink SQL.",
               docs_url="/swagger", redoc_url=None)
 templates = Jinja2Templates(directory=str(BASE / "templates"))
+app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
 
 
 class AgeRangeModel(BaseModel):

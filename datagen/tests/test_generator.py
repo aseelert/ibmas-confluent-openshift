@@ -1,0 +1,68 @@
+import re
+from datetime import date
+
+from app.generator import AgeRange, AgeRanges, GeneratorConfig, InsuranceDataGenerator, QualityRules, ascii_slug
+from app.records import customer_record, policy_record
+
+EMAIL_OK = re.compile(r"^[^@ ]+@[^@ ]+\.[^@ ]+$")
+
+
+def gen(**kw):
+    rules = kw.pop("rules", QualityRules())
+    cfg = GeneratorConfig(locale=kw.pop("locale", "en_US"), record_count=kw.pop("n", 400), quality_rules=rules, seed=kw.pop("seed", 1), **kw)
+    return InsuranceDataGenerator(cfg).generate_data()
+
+
+def age(birth: date, today=None) -> int:
+    t = today or date.today()
+    return t.year - birth.year - ((t.month, t.day) < (birth.month, birth.day))
+
+
+def test_seed_is_reproducible():
+    a, _ = gen(seed=5)
+    b, _ = gen(seed=5)
+    assert [c.email for c in a] == [c.email for c in b]
+
+
+def test_ids_and_one_policy_per_customer():
+    c, p = gen(n=50, id_start=1000)
+    assert [x.id for x in c] == list(range(1000, 1050))
+    assert [x.customer_id for x in p] == [x.id for x in c]
+
+
+def test_clean_data_has_no_governance_flags_and_valid_ages():
+    c, _ = gen()
+    assert all(x.bias == "" for x in c)
+    assert all(18 <= age(x.birth_date) <= 90 for x in c)
+    assert all(EMAIL_OK.match(x.email) for x in c)
+
+
+def test_quality_rules_flags_match_the_data():
+    c, _ = gen(n=1500, rules=QualityRules(missing_emails=10, malformed_emails=10, missing_marital_status=10, out_of_range_ages=10))
+    for x in c:
+        flags = set(filter(None, x.bias.split(",")))
+        assert ("missingmail" in flags) == (x.email is None)
+        assert ("wrongmail" in flags) == (x.email is not None and not EMAIL_OK.match(x.email))
+        assert ("missingmarital" in flags) == (x.marital_status is None)
+        assert ("outofrangeage" in flags) == (not 18 <= age(x.birth_date) <= 90)   # exact age: the flag is checkable downstream
+    rate = sum(1 for x in c if "missingmail" in x.bias) / len(c)
+    assert 0.06 < rate < 0.14
+
+
+def test_age_ranges_are_honoured():
+    c, _ = gen(n=300, age_ranges=AgeRanges(normal=AgeRange(30, 40), senior=AgeRange(65, 90), anomaly=AgeRange(0, 120)))
+    assert all(30 <= age(x.birth_date) <= 40 for x in c)
+
+
+def test_german_locale_and_ascii_email():
+    c, p = gen(locale="de", n=200)
+    assert all(x.email.isascii() for x in c)
+    assert {x.type for x in p} <= {"Krankenversicherung", "Schwere Krankheiten", "Senioren Gesundheit"}
+    assert ascii_slug("Müller-Lüdenscheidt") == "mueller-luedenscheidt"
+
+
+def test_records_are_canonical_and_json_safe():
+    c, p = gen(n=5)
+    cr, pr = customer_record(c[0]), policy_record(p[0])
+    assert cr["DateOfBirth"] == c[0].birth_date.isoformat() and isinstance(cr["AnnualIncome"], float)
+    assert pr["CustID"] == cr["CustID"] and pr["PolicyEndDate"] > pr["PolicyStartDate"]

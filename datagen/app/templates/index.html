@@ -1,0 +1,105 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Insurance Data Generator</title>
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<header><div class="wrap">
+  <span class="pod" title="Pod that served this page (2 replicas)">pod: <b id="podName">{{ pod }}</b></span>
+  <h1>Insurance Data Generator</h1>
+  <p>Customers and policies with controlled quality issues for PostgreSQL, Kafka and Oracle, and end-to-end pipeline validation</p>
+  <nav><a href="/app-docs">Application documentation</a><a href="/api-docs">API documentation</a><a href="/swagger">OpenAPI</a></nav>
+</div></header>
+<main><div class="wrap">
+  <div class="tabs" id="tabs">
+    <button class="on" data-tab="gen">Generate</button><button data-tab="stream">Live stream</button>
+    <button data-tab="val">Validate pipeline</button><button data-tab="runs">Runs</button>
+  </div>
+
+  <!-- ============ Generate ============ -->
+  <section class="panel on" id="tab-gen">
+    <h2>Targets</h2>
+    <div class="cards" id="targets"><div class="card">checking targets ...</div></div>
+    <form id="form" onsubmit="event.preventDefault();startGeneration(false)">
+      <h2>Settings</h2>
+      <div class="grid">
+        <div><label>Locale</label>
+          <div class="radio"><label><input type="radio" name="locale" value="en_US" checked> English (US)</label>
+          <label><input type="radio" name="locale" value="de"> German</label></div>
+          <div class="hint">Language of the values, CSV headers and the Oracle table set (_EN / _DE)</div></div>
+        <div><label for="record_count">Number of records</label>
+          <input type="number" id="record_count" name="record_count" value="2000" min="10" max="100000">
+          <div class="hint">Customers to generate, each gets one policy (10 to 100,000)</div></div>
+      </div>
+      <h2>Data quality rules (% of customers with the issue)</h2>
+      <div class="grid">
+        <div><label for="missing_emails">Missing e-mail</label><input type="number" id="missing_emails" value="5" min="0" max="100" step="0.5"><div class="hint">Governance flag <code>missingmail</code></div></div>
+        <div><label for="malformed_emails">Malformed e-mail</label><input type="number" id="malformed_emails" value="2" min="0" max="100" step="0.5"><div class="hint">No top-level domain, flag <code>wrongmail</code></div></div>
+        <div><label for="missing_marital_status">Missing marital status</label><input type="number" id="missing_marital_status" value="3" min="0" max="100" step="0.5"><div class="hint">Flag <code>missingmarital</code></div></div>
+        <div><label for="out_of_range_ages">Out-of-range age</label><input type="number" id="out_of_range_ages" value="1" min="0" max="100" step="0.5"><div class="hint">Younger than 18 or older than 90, flag <code>outofrangeage</code></div></div>
+      </div>
+      <div class="row right"><button type="button" class="btn" onclick="startGeneration(true)">Preview (10 records)</button>
+        <button type="submit" class="btn primary" id="genBtn">Generate all records</button></div>
+    </form>
+    <div id="progress" class="hidden" style="margin-top:18px"><div class="bar"><div id="bar"></div></div><div class="hint" id="progressText">0%</div></div>
+    <div id="result" class="hidden">
+      <h2>Result</h2>
+      <div class="kpis" id="kpis"></div>
+      <div class="row" id="downloads"></div>
+      <h2>Send to</h2>
+      <div class="row">
+        <button class="btn primary" id="sendPostgres" onclick="send('postgres')">Send to PostgreSQL</button>
+        <button class="btn primary" id="sendKafka" onclick="send('kafka')">Send to Kafka</button>
+        <select id="kafkaFormat" style="width:auto" data-configured="{{ kafka_default_format }}" onchange="formatWarn()">
+          <option value="json" {% if kafka_default_format=='json' %}selected{% endif %}>JSON</option>
+          <option value="avro" {% if kafka_default_format=='avro' %}selected{% endif %}>Avro (Schema Registry)</option></select>
+        <button class="btn primary" id="sendOracle" onclick="send('oracle')">Send to Oracle</button>
+      </div>
+      <div id="formatWarn" class="msg warn hidden">The platform is set up for <b>Avro</b>. JSON messages cannot be read by the Avro-based Flink tables and Connect converters, they end up as errors there.</div>
+      <div id="sendLog"></div>
+      <h2>Preview</h2>
+      <div class="hint">Customers</div><div class="scroll"><table id="pvC"></table></div>
+      <div class="hint" style="margin-top:10px">Policies</div><div class="scroll"><table id="pvP"></table></div>
+    </div>
+  </section>
+
+  <!-- ============ Live stream ============ -->
+  <section class="panel" id="tab-stream">
+    <h2>Continuous generation</h2>
+    <p>On OpenShift a <b>CronJob</b> runs every minute and loops with a 10 second interval inside the run, so new rows reach the sinks every 10 seconds
+      (Kubernetes cannot schedule faster than once a minute). This page runs the same code once, on this pod.</p>
+    <div class="grid">
+      <div><label for="sCust">New customers per round</label><input type="number" id="sCust" value="5" min="0" max="5000"></div>
+      <div><label for="sUpd">Updates per round (PostgreSQL)</label><input type="number" id="sUpd" value="3" min="0" max="5000"><div class="hint">Policy status/claims and customer contact data: these become CDC <code>update</code> events</div></div>
+    </div>
+    <div class="row"><label style="margin:0"><input type="checkbox" class="ssink" value="postgres" checked> PostgreSQL</label>
+      <label style="margin:0"><input type="checkbox" class="ssink" value="kafka"> Kafka</label>
+      <label style="margin:0"><input type="checkbox" class="ssink" value="oracle"> Oracle</label></div>
+    <div class="row"><button class="btn primary" onclick="streamOnce()">Run one round now</button>
+      <button class="btn" id="autoBtn" onclick="toggleAuto()">Start auto-run every 10 s (this browser)</button></div>
+    <div id="streamLog"></div>
+  </section>
+
+  <!-- ============ Validate ============ -->
+  <section class="panel" id="tab-val">
+    <h2>End-to-end validation</h2>
+    <p>PostgreSQL (logical decoding, publication, slot lag) &rarr; Kafka (brokers, replication, produce and consume round trip) &rarr; Schema Registry &rarr; Debezium
+      connector &rarr; Flink SQL statements &rarr; row counts per stage (PostgreSQL vs CDC topic vs curated topic vs governance violations).</p>
+    <div class="row"><button class="btn primary" id="valBtn" onclick="validate()">Run validation</button>
+      <label style="margin:0"><input type="checkbox" id="canary" checked> include produce/consume round trip</label></div>
+    <div id="valSummary" class="kpis" style="margin-top:14px"></div>
+    <div class="scroll" style="max-height:520px;margin-top:12px"><table id="valTable"></table></div>
+  </section>
+
+  <!-- ============ Runs ============ -->
+  <section class="panel" id="tab-runs">
+    <h2>Generator runs (all pods)</h2>
+    <div class="kpis" id="runStats"></div>
+    <div class="row"><button class="btn" onclick="loadRuns()">Refresh</button></div>
+    <div class="scroll" style="max-height:520px;margin-top:12px"><table id="runTable"></table></div>
+  </section>
+</div></main>
+<script src="/static/app.js"></script>
+</body></html>

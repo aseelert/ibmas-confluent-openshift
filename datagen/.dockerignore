@@ -1,0 +1,11 @@
+.git
+.env
+output
+tests
+__pycache__
+*.pyc
+venv
+openshift
+flink-sql
+scripts
+docker-compose*.yml
