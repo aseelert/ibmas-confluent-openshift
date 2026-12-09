@@ -4,7 +4,12 @@
 # Order: existing oc login -> KUBECONFIG -> OCP_API + OCP_TOKEN -> OCP_API + OCP_USER + OCP_PASSWORD.
 # Reads env/cluster.env if it exists. Never prints or stores a secret.
 _root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+# secrets/credentials.env (git-ignored, copied from the ibmas-upgrade-watsonx repo) is the default source of OCP_USERNAME / OCP_PASSWORD.
+[ -f "$_root/secrets/credentials.env" ] && . "$_root/secrets/credentials.env"
+# env/cluster.env is read last, so values set there win.
 [ -f "$_root/env/cluster.env" ] && . "$_root/env/cluster.env"
+# OCP_USERNAME (credentials.env style) is accepted as an alias for OCP_USER.
+: "${OCP_USER:=${OCP_USERNAME:-}}"
 command -v oc >/dev/null || { echo "STOP: oc not found in PATH"; return 1 2>/dev/null || exit 1; }
 if ! oc whoami >/dev/null 2>&1; then
   if [ -n "${OCP_API:-}" ] && [ -n "${OCP_TOKEN:-}" ]; then

@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+# cfctl: lifecycle CLI for the Confluent Platform + Flink demo on OpenShift. See `cfctl help`.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+CFCTL_ROOT=$ROOT
+# shellcheck source=lib/ui.sh
+. "$ROOT/scripts/lib/ui.sh"
+. "$ROOT/scripts/lib/trial.sh"
+. "$ROOT/scripts/lib/lifecycle.sh"
+for _f in status health; do [ -f "$ROOT/scripts/lib/$_f.sh" ] && . "$ROOT/scripts/lib/$_f.sh"; done
+
+NS=confluent; DRY_RUN=0; ASSUME_YES=0; CRDS=0; NO_CONFIRM=0
+OCP_SERVER=; OCP_USER_ARG=; PW_STDIN=0
+die() { ui_fail "$*"; exit 1; }
+
+usage() { cat <<'U'
+cfctl - create, delete and rebuild the Confluent/Flink demo on OpenShift
+
+  cfctl create   [component|all]    install via scripts/install.sh (STEP=component)
+  cfctl delete   [component|all]    safe reverse order, waits, removes PVCs; 'all' also helm releases + namespace
+  cfctl recreate [component|all]    delete + create
+  cfctl status | health | versions   (scripts/lib/status.sh, scripts/lib/health.sh)
+  cfctl scale <kafka|kraftcontroller|schemaregistry|connect|postgres|generator|cmf> <n>
+  cfctl login                       oc login (env/cluster.env, env vars or flags)
+  cfctl trial [start]               days left of the 30-day trial / record today as start
+  cfctl rebuild-if-expired          recreate all when the trial is over (use with --yes)
+  cfctl help
+
+components: operator platform postgres connect cdc flink routes flinksql   (aliases: kafka kraft sr c3 -> platform, cmf -> flink)
+flags:      --dry-run  --yes|-y  --crds (delete all: also remove cluster CRDs)  --namespace NS
+            --server URL  --user NAME  --password-stdin
+U
+}
+
+ARGS=()
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dry-run) DRY_RUN=1;;
+    --yes|-y) ASSUME_YES=1;;
+    --crds) CRDS=1;;
+    --namespace) NS=${2:?--namespace needs a value}; shift;;
+    --server) OCP_SERVER=${2:?--server needs a value}; shift;;
+    --user) OCP_USER_ARG=${2:?--user needs a value}; shift;;
+    --password-stdin) PW_STDIN=1;;
+    -h|--help) ARGS+=(help);;
+    *) ARGS+=("$1");;
+  esac
+  shift
+done
+export DRY_RUN ASSUME_YES NS
+CMD=${ARGS[0]:-help}
+A1=${ARGS[1]:-}; A2=${ARGS[2]:-}
+
+do_login() {
+  [ "$DRY_RUN" = 1 ] && { ui_dim "+ (login skipped in --dry-run)"; return 0; }
+  if [ -n "$OCP_SERVER" ]; then
+    export OCP_API=$OCP_SERVER
+    [ -n "$OCP_USER_ARG" ] && export OCP_USER=$OCP_USER_ARG
+    if [ "$PW_STDIN" = 1 ]; then IFS= read -r OCP_PASSWORD; export OCP_PASSWORD; fi
+    command -v oc >/dev/null || die "oc not found in PATH"
+    if [ -n "${OCP_USER:-}" ] && [ -n "${OCP_PASSWORD:-}" ]; then
+      oc login "$OCP_API" -u "$OCP_USER" -p "$OCP_PASSWORD" --insecure-skip-tls-verify=true >/dev/null || die "oc login failed"
+    fi
+  elif [ -n "$OCP_USER_ARG" ] || [ "$PW_STDIN" = 1 ]; then
+    [ -n "$OCP_USER_ARG" ] && export OCP_USER=$OCP_USER_ARG
+    if [ "$PW_STDIN" = 1 ]; then IFS= read -r OCP_PASSWORD; export OCP_PASSWORD; fi
+  fi
+  # shellcheck disable=SC1091
+  . "$ROOT/scripts/connect.sh" || die "cannot log in to the cluster"
+}
+need_lib() { type "$1" >/dev/null 2>&1 || die "$1 is not available: scripts/lib/$2.sh is missing"; }
+
+case "$CMD" in
+  help) usage;;
+  trial)
+    if [ "$A1" = start ]; then trial_start; else trial_line; fi;;
+  login) do_login;;
+  create)    do_login; create_component "${A1:-all}";;
+  delete)    do_login; delete_component "${A1:-all}";;
+  recreate)  do_login; recreate_component "${A1:-all}";;
+  scale)     do_login; scale_component "$A1" "$A2";;
+  status)    need_lib cmd_status status; do_login; trial_line; cmd_status "${ARGS[@]:1}";;
+  health)    need_lib cmd_health health; do_login; cmd_health "${ARGS[@]:1}";;
+  versions)  need_lib cmd_versions status; do_login; cmd_versions "${ARGS[@]:1}";;
+  rebuild-if-expired)
+    if trial_expired; then
+      trial_line; ui_warn "trial over: rebuilding everything"
+      do_login
+      ASSUME_YES=1; export ASSUME_YES
+      recreate_component all
+      trial_start
+    else
+      trial_line; ui_ok "nothing to do"
+    fi;;
+  *) usage; die "unknown command: $CMD";;
+esac

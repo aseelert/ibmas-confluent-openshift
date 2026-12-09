@@ -5,3 +5,5 @@ kubeconfig*
 .env
 *.key
 *.token
+env/.trial
+secrets/
