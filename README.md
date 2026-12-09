@@ -29,11 +29,11 @@ Versions are the target of the 2026-12-09 upgrade (CP 8.4.1). Tags were checked 
 
 **Do we use CFK?** Yes. The CFK operator creates and manages the Confluent Platform parts (KRaft, Kafka, Schema Registry, Control Center, Connect, connectors, topics) from the custom resources in `manifests/`. Flink is not part of CFK: the Flink operator and CMF are installed with Helm, and CMF runs the Flink jobs and SQL statements through its REST API (`flink-sql/`). PostgreSQL and the generator are plain Kubernetes manifests. CFK is `namespaced=true`, so it only manages the project `confluent`.
 
-KRaft controller: 1 replica (the operator rejects 2; the next valid size is 3). Kafka: 2 brokers. Schema Registry: 2 replicas. Connect: 1 worker.
+Trial layout (docs/SIZING.md): 3 KRaft controllers, 3 brokers, 2 Schema Registry, 2 Connect workers, RF 3, min ISR 2, one pod per node. Applies after `scripts/recreate-platform.sh` (the live cluster may still be 1 controller / 2 brokers).
 
 Images come from Docker Hub (anonymous pull limit: 100 per 6 hours per IP). cert-manager must already exist on the cluster (the Flink operator needs its CRDs); it is not installed here.
 
-Two brokers survive the loss of one broker; the single KRaft controller does not. Confluent does not support this size for production.
+Chart versions are pinned in `versions.env`; the full lifecycle (CFK, Flink operator, CMF, CRDs) is in [docs/UPGRADE.md](docs/UPGRADE.md) and sizing in [docs/SIZING.md](docs/SIZING.md).
 
 ## Upgrade order and notes
 

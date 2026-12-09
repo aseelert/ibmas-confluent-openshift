@@ -294,7 +294,7 @@ cmd_versions() {
   _vrow "  C3 Prometheus" "$(_cfg_tag "$CP" confluentinc/cp-enterprise-prometheus)" "$(_live_tag "$T/images" cp-enterprise-prometheus)"
   _vrow "  C3 Alertmanager" "$(_cfg_tag "$CP" confluentinc/cp-enterprise-alertmanager)" "$(_live_tag "$T/images" cp-enterprise-alertmanager)"
   _vrow "CFK init container" "$(_cfg_tag "$CP" confluentinc/confluent-init-container)" "$(_live_tag "$T/images" confluent-init-container)"
-  local cfkchart; cfkchart=$(sed -n 's/^CFK_CHART=\([^ #]*\).*/\1/p' "$_ST_ROOT/scripts/install.sh" | head -1)
+  local cfkchart; cfkchart=$(sed -n 's/^CFK_CHART=\([^ #]*\).*/\1/p' "$_ST_ROOT/versions.env" | head -1)
   _vrow "CFK operator chart" "$cfkchart" "$(_chart_ver confluent-operator)"
   _vrow "CFK operator image" "$cfkchart" "$(_live_tag "$T/images" confluent-operator)"
 
@@ -314,8 +314,8 @@ cmd_versions() {
   done < "$T/cfgplug.tsv"
 
   local flop cmfv
-  flop=$(sed -n "s/^FLINK_OP='\\([^']*\\)'.*/\\1/p" "$_ST_ROOT/scripts/install.sh" | head -1)
-  cmfv=$(sed -n "s/^CMF='\\([^']*\\)'.*/\\1/p" "$_ST_ROOT/scripts/install.sh" | head -1)
+  flop=$(sed -n 's/^FLINK_OP=\([^ #]*\).*/\1/p' "$_ST_ROOT/versions.env" | head -1)
+  cmfv=$(sed -n 's/^CMF=\([^ #]*\).*/\1/p' "$_ST_ROOT/versions.env" | head -1)
   _vrow "Flink operator chart" "$flop" "$(_chart_ver cp-flink-kubernetes-operator)" range
   _vrow "Flink operator image" "-" "$(_live_tag "$T/images" cp-flink-kubernetes-operator)"
   _vrow "CMF chart" "$cmfv" "$(_chart_ver cmf)" range

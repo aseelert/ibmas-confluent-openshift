@@ -6,7 +6,7 @@ Tags: **C** = confirmed on a docs page (URL in the sources list), **R** = rule o
 
 ## 1. Layout for the 30-day trial (production node counts, smaller pods)
 
-Idea: keep the **number of replicas** at the production rule of thumb, shrink CPU, memory and disk. The trial is deleted and rebuilt every 30 days, so data is not kept (Postgres included). The sizes below are my proposal (R). They are not applied to the manifests yet.
+Idea: keep the **number of replicas** at the production rule of thumb, shrink CPU, memory and disk. The trial is deleted and rebuilt every 30 days, so data is not kept (Postgres included). The sizes below are my proposal (R). They are applied in `manifests/` (committed layout); the live cluster still runs the old 1-controller / 2-broker layout until `recreate-platform.sh` is run.
 
 | Component | Today | Trial layout | Requests (CPU / memory) | Limits (CPU / memory) | Data disk |
 |---|---|---|---|---|---|

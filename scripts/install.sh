@@ -7,9 +7,7 @@ set -euo pipefail
 NS=confluent
 DIR=$(cd "$(dirname "$0")/.." && pwd)
 . "$DIR/scripts/connect.sh"
-CFK_CHART=0.2038.24      # CFK 3.4.1
-FLINK_OP='~1.161.0'      # Flink Kubernetes Operator 1.16.x, matches CMF 2.5.x
-CMF='~2.5.0'
+. "$DIR/versions.env"   # CFK_CHART, FLINK_OP, CMF (exact pins)
 STEP=${STEP:-all}
 step() { echo; echo "=================== $(date +%T) $*"; }
 helm repo add confluentinc https://packages.confluent.io/helm >/dev/null 2>&1 || true
@@ -25,7 +23,7 @@ if [ "$STEP" = all ] || [ "$STEP" = operator ]; then
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = platform ]; then
-  step "2 Confluent Platform: KRaft controller, 1 broker, Schema Registry"
+  step "2 Confluent Platform: 3 KRaft controllers, 3 brokers, Schema Registry, Control Center"
   oc apply -f "$DIR/manifests/confluent-platform.yaml" --dry-run=server
   oc apply -f "$DIR/manifests/confluent-platform.yaml"
   for r in kraftcontroller kafka schemaregistry controlcenter; do
@@ -69,6 +67,9 @@ fi
 if [ "$STEP" = all ] || [ "$STEP" = flink ]; then
   step "3 Flink Kubernetes Operator (cert-manager already exists on the cluster, not installed again)"
   oc get crd certificates.cert-manager.io >/dev/null
+  # Helm installs a chart's crds/ only on first install and never upgrades them (Apache Flink operator upgrade docs): apply them
+  # explicitly, server-side, before every install or upgrade. CFK is different: its operator upgrades its own CRDs (manageCRDs=true).
+  helm show crds confluentinc/flink-kubernetes-operator --version "$FLINK_OP" | oc apply --server-side --force-conflicts -f -
   helm upgrade --install cp-flink-kubernetes-operator confluentinc/flink-kubernetes-operator --version "$FLINK_OP" \
     --namespace $NS --set watchNamespaces="{$NS}" \
     --set podSecurityContext.runAsUser=null --set podSecurityContext.runAsGroup=null --wait --timeout 10m

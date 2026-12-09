@@ -4,7 +4,7 @@ apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
 metadata: {name: pg.public.customers, namespace: confluent}
 spec:
-  replicas: 2
+  replicas: 3
   partitionCount: 3
   configs: {retention.ms: "604800000"}
 ---
@@ -12,7 +12,7 @@ apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
 metadata: {name: pg.public.orders, namespace: confluent}
 spec:
-  replicas: 2
+  replicas: 3
   partitionCount: 3
   configs: {retention.ms: "604800000"}
 ---
@@ -40,7 +40,7 @@ spec:
     tombstones.on.delete: "false"
     topic.creation.enable: "false"
     # Debezium requires these two even when auto-creation is off; they match the KafkaTopic resources above.
-    topic.creation.default.replication.factor: "2"
+    topic.creation.default.replication.factor: "3"
     topic.creation.default.partitions: "3"
     key.converter: io.confluent.connect.avro.AvroConverter
     key.converter.schema.registry.url: http://schemaregistry.confluent.svc.cluster.local:8081
