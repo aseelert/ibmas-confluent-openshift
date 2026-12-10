@@ -70,8 +70,8 @@
 /* real numbers under the stations: a green chip is measured, grey italic text is calculated in this page */
 .meas .mchip{fill:var(--ok-bg);stroke:var(--ok-line);stroke-width:1}
 .meas .mdot{fill:var(--ok)}
-.meas .mnum{font:700 13.5px var(--sans);fill:var(--ok);text-anchor:middle;font-variant-numeric:tabular-nums}
-.meas .mdelta{font:12.5px var(--sans);fill:var(--ink-2);text-anchor:middle;font-variant-numeric:tabular-nums}
+.meas .mnum{font:600 12px var(--sans);fill:var(--ok);text-anchor:middle;font-variant-numeric:tabular-nums}
+.meas .mdelta{font:11.5px var(--sans);fill:var(--ink-2);text-anchor:middle;font-variant-numeric:tabular-nums}
 .meas .mcalc{font:italic 12.5px var(--sans);fill:var(--ink-3);text-anchor:middle}
 .flow-legend .mk{display:inline-block;width:14px;height:14px;border-radius:7px;background:var(--surface-2);border:1.5px dashed var(--line-2);box-sizing:border-box}
 .flow-legend .mk.on{background:var(--ok-bg);border:1.5px solid var(--ok)}
@@ -117,3 +117,8 @@ table.data.topic-table td{white-space:nowrap;max-width:260px;overflow:hidden;tex
 table.data.topic-table td.num{text-align:right;font-variant-numeric:tabular-nums}
 table.data.topic-table tr.new td{animation:newrow 1.6s ease-out}
 @keyframes newrow{0%{background:var(--accent-soft)}100%{background:transparent}}
+
+.flink-lead{margin:0 0 10px;color:var(--ink-2)}.flink-rules{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.flink-st{border-top:1px solid var(--line);padding:12px 0}.flink-st h4{margin:0 0 4px;font-size:15px}.flink-st h4 code{font-size:12px;color:var(--ink-3);margin-left:6px;font-weight:400}
+.flink-st p{margin:0 0 6px;color:var(--ink-2)}.flink-st summary{cursor:pointer;color:var(--accent-ink);font-weight:600;margin-bottom:6px}
+.flink-st pre.code{max-height:46vh;overflow:auto;white-space:pre}

@@ -26,7 +26,10 @@
   const meas = {by: {}, open: {}, round: {}, at: null, error: ''};
   let seq = 0, mTimer = null;
   const visible = () => !document.hidden && stage.offsetParent !== null;
-  const sign = n => (n < 0 ? '\u2212' : '+') + fmt(Math.abs(n));
+  /* compact numbers so 1,000 or a million still fit into a box: 999, 1.2K, 34K, 3.4M */
+  const short = n => { const a = Math.abs(n); if (a < 1000) return String(n); const u = a < 1e6 ? [1e3, 'K'] : a < 1e9 ? [1e6, 'M'] : [1e9, 'B'], v = n / u[0];
+    return (Math.abs(v) < 10 ? v.toFixed(1).replace(/\.0$/, '') : String(Math.round(v))) + u[1]; };
+  const sign = n => (n < 0 ? '\u2212' : '+') + short(Math.abs(n));
   function deltaText(id) {
     const v = meas.by[id].value, a = meas.round[id], o = meas.open[id], parts = [];
     if (a != null && v !== a) parts.push(`${sign(v - a)} last round`);
@@ -83,18 +86,18 @@
       return `<g class="fs ${cls} err" data-fail="${key}" tabindex="0" role="button"><title>${esc(f.label + ': ' + f.message)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
         <text class="ft" x="${x}" y="${y - h / 2 - 11}">${esc(title)}</text>${lines.slice(0, 4).map((l, i) => `<text class="fsub ferr" x="${x}" y="${y + h / 2 + 19 + i * 14}">${esc(l)}</text>`).join('')}</g>`;
     }
-    const tp = topic ? ` data-topic="${topic}" tabindex="0" role="button"` : '';
-    return `<g class="fs ${cls} ${on ? '' : 'ghost'}${topic ? ' clickable' : ''}"${tp}><title>${topic ? 'Click to see the data in this topic' : ''}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
+    const tp = topic ? (topic === 'flink' ? ' data-flink="1"' : '') + ` data-topic="${topic}" tabindex="0" role="button"` : '';
+    return `<g class="fs ${cls} ${on ? '' : 'ghost'}${topic ? ' clickable' : ''}"${tp}><title>${topic ? 'Click for details' : ''}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
       <text class="ft" x="${x}" y="${y - h / 2 - 11}">${esc(title)}</text><text class="fsub" x="${x}" y="${y + h / 2 + 19}">${esc(on ? sub : 'not in this setup')}</text></g>`;
   }
   /* Under a station: the measured total in a green chip with the change, or the note that the number drawn there is calculated here. */
   function mark(key, hh) {
     const id = STN[key], [x, y] = P[key], m = meas.by[id], y0 = y + hh;
     if (m && m.measured) {
-      const txt = plural(m.value, NOUN[id]), w = txt.length * 8 + 40, tip = id === 'pg' ? 'Counted in the table' : `Counted in topic ${m.topic}: one event per change, not one per customer`;
-      return `<g class="meas"><title>${esc(tip + (meas.at ? ', read at ' + new Date(meas.at).toLocaleTimeString() : ''))}</title>
-        <rect class="mchip" x="${x - w / 2}" y="${y0 + 29}" width="${w}" height="22" rx="11"/><circle class="mdot" cx="${x - w / 2 + 13}" cy="${y0 + 40}" r="4"/>
-        <text class="mnum" x="${x + 6}" y="${y0 + 44.5}">${esc(txt)}</text><text class="mdelta" x="${x}" y="${y0 + 67}">${esc(deltaText(id))}</text></g>`;
+      const txt = `${short(m.value)} ${NOUN[id]}${m.value === 1 ? '' : 's'}`, w = txt.length * 6.6 + 34, tip = id === 'pg' ? 'Counted in the table' : `Counted in topic ${m.topic}: one event per change, not one per customer`;
+      return `<g class="meas"><title>${esc(plural(m.value, NOUN[id]) + '. ' + tip + (meas.at ? ', read at ' + new Date(meas.at).toLocaleTimeString() : ''))}</title>
+        <rect class="mchip" x="${x - w / 2}" y="${y0 + 30}" width="${w}" height="20" rx="10"/><circle class="mdot" cx="${x - w / 2 + 12}" cy="${y0 + 40}" r="3.2"/>
+        <text class="mnum" x="${x + 5}" y="${y0 + 44}">${esc(txt)}</text><text class="mdelta" x="${x}" y="${y0 + 67}">${esc(deltaText(id))}</text></g>`;
     }
     const why = m && m.reason ? m.reason : meas.error ? 'The numbers could not be read: ' + meas.error : 'Reading the numbers';
     return `<g class="meas"><title>${esc(why)}</title><text class="mcalc" x="${x}" y="${y0 + 42}">${m || meas.error ? 'calculated here' : 'reading \u2026'}</text></g>`;
@@ -118,7 +121,7 @@
         <text class="ft" x="566" y="18">Schema Registry</text><text class="fsub" x="604" y="373" style="text-anchor:end">${avro ? 'checks the shape of every message' : 'the wall for Avro, not used for JSON here'}</text></g>
       ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26, null, 'bronze_customers')}
       ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2', 'direct_customers')}
-      ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22)}
+      ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22, null, 'flink')}
       ${box('bin good', P.ok, 176, 112, 'Curated, compliant', 'rows that pass every rule', true, 20, null, 'silver_customers')}
       ${box('bin gold', P.gold, 150, 112, 'Gold', 'one row per source', true, 20, null, 'gold_quality')}
       <text class="fsub fgl" x="1201" y="68">aggregate</text>
@@ -145,7 +148,7 @@
     counters();
   }
   function counters() {
-    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v ? v.toLocaleString('en-US') : ''; };
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v ? short(v) : ''; };
     const real = id => meas.by[id] && meas.by[id].measured;       // a measured station shows its real number below the box instead
     set('fcOk', totals.ok); set('fcGold', totals.gold); set('fcBad', totals.bad); set('fcPg', real('pg') ? 0 : totals.pg); set('fcK1', real('cdc') ? 0 : totals.k1); set('fcK2', real('direct') ? 0 : totals.k2);
     const chips = Object.keys(RULE).map(k => `<span class="pill pill-rule r-${k}">${RULE[k][0]} <b>${totals.rules[k] || 0}</b></span>`).join('');
@@ -305,8 +308,77 @@
     loadTopic(key, true);
     topicTimer = setInterval(() => { if ($('dlg').hidden) { clearInterval(topicTimer); topicOpen = null; } else loadTopic(key, true); }, 3000);
   }
-  stage.addEventListener('click', e => { const t = e.target.closest('[data-topic]'); if (t) openTopic(t.dataset.topic); });
-  stage.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-topic]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTopic(t.dataset.topic); } });
+
+  /* ---- click Flink SQL: what each statement does, per output topic ---- */
+  const FLINK = [
+    {topic: 'insurance.silver.customers', title: 'Curated customers', rules: ['missingmail', 'wrongmail', 'missingmarital', 'outofrangeage'],
+     logic: 'One statement per source (PostgreSQL change stream, direct topic). It reads the raw customer, drops name and e-mail (only <code>has_email</code>, <code>email_domain</code> and <code>age</code> stay) and checks the four rules itself, independent of the generator. The result is compared with the flag the generator wrote (<code>governance_match</code>). An update replaces the row with the same key.',
+     sql: `INSERT INTO \`insurance.silver.customers\`
+SELECT '<source>', cust_id,
+       email IS NOT NULL AS has_email,
+       SUBSTRING(email FROM POSITION('@' IN email) + 1) AS email_domain,
+       marital, dob, age, income, gov_gen, gov_calc,
+       gov_calc = COALESCE(gov_gen, '') AS governance_match,
+       gov_calc = ''                   AS is_compliant,
+       change_type, ts
+FROM (SELECT *, CONCAT_WS(',',
+        CASE WHEN email IS NULL THEN 'missingmail'
+             WHEN NOT REGEXP(email, '^[^@ ]+@[^@ ]+\\.[^@ ]+$') THEN 'wrongmail' END,
+        CASE WHEN marital IS NULL THEN 'missingmarital' END,
+        CASE WHEN age NOT BETWEEN 18 AND 90 THEN 'outofrangeage' END) AS gov_calc
+      FROM (SELECT *, TIMESTAMPDIFF(YEAR, dob, CURRENT_DATE) AS age FROM events))`},
+    {topic: 'insurance.silver.violations', title: 'Violations', rules: ['missingmail', 'wrongmail', 'missingmarital', 'outofrangeage'],
+     logic: 'Reads the same change events and writes <b>one row per broken rule</b>, so a customer with two problems gives two rows. Append only: it is the audit trail of what was wrong and when.',
+     sql: `INSERT INTO \`insurance.silver.violations\`
+SELECT 'customer', '<source>', cust_id, rule, detail, ts FROM (
+  SELECT cust_id, ts, 'missingmail' AS rule, 'e-mail is missing' AS detail
+    FROM changes WHERE email IS NULL
+  UNION ALL
+  SELECT cust_id, ts, 'wrongmail', 'e-mail without valid domain' FROM changes
+    WHERE email IS NOT NULL AND NOT REGEXP(email, '^[^@ ]+@[^@ ]+\\.[^@ ]+$')
+  UNION ALL
+  SELECT cust_id, ts, 'missingmarital', 'marital status is missing' FROM changes
+    WHERE marital IS NULL
+  UNION ALL
+  SELECT cust_id, ts, 'outofrangeage', CONCAT('age ', ..., ' outside 18..90') FROM changes
+    WHERE TIMESTAMPDIFF(YEAR, dob, CURRENT_DATE) NOT BETWEEN 18 AND 90)`},
+    {topic: 'insurance.silver.policies_enriched', title: 'Policies with their customer (the join)', rules: [],
+     logic: 'Turns the Debezium events (before / after / op) into a changelog with <code>FROM_CHANGELOG</code>, converts the day numbers to dates, then <b>left joins</b> the latest customer row. A policy without a customer is kept and flagged as orphan.',
+     sql: `INSERT INTO \`insurance.silver.policies_enriched\`
+WITH policies AS (
+  SELECT * FROM FROM_CHANGELOG(input => TABLE changes, op => DESCRIPTOR(event_kind)))
+SELECT p.contract_id, p.cust_id, p.policy_type, p.policy_status,
+       p.premium_amount, p.coverage_amount, p.claim_count,
+       p.policy_start_date, p.policy_end_date,
+       c.age, c.is_compliant, c.cust_id IS NULL AS orphan, p.change_type, p.ts
+FROM policies AS p
+LEFT JOIN (SELECT * FROM \`insurance.silver.customers\`
+           WHERE source_system = 'postgres') AS c
+       ON p.cust_id = c.cust_id`},
+    {topic: 'insurance.gold.quality_by_source', title: 'Gold: quality by source', rules: [],
+     logic: 'A running <code>GROUP BY source_system</code> over the curated customers. Every change moves the counters, so the topic gets an updated row (an upsert, key = source). This is what a dashboard reads.',
+     sql: `INSERT INTO \`insurance.gold.quality_by_source\`
+SELECT source_system, COUNT(*) AS customers,
+       SUM(CASE WHEN is_compliant THEN 1 ELSE 0 END) AS compliant,
+       SUM(CASE WHEN governance_computed LIKE '%missingmail%' THEN 1 ELSE 0 END) AS missing_email,
+       SUM(CASE WHEN governance_computed LIKE '%wrongmail%' THEN 1 ELSE 0 END) AS malformed_email,
+       SUM(CASE WHEN governance_computed LIKE '%missingmarital%' THEN 1 ELSE 0 END) AS missing_marital,
+       SUM(CASE WHEN governance_computed LIKE '%outofrangeage%' THEN 1 ELSE 0 END) AS out_of_range_age,
+       SUM(CASE WHEN governance_match THEN 0 ELSE 1 END) AS flag_mismatch,
+       AVG(CAST(age AS DOUBLE)) AS avg_age
+FROM \`insurance.silver.customers\`
+GROUP BY source_system`},
+  ];
+  const RULETXT = {missingmail: 'E-mail is missing', wrongmail: 'E-mail has no valid domain (needs name@domain.tld)', missingmarital: 'Marital status is missing', outofrangeage: 'Age outside 18 to 90'};
+  function openFlink() {
+    if (typeof openDlg !== 'function') return;
+    const rules = '<div class="flink-rules">' + Object.keys(RULETXT).map(k => `<span class="pill pill-rule r-${k}">${esc(RULETXT[k])}</span>`).join('') + '</div>';
+    const body = `<p class="flink-lead">Flink SQL reads the raw topics and writes four result topics. The <b>four checks</b> (one colour each) run in the customer and violation statements; a row that passes all four is <b>compliant</b> and goes on to Gold.</p>${rules}` +
+      FLINK.map(f => `<section class="flink-st"><h4>${esc(f.title)} <code>${esc(f.topic)}</code></h4><p>${f.logic}</p><details><summary>Show the SQL</summary><pre class="code">${esc(f.sql)}</pre></details></section>`).join('');
+    openDlg({title: 'Flink SQL: what happens to a row', sub: 'The statements per output topic, in words and in SQL', size: 'xl', body});
+  }
+  stage.addEventListener('click', e => { const t = e.target.closest('[data-topic]'); if (t) (t.dataset.topic === 'flink' ? openFlink() : openTopic(t.dataset.topic)); });
+  stage.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-topic]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.dataset.topic === 'flink' ? openFlink() : openTopic(t.dataset.topic); } });
 
   const Flow = window.Flow = {
     /* r: the answer of POST /api/stream/run with `sample`; sinks: the targets of the round */
