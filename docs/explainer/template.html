@@ -189,6 +189,11 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
 #svg path.ar{fill:none}#svg circle.dot{stroke:none}
 #detail{border:1px solid var(--border);border-left:4px solid var(--p60);border-radius:var(--r-md);padding:16px 20px;margin:14px 0 6px;background:var(--surface);min-height:96px}
 #detail h4{margin:0 0 6px;font:600 17px var(--font-h)}#detail p{margin:0;color:var(--text2)}
+.detail{border:1px solid var(--border);border-left:4px solid var(--p60);border-radius:var(--r-md);padding:16px 20px;margin:14px 0 6px;background:var(--surface);min-height:96px}.detail h4{margin:0 0 6px;font:600 17px var(--font-h)}.detail p{margin:0;color:var(--text2)}
+#asvg{width:100%;min-width:900px;height:auto;display:block}#asvg .t1{font:600 12.5px var(--font);fill:var(--text)}#asvg .t2{font:11.5px var(--font);fill:var(--text2)}#asvg .lt{font:700 12px var(--font);letter-spacing:.1em}#asvg .cl{font:700 11px var(--font);letter-spacing:.08em;fill:var(--text3)}#asvg .bd{font:700 10.5px var(--font);fill:var(--badge-fg);text-anchor:middle}#asvg .bg{fill:var(--p60)}
+#asvg .ctr{fill:var(--surface2);stroke:var(--border-strong);stroke-opacity:.5;stroke-dasharray:6 5}
+#asvg .nd{cursor:pointer;outline:none}#asvg .nd .box{fill:var(--f);stroke:var(--c);stroke-width:1.2;stroke-opacity:.6;transition:.15s}#asvg .nd .acc{fill:var(--c);opacity:.85}#asvg .nd:hover .box,#asvg .nd:focus-visible .box{stroke-width:2;stroke-opacity:1}#asvg .nd.sel .box{stroke:var(--p60);stroke-width:2.5;stroke-opacity:1}#asvg .nd.dash .box{stroke-dasharray:5 4}
+#asvg path.ar{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.9}#asvg circle.dot{stroke:none}
 .legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13.5px;color:var(--text2);padding:10px 16px;border-top:1px solid var(--border)}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;border:2px solid;margin-right:6px;vertical-align:-1px}
 
@@ -314,6 +319,66 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
   </ol>
 </section>
 
+
+
+<!-- =============================== ARCH =============================== -->
+<section class="page" id="arch" data-title="Architecture, left to right" data-group="Data flow" data-wide="1">
+  <h1>Architecture, left to right</h1>
+  <p class="lede">What each component is, whether it is a pod, and how they connect. Read from the left: data starts in a source, travels through Connect into Kafka, is calculated by Flink, and goes back into Kafka. Click any box.</p>
+
+  <figure id="figA"><div class="fh"><span>Figure 2. Components and how data moves through them</span><span class="row"><button class="btn sec" id="bAnimA">Pause arrows</button><button class="btn sec" id="bFullA">Full screen</button></span></div>
+    <div class="fb">{{ARCH}}</div>
+    <div class="legend"><span><i style="border-color:#6047ff;background:#f7f5ff"></i>controllers and generators</span><span><i style="border-color:#176ee8;background:#f3f8ff"></i>Connect and brokers</span><span><i style="border-color:#13a3ae;background:#effcfd"></i>Flink</span><span><i style="border-color:#c9772b;background:#fff7ef"></i>Schema Registry</span><span>big dashed frame = a cluster, boxes inside = pods, partitions or tasks</span></div></figure>
+  <div id="detailA" class="detail"><h4>Click any box in the picture</h4><p>Start with <b>Worker pod 0</b>, then a <b>task</b>, then <b>broker 0</b> and one of its <b>partitions</b>.</p></div>
+
+  <h2 id="read">How to read the picture <a class="a" href="#read">#</a></h2>
+  <ol>
+    <li><b>A generator writes a row</b> into PostgreSQL (arrow 1).</li>
+    <li><b>A Connect task</b> reads the database log and turns each change into an event (arrow 2). The task runs inside a <b>worker pod</b>.</li>
+    <li>The task <b>sends the event to the Kafka brokers</b> (arrow 3). The brokers store it in a <b>partition</b> of the topic. The <b>controllers</b> are not on this path.</li>
+    <li>A <b>Flink job</b> reads the topic (arrow 4), calculates, and writes the result back into <b>another topic</b> (arrow 5).</li>
+    <li>Everything is watched by <b>Control Center</b> and <b>Prometheus</b>.</li>
+  </ol>
+
+  <h2 id="what">Is it a pod? Is it a cluster? <a class="a" href="#what">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Thing</th><th>What it is</th><th>Pods</th><th>Kind</th><th>If one fails</th></tr>
+    <tr><td><b>KRaft controller</b></td><td>keeps the metadata of the Kafka cluster</td><td>3</td><td><span class="tag tg-p">cluster of pods</span></td><td>the other two keep a majority and carry on</td></tr>
+    <tr><td><b>Broker</b></td><td>stores the partitions on disk</td><td>3</td><td><span class="tag tg-p">cluster of pods</span></td><td>another broker holds a copy and becomes leader</td></tr>
+    <tr><td><b>Topic</b></td><td>a named list of events</td><td>none</td><td><span class="tag tg-n">logical</span></td><td>not a process, it lives on the brokers</td></tr>
+    <tr><td><b>Partition</b></td><td>one slice of a topic, stored 3 times</td><td>none</td><td><span class="tag tg-n">logical</span></td><td>one copy is the leader, the others follow</td></tr>
+    <tr><td><b>Connect worker</b></td><td>a Java process that runs tasks</td><td>2</td><td><span class="tag tg-p">cluster of pods</span></td><td>its tasks are moved to the other worker</td></tr>
+    <tr><td><b>Connector</b></td><td>the job description from a YAML file</td><td>none</td><td><span class="tag tg-n">configuration</span></td><td>stored in Kafka, survives restarts</td></tr>
+    <tr><td><b>Task</b></td><td>the part that really copies the data</td><td>none</td><td><span class="tag tg-n">thread inside a worker</span></td><td>restarted, or moved to another worker</td></tr>
+    <tr><td><b>Schema Registry</b></td><td>stores the agreed event formats</td><td>2</td><td><span class="tag tg-p">pods</span></td><td>the other answers; schemas live in a topic</td></tr>
+    <tr><td><b>Flink job</b></td><td>one running SQL statement</td><td>2 each</td><td><span class="tag tg-t">small cluster per job</span></td><td>restarts from the last checkpoint</td></tr>
+    <tr><td><b>CMF</b></td><td>starts and tracks the Flink jobs</td><td>1</td><td><span class="tag tg-n">pod</span></td><td>running jobs keep running</td></tr>
+  </table></div>
+
+  <h2 id="connectha">Connect: high availability and performance <a class="a" href="#connectha">#</a></h2>
+  <p>A connector is <b>not a pod</b>. The pods are the <b>workers</b>. Together they form a <b>Connect cluster</b>. When you add a connector, the cluster splits its job into <b>tasks</b> and spreads them over the workers.</p>
+  <div class="g2">
+    <div class="tile"><span class="tag tg-b">availability</span><h4>A worker dies, nothing is lost</h4><p>The remaining worker takes over the tasks of the lost one. Connect saved how far each task had read (offsets, in a Kafka topic), so it continues where it stopped.</p></div>
+    <div class="tile"><span class="tag tg-b">performance</span><h4>More tasks, more speed</h4><p>If a source can be split, <code>tasks.max</code> lets several tasks work in parallel. A Debezium database connector is the exception: it reads one log, so it always has one task.</p></div>
+  </div>
+  <p>Try it: <b>switch a worker off</b> and watch the tasks move.</p>
+  <figure><div class="fh"><span>Connect cluster with two workers</span><span class="row"><button class="btn sec" id="wKill0">Stop worker 0</button><button class="btn sec" id="wKill1">Stop worker 1</button><button class="btn sec" id="wBack">Start both</button></span></div><div class="fb"><div id="wDemo"></div></div></figure>
+
+  <h2 id="kafkabasics">Kafka: from topic to disk <a class="a" href="#kafkabasics">#</a></h2>
+  <p>From the outside you see a <b>topic</b>. Inside, it is cut into <b>partitions</b>, and each partition is stored on <b>three brokers</b>: one <b>leader</b> takes the writes, two <b>followers</b> copy it. In the picture above the leaders are the purple chips. The controllers know where they are. If a broker disappears, the controllers pick a new leader from the followers, which takes a second or two.</p>
+  <div class="tbl"><table>
+    <tr><th>Setting here</th><th>Meaning</th></tr>
+    <tr><td>3 brokers, replication factor 3</td><td>every partition exists three times, one copy per broker</td></tr>
+    <tr><td>min in-sync replicas 2</td><td>a write counts only when two copies have it, so losing one broker loses nothing</td></tr>
+    <tr><td>3 partitions per topic</td><td>up to three readers of one group work in parallel</td></tr>
+    <tr><td>retention 96 hours</td><td>events stay for four days, then they are removed</td></tr>
+  </table></div>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Where KRaft fits</p><p>The controllers are connected to the brokers by the dashed line. Brokers ask them for the map, and report to them. Producers and consumers never talk to the controllers: they get the map from a broker and then talk to the brokers directly.</p></div></div>
+  <div class="related"><b>Related content</b><br>
+    <a href="https://docs.confluent.io/platform/current/connect/index.html" target="_blank" rel="noopener">Kafka Connect</a>
+    <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
+    <a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a></div>
+</section>
 
 <!-- =============================== BLOCKS =============================== -->
 <section class="page" id="blocks" data-title="The building blocks, by example" data-group="Data flow">
@@ -1050,6 +1115,42 @@ const hashK=s=>[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%3;
 function pOne(){const k=PN[Math.floor(Math.random()*PN.length)],p=hashK(k);P[p]++;pl.unshift('<div>key <b>'+k+'</b> → partition <b>'+p+'</b> (offset '+(P[p]-1)+')</div>');pl=pl.slice(0,30);}
 function pDraw(){const m=Math.max(1,...P);$('#pBars').innerHTML=P.map((v,i)=>'<div class="b"><b>P'+i+'</b><div class="tr"><div class="bar" style="width:'+(v/m*100)+'%"></div></div><span>'+v+' events</span></div>').join('');$('#pLog').innerHTML=pl.join('')||'<div>no events yet</div>';}
 $('#pSend').onclick=()=>{pOne();pDraw();};$('#pBurst').onclick=()=>{for(let i=0;i<12;i++)pOne();pDraw();};$('#pReset').onclick=()=>{P=[0,0,0];pl=[];pDraw();};pDraw();
+
+
+/* ---------- architecture diagram ---------- */
+const DA={
+ gen:['Generators','The insurance app (a cron job) and the retail generator (a pod with a shell loop) insert fake rows into PostgreSQL. They know nothing about Kafka.'],
+ pg:['PostgreSQL','The demo source database. Every change is first written to its log (WAL). Debezium reads that log, so the application is not touched. One pod.'],
+ worker:['Connect worker pod','A Java process in one pod. Several workers form a <b>Connect cluster</b> and share the tasks. If a worker dies, the others take over its tasks and continue from the saved offsets. Plugins (Debezium, Datagen) are loaded into every worker.'],
+ task:['Task','The unit that really copies data. <b>It is not a pod</b>: it is a thread inside a worker. A connector is split into one or more tasks, and Connect decides which worker runs which task. A Debezium PostgreSQL connector always has exactly one.'],
+ spare:['Free capacity','Workers have room for more tasks. Adding a connector, or raising <code>tasks.max</code> on a splittable one, uses it. Add a third worker pod to grow further.'],
+ ctl:['KRaft controller','One of three pods that hold the cluster metadata and agree on it by voting (the Raft method). One is the active leader. They are <b>not in the data path</b>: they say who leads which partition and which brokers are alive.'],
+ broker:['Broker pod','A Kafka server. It stores partitions on its disk and serves producers and consumers. Three brokers: every partition has a copy on each.'],
+ part:['Partition','One slice of a topic. A purple chip is the <b>leader</b> copy: it takes writes and serves reads. A grey chip is a <b>follower</b> copy on another broker. Events with the same key always go to the same partition, so their order is kept. A partition is not a process, it is data on disk.'],
+ sr:['Schema Registry','Two pods. They store the agreed format (schema) of each topic in the Kafka topic <code>_schemas</code>. Producers and Flink register or read schemas here, so every reader understands every event.'],
+ c3:['Control Center','The Confluent web UI: topics, messages, connectors, Flink statements, consumer lag. It brings its own small Prometheus and Alertmanager.'],
+ cmf:['Confluent Manager for Apache Flink','A pod that receives your SQL files, and asks the Flink operator to start one small Flink cluster per statement. It does not process data itself.'],
+ fjob:['Flink job','One running SQL statement: a job manager pod that plans, and a task manager pod that calculates. It reads topics, keeps state (for example running totals), saves checkpoints every 60 seconds, and writes results into new topics.'],
+ prom:['Prometheus (OpenShift)','The cluster own monitoring. It scrapes the metrics port of every pod and evaluates the alert rules. Not part of Confluent Platform.']
+};
+$$('#asvg .nd').forEach(n=>{const f=()=>{$$('#asvg .nd').forEach(x=>x.classList.remove('sel'));n.classList.add('sel');const d=DA[n.dataset.k];if(d)$('#detailA').innerHTML='<h4>'+d[0]+'</h4><p>'+d[1]+'</p>';};n.onclick=f;n.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();f();}};});
+let pausedA=false;$('#bAnimA').onclick=()=>{pausedA=!pausedA;const s=$('#asvg');pausedA?s.pauseAnimations():s.unpauseAnimations();$('#bAnimA').textContent=pausedA?'Play arrows':'Pause arrows';};
+$('#bFullA').onclick=()=>{const f=$('#figA');document.fullscreenElement?document.exitFullscreen():(f.requestFullscreen&&f.requestFullscreen());};
+
+/* ---------- connect worker demo ---------- */
+const TK=['retail-postgres','insurance-postgres','datagen'];let W=[1,1];
+function wDraw(){
+  const alive=W.map((v,i)=>v?i:-1).filter(i=>i>=0);const own=TK.map((_,i)=>alive.length?alive[i%alive.length]:-1);
+  const slot=(i)=>own.slice(0,i).filter(o=>o===own[i]).length;
+  let h='<svg viewBox="0 0 800 220" style="width:100%;min-width:640px;display:block;font-family:Inter,sans-serif">';
+  [0,1].forEach(w=>{const x=40+w*390;
+    h+=`<rect x="${x}" y="14" width="340" height="190" rx="16" fill="${W[w]?'#f3f8ff':'#f1f1f4'}" stroke="${W[w]?'#176ee8':'#bebdc7'}" stroke-opacity=".7"/><text x="${x+16}" y="38" style="font:700 13px Inter;fill:${W[w]?'#0f55b8':'#838093'}">Worker pod ${w}${W[w]?'':' · STOPPED'}</text>`;
+    TK.forEach((t,i)=>{if(own[i]===w){const y=54+slot(i)*46;h+=`<rect x="${x+16}" y="${y}" width="308" height="36" rx="10" fill="#fff" stroke="#176ee8" stroke-opacity=".6"/><text x="${x+30}" y="${y+23}" style="font:600 12.5px Inter;fill:#131316">task: ${t}</text>`;}});
+  });
+  if(!alive.length)h+='<text x="400" y="118" text-anchor="middle" style="font:600 14px Inter;fill:#c43b42">No worker: no connector runs. Data waits safely in the source (the WAL keeps it).</text>';
+  h+='</svg>';$('#wDemo').innerHTML=h;
+}
+$('#wKill0').onclick=()=>{W[0]=0;wDraw();};$('#wKill1').onclick=()=>{W[1]=0;wDraw();};$('#wBack').onclick=()=>{W=[1,1];wDraw();};wDraw();
 
 /* keep sticky offsets equal to the real header height, keep the active sidebar entry visible */
 function fitHdr(){document.documentElement.style.setProperty('--hh',document.querySelector('.hdr').offsetHeight+'px');}

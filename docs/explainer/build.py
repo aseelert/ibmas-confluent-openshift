@@ -10,6 +10,7 @@ for k,f,m in [('FONT_INTER_400','Inter-Regular.woff2','font/woff2'),('FONT_INTER
   ('FONT_INTER_700','Inter-Bold.woff2','font/woff2'),('FONT_POPPINS_600','Poppins-SemiBold.woff2','font/woff2'),
   ('LOGO_LIGHT','logo-light.png','image/png'),('LOGO_DARK','logo-dark.png','image/png')]:
     t=t.replace('{{%s}}'%k,b64(f,m))
-t=t.replace('{{DIAGRAM}}',dia)
+import subprocess;subprocess.run([sys.executable,os.path.join(here,'arch.py')],check=True)
+t=t.replace('{{DIAGRAM}}',dia).replace('{{ARCH}}',open(os.path.join(here,'arch.svg')).read())
 open(os.path.join(here,'..','explainer.html'),'w').write(t)
 print('ok',len(t)//1024,'KB')
