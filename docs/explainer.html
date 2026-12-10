@@ -328,6 +328,7 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <li>In the cluster: <code>scripts/cfctl status</code> and <code>scripts/cfctl health</code> show that everything really runs.</li>
   </ol>
 
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/platform/current/overview.html" target="_blank" rel="noopener">Confluent Platform overview</a><a href="https://docs.confluent.io/operator/current/overview.html" target="_blank" rel="noopener">Confluent for Kubernetes</a><a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Flink on Platform</a></div>
 </section>
 
 
@@ -526,6 +527,7 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <dt><code>ts_ms</code></dt><dd>When it happened, in milliseconds since 1970.</dd>
   </dl>
 
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/kafka-connectors/debezium-postgres-source/current/overview.html" target="_blank" rel="noopener">Debezium PostgreSQL source connector</a><a href="https://docs.confluent.io/platform/current/schema-registry/index.html" target="_blank" rel="noopener">Schema Registry</a><a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Flink on Platform</a></div>
 </section>
 
 <section class="page" id="blocks" data-title="The building blocks, by example" data-group="Overview">
@@ -577,7 +579,7 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <tr><td><b>PostgreSQL</b></td><td>one pod with databases <code>retail</code> and <code>insurance</code></td><td>the tables, and the log of every change (the WAL)</td></tr>
   </table></div>
 
-  <h2 id="why">Why PostgreSQL first? <a class="a" href="#why">#</a></h2>
+  <h2 id="pg-why">Why PostgreSQL first? <a class="a" href="#pg-why">#</a></h2>
   <p>Real companies already have systems like this: the shop writes orders into its database. The goal is to get that data into Kafka <b>without changing the shop</b>. That is the job of Debezium on the next page.</p>
   <h2 id="wal">The database log <a class="a" href="#wal">#</a></h2>
   <p>Before a database changes a table it writes the change into a log, so it can recover after a crash (PostgreSQL calls it the WAL). Debezium reads this log. For that, the database is prepared once:</p>
@@ -703,10 +705,7 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
     <a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a></div>
   <h2 id="partition">Partitions and keys <a class="a" href="#partition">#</a></h2>
-  <p>Press <b>Send</b>. Each order goes to a partition chosen from its <b>key</b> (the customer). Orders of one customer always end in the same partition, so their order is never mixed up.</p>
-  <div class="row"><button class="btn" id="pSend">Send an order</button><button class="btn sec" id="pBurst">Send 12</button><button class="btn sec" id="pReset">Reset</button></div>
-  <div class="g2" style="margin-top:14px"><div class="bars" id="pBars"></div><figure style="margin:0"><div class="fh">Last events</div><div class="fb"><div class="log" id="pLog"></div></div></figure></div>
-
+  <p>A topic is cut into partitions. How an event finds its partition, why that matters and an interactive demo are on their own page: <a href="#/partitions">Partitions, keys and hashing</a>.</p>
 
   <h2 id="setup">In this setup <a class="a" href="#setup">#</a></h2>
   <div class="tbl"><table>
@@ -718,6 +717,60 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <tr><td>Topic names</td><td><code>domain.layer.entity</code>, for example <code>retail.bronze.orders</code></td></tr>
   </table></div>
   <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a><a href="https://docs.confluent.io/platform/current/installation/system-requirements.html#hardware" target="_blank" rel="noopener">Hardware requirements</a></div>
+</section>
+
+<section class="page" id="partitions" data-title="Partitions, keys and hashing" data-group="Components">
+  <h1>Partitions, keys and hashing</h1>
+  <div class="strip" data-part="kafka"></div>
+  <p class="lede">A topic is one list for the outside world, but inside it is cut into <b>partitions</b>. The partition is the unit that gives Kafka its <b>speed</b> (readers work in parallel) and its <b>order</b> (inside one partition nothing is ever shuffled).</p>
+
+  <h2 id="pwhy">Why partitions exist <a class="a" href="#pwhy">#</a></h2>
+  <div class="g2">
+    <div class="tile"><span class="tag tg-p">post office</span><h4>One counter or three</h4><p>A topic with one partition is a post office with <b>one counter</b>: one clerk can serve it, however many people queue. With three partitions there are <b>three counters</b>, and three clerks work at the same time.</p></div>
+    <div class="tile"><span class="tag tg-p">in numbers</span><h4>Parallel work, one place for order</h4><p>A group of readers shares the partitions: <b>at most one reader per partition</b>. Three partitions allow three Flink or Connect tasks at once. More readers than partitions: the extra ones are idle.</p></div>
+  </div>
+
+  <h2 id="hash">How an event finds its partition <a class="a" href="#hash">#</a></h2>
+  <ol>
+    <li>The event has a <b>key</b>, for example the customer id <code>Anna</code>.</li>
+    <li>The producer turns the key into a number with a <b>hash function</b>. The same key always gives the same number.</li>
+    <li>It divides by the number of partitions and keeps the <b>remainder</b>: <code>hash(key) mod 3</code> gives 0, 1 or 2. That is the partition.</li>
+  </ol>
+  <p>So <b>all events of one customer land in the same partition</b>, in the order they were sent. Events of different customers are spread over all partitions. An event <b>without a key</b> is simply spread over the partitions in turn, so it has no order guarantee between events.</p>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">The demo uses a simple hash</p><p>Real Kafka clients use a hash called murmur2. The idea is identical, only the numbers differ. In this demo the key is a customer name.</p></div></div>
+
+  <h2 id="pdemo">Try it <a class="a" href="#pdemo">#</a></h2>
+  <p>Press <b>Send</b>. The log shows the hash of the key and the remainder. Orders of one customer always end in the same partition.</p>
+  <div class="row"><button class="btn" id="pSend">Send an order</button><button class="btn sec" id="pBurst">Send 12</button><button class="btn sec" id="pReset">Reset</button></div>
+  <div class="g2" style="margin-top:14px"><div class="bars" id="pBars"></div><figure style="margin:0"><div class="fh">Last events</div><div class="fb"><div class="log" id="pLog"></div></div></figure></div>
+
+  <h2 id="rules">Rules to remember <a class="a" href="#rules">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Rule</th><th>Consequence</th></tr>
+    <tr><td><b>Order only holds inside one partition</b></td><td>choose the key so that events that must stay in order share it: customer id for customer events, order id for order events</td></tr>
+    <tr><td><b>Readers per group are limited by partitions</b></td><td>3 partitions: at most 3 parallel readers. Plan the number for the future load.</td></tr>
+    <tr><td><b>Adding partitions later changes the mapping</b></td><td><code>hash mod 3</code> becomes <code>hash mod 6</code>, so a key may move to another partition and the order of old and new events is no longer guaranteed. Removing partitions is not possible.</td></tr>
+    <tr><td><b>One very popular key makes a hot partition</b></td><td>all its events go to one broker. Choose a key that is spread evenly.</td></tr>
+    <tr><td><b>A partition is data on disk, not a process</b></td><td>it is copied to other brokers (replicas), see the next section</td></tr>
+  </table></div>
+
+  <h2 id="repl">Partition, copy and leader are different things <a class="a" href="#repl">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Word</th><th>Meaning</th><th>Here</th></tr>
+    <tr><td><b>Partition</b></td><td>one slice of a topic. Decided by the key.</td><td>3 per topic</td></tr>
+    <tr><td><b>Replica</b></td><td>one copy of a partition on one broker. Decided by the replication factor.</td><td>3 copies, one per broker</td></tr>
+    <tr><td><b>Leader</b></td><td>the replica that takes the writes and serves the reads. Chosen by the KRaft controller.</td><td>1 per partition, the other two are followers</td></tr>
+  </table></div>
+  <p>Hashing says <b>which partition</b>. The controllers say <b>which broker is its leader</b>. The two decisions are independent: the hash never changes, the leader can move when a broker fails. See the <a href="#/kraft">KRaft page</a> for the failover demo.</p>
+
+  <h2 id="howmany">How many partitions? <a class="a" href="#howmany">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Size</th><th>Typical choice</th><th>Why</th></tr>
+    <tr><td>Demo and small topics</td><td>3</td><td>one partition per broker, enough for 3 parallel readers. This is what the demo uses.</td></tr>
+    <tr><td>Normal business topics</td><td>6 to 12</td><td>room to add readers without changing the key mapping</td></tr>
+    <tr><td>Very high volume</td><td>dozens, rarely hundreds</td><td>each partition costs metadata, open files and recovery time. More is not free.</td></tr>
+  </table></div>
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a><a href="https://docs.confluent.io/kafka/design/producer-design.html" target="_blank" rel="noopener">Producer design</a></div>
 </section>
 
 <section class="page" id="kraft" data-title="KRaft controllers" data-group="Components">
@@ -749,7 +802,56 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <div class="fb"><div id="kraftDemo"></div></div></figure>
 
 
-  <h2 id="setup">In this setup <a class="a" href="#setup">#</a></h2>
+  <h2 id="why3">Why more than one, and why an odd number <a class="a" href="#why3">#</a></h2>
+  <p>The controllers hold the <b>only copy of the cluster’s map</b>. If there was one controller and it failed, nobody could create a topic, elect a new leader or notice that a broker had died. So there are several, and they keep <b>identical copies</b>.</p>
+  <p>Several copies need a rule for when they disagree. The rule is a <b>vote</b>: a change counts only when a <b>majority</b> of the controllers has written it down. A majority is more than half.</p>
+  <div class="tbl"><table>
+    <tr><th>Controllers</th><th>Majority needed</th><th>May fail</th><th>Comment</th></tr>
+    <tr><td>1</td><td>1</td><td><b>0</b></td><td>development only. One failure stops the cluster map.</td></tr>
+    <tr><td>2</td><td>2</td><td><b>0</b></td><td>worse than it looks: two machines to break, still no failure allowed. Never use.</td></tr>
+    <tr><td><b>3</b></td><td>2</td><td><b>1</b></td><td>the normal size. Also lets you restart one for an upgrade while the other two still vote. <b>This setup.</b></td></tr>
+    <tr><td>4</td><td>3</td><td>1</td><td>same tolerance as 3, one more machine. Pointless.</td></tr>
+    <tr><td><b>5</b></td><td>3</td><td><b>2</b></td><td>large and multi-site setups: one site may be down while another controller is in maintenance.</td></tr>
+  </table></div>
+  <p><b>Why odd?</b> With an even number a split in the middle (two against two) has no winner. With an odd number one side always has the majority, so there are never two “truths” (split brain).</p>
+  <div class="adm tip"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div class="bd"><p class="ti">The idea in one sentence</p><p>Three clerks keep the same register. A new entry is valid when two of them have written it. If one clerk is ill, the register still works. If two are ill, it stops, because nobody can prove what is true.</p></div></div>
+
+  <h2 id="kraft-who">Who talks to the controllers? <a class="a" href="#kraft-who">#</a></h2>
+  <p>Only the <b>brokers</b>. Nothing else in the system knows the controllers exist.</p>
+  <div class="tbl"><table>
+    <tr><th>Component</th><th>Talks to</th><th>Knows KRaft?</th></tr>
+    <tr><td><b>Broker</b></td><td>the controllers (map, leader decisions) and other brokers (copies)</td><td>yes</td></tr>
+    <tr><td><b>Schema Registry</b></td><td>brokers only: stores schemas in the topic <code>_schemas</code></td><td>no</td></tr>
+    <tr><td><b>Connect</b></td><td>brokers only: its config, offsets and status are topics too</td><td>no</td></tr>
+    <tr><td><b>Flink, applications</b></td><td>brokers, plus Schema Registry for the format</td><td>no</td></tr>
+    <tr><td><b>Control Center</b></td><td>brokers, Schema Registry, Connect, CMF</td><td>no</td></tr>
+  </table></div>
+  <p>So KRaft is not “distributed” to Connect or Schema Registry. Those scale on their own, and every one of them only needs the <b>broker address</b>.</p>
+
+  <h2 id="sizes">Small, medium and large production <a class="a" href="#sizes">#</a></h2>
+  <p>The controller count does not grow with the data. It grows with the <b>failures you must survive</b>. Pick a size to see the layout. Brokers, Schema Registry and Connect scale with load; controllers stay at 3 or 5.</p>
+  <div class="row" id="topoBtns"><button class="btn" data-t="small">Small: one cluster</button><button class="btn sec" data-t="medium">Medium: two data centers</button><button class="btn sec" data-t="large">Large: three sites</button></div>
+  <figure style="margin-top:14px"><div class="fh"><span id="topoTitle"></span></div><div class="fb"><div id="topoSvg"></div></div></figure>
+  <div id="topoTxt" class="detail"></div>
+
+  <h2 id="connectapps">How applications connect: bootstrap and balancers <a class="a" href="#connectapps">#</a></h2>
+  <p>Short answer: <b>no load balancer is needed in front of Kafka</b>, and you do not have to list every broker. The client does the balancing itself.</p>
+  <ol>
+    <li>The application gets a <b>bootstrap list</b>, for example <code>kafka:9071</code> or <code>b0:9092,b1:9092,b2:9092</code>. This is only the <b>first contact</b>.</li>
+    <li>It asks any broker for the <b>map</b>: all brokers and the leader of every partition.</li>
+    <li>It then connects <b>directly to the leader broker of each partition</b> it uses, and reconnects by itself when a leader moves.</li>
+  </ol>
+  <div class="tbl"><table>
+    <tr><th>Question</th><th>Answer</th></tr>
+    <tr><td>How many bootstrap addresses?</td><td>Two or three are enough, because any broker can give the map. More only helps when the first ones are down at the exact moment the client starts. A <b>single DNS name</b> that resolves to several brokers works too.</td></tr>
+    <tr><td>Can I put a normal load balancer in front?</td><td>For the <b>bootstrap step</b> yes. For the data no: the client must reach <b>each broker</b>, because each partition has a leader on a particular broker. A plain balancer that hides the brokers breaks this. Each broker needs its own reachable address.</td></tr>
+    <tr><td>Inside OpenShift</td><td>use the Service <code>kafka.confluent.svc.cluster.local:9071</code>. It spreads over the brokers, and the brokers announce their own pod names.</td></tr>
+    <tr><td>From outside OpenShift</td><td>Confluent for Kubernetes can expose the external listener with a <b>route, load balancer or node port</b>: one bootstrap address plus <b>one address per broker</b> (<code>externalAccess</code> in the Kafka resource). This setup has the external listener on 9092 with TLS and login.</td></tr>
+    <tr><td>Schema Registry, Connect, Control Center</td><td>these are plain <b>HTTPS</b>, so a normal route or load balancer works. Clients may also list several Schema Registry URLs.</td></tr>
+    <tr><td>Second data center</td><td>an application uses the bootstrap of <b>its own</b> cluster. To switch after a failure, change the bootstrap (DNS or configuration). Kafka does not switch clients between two separate clusters on its own. A stretched cluster over three sites needs no switch, clients just reconnect to the remaining brokers.</td></tr>
+  </table></div>
+
+  <h2 id="kraft-setup">In this setup <a class="a" href="#kraft-setup">#</a></h2>
   <div class="tbl"><table>
     <tr><th>Item</th><th>Value</th></tr>
     <tr><td>Pods</td><td>3 dedicated controllers, one per node. A majority of 2 must be alive.</td></tr>
@@ -776,7 +878,7 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
   <p>Schemas change over time. The registry checks every new version against the old ones. The setting here is the default, <b>BACKWARD</b>: readers with the new schema must still read old data. Pick a change:</p>
   <div class="row"><button class="btn sec sc" data-c="addd">Add a field with a default</button><button class="btn sec sc" data-c="addn">Add a field without default</button><button class="btn sec sc" data-c="rem">Remove a field</button><button class="btn sec sc" data-c="ren">Rename a field</button><button class="btn sec sc" data-c="typ">Change int to string</button></div>
   <div id="scRes" class="detail"><h4>Pick a change above</h4><p>The registry answers: accepted or rejected, and why.</p></div>
-  <h2 id="setup">In this setup <a class="a" href="#setup">#</a></h2>
+  <h2 id="sr-setup">In this setup <a class="a" href="#sr-setup">#</a></h2>
   <div class="tbl"><table>
     <tr><th>Item</th><th>Value</th></tr>
     <tr><td>Pods</td><td>2, one per node. Each has 0.2 CPU request, 1 GiB limit.</td></tr>
@@ -877,6 +979,7 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
   <h2 id="state">Why this needs state <a class="a" href="#state">#</a></h2>
   <p>To add one more order to Germany, Flink must <b>remember</b> the current count and sum, and hold the customers table for the join. This memory is Flink state, saved by checkpoints every 60 seconds. If the job restarts from nothing, it re-reads bronze (4 days are kept) and rebuilds the totals.</p>
 
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Flink on Platform</a></div>
 </section>
 
 <section class="page" id="c3" data-title="Control Center and monitoring" data-group="Components">
@@ -1120,7 +1223,7 @@ scripts/cfctl delete all --yes    <span class="c"># remove everything, namespace
   <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Edge or re-encrypt</p><p>With <b>edge</b> the router ends TLS and talks plain HTTP to the pod. With <b>re-encrypt</b> it opens a second TLS connection to the pod and trusts our CA, so traffic is encrypted all the way. Control Center uses re-encrypt because it already speaks TLS.</p></div></div>
   <div class="adm warn"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div><div class="bd"><p class="ti">Open routes</p><p>The CMF, Kafbat UI and insurance routes have no login. Put them behind OpenShift OAuth or remove the routes before sharing the cluster.</p></div></div>
 
-  <h2 id="flinkint">How Flink is connected <a class="a" href="#flinkint">#</a></h2>
+  <h2 id="integration-flinkint">How Flink is connected <a class="a" href="#integration-flinkint">#</a></h2>
   <div class="tiles">
     <div class="tile"><span class="tag tg-t">operator</span><h4>Flink operator</h4><p>Installed with Helm (chart pinned in <code>versions.env</code>). It creates and watches the Flink clusters.</p></div>
     <div class="tile"><span class="tag tg-t">control plane</span><h4>CMF</h4><p>Stores environments, catalogs, compute pools and statements, and asks the operator to run them.</p></div>
@@ -1181,13 +1284,16 @@ $('#bPrint').onclick=()=>print();
 const pages=$$('.page').map(p=>({id:p.id,title:p.dataset.title,group:p.dataset.group,wide:!!p.dataset.wide,el:p}));
 const order=pages.map(p=>p.id);
 let cur=null,spy=null;
+if('scrollRestoration' in history) history.scrollRestoration='manual';
+function toTop(){const d=document.documentElement;d.style.scrollBehavior='auto';window.scrollTo(0,0);d.scrollTop=0;document.body.scrollTop=0;
+  requestAnimationFrame(()=>{window.scrollTo(0,0);requestAnimationFrame(()=>{window.scrollTo(0,0);d.style.scrollBehavior='';});});}
 function go(id){
   if(!order.includes(id)) id='overview';
   cur=pages.find(p=>p.id===id);
   pages.forEach(p=>p.el.classList.toggle('on',p===cur));
   fillStrip();
   $('#shell').classList.toggle('wide',cur.wide);
-  $$('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.g===cur.group));$$('#tabs a').forEach(a=>{if(a.classList.contains('on'))a.scrollIntoView({block:'nearest',inline:'nearest'})});
+  $$('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.g===cur.group));{const a=document.querySelector('#tabs a.on'),tb=$('#tabs');if(a&&tb)tb.scrollLeft=Math.max(0,a.offsetLeft-40);}
   $('#sideTitle').textContent='Solution Guide';
   const grp=[...new Set(pages.map(p=>p.group))];
   $('#sideNav').innerHTML=grp.map(g=>'<div class="grp">'+g+'</div>'+pages.filter(p=>p.group===g).map(p=>
@@ -1196,10 +1302,10 @@ function go(id){
   const i=order.indexOf(id),pv=pages[i-1],nx=pages[i+1];
   $('#pager').innerHTML=(pv?'<a href="#/'+pv.id+'"><small>← Previous</small><b>'+pv.title+'</b></a>':'<span></span>')+(nx?'<a class="r" href="#/'+nx.id+'"><small>Next →</small><b>'+nx.title+'</b></a>':'');
   document.title=cur.title+' · Confluent on OpenShift';
-  buildToc(); window.scrollTo({top:0}); $('#side').classList.remove('open');
+  buildToc(); toTop(); $('#side').classList.remove('open');
 }
 function buildToc(){
-  const hs=$$('#'+cur.id+' h2, #'+cur.id+' h3');
+  const hs=$$('#'+cur.id+' h2, #'+cur.id+' h3');hs.forEach((h,i)=>{if(!h.id)h.id=cur.id+'-h'+i;});
   $('#toc').innerHTML='<div class="fb"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11a2 2 0 002-1.7l1.4-9a2 2 0 00-2-2.3H14z"/></svg> Give feedback about this guide</div><h6>On this page:</h6>'
     +hs.map(h=>'<a href="#'+h.id+'" data-h="'+h.id+'" class="'+(h.tagName==='H3'?'sub':'')+'">'+h.firstChild.textContent.trim()+'</a>').join('');
   if(spy) spy.disconnect();
@@ -1208,6 +1314,8 @@ function buildToc(){
 }
 function route(){const m=location.hash.match(/^#\/([a-z0-9-]+)/); go(m?m[1]:'overview');}
 addEventListener('hashchange',route);
+/* a click on any page link always starts at the top, also when the page is already open */
+document.addEventListener('click',e=>{const a=e.target.closest('a[href^="#/"]');if(a&&!a.dataset.s){const id=a.getAttribute('href').slice(2);if(cur&&id===cur.id)toTop();}});
 $$('#toc,#sideNav').forEach(t=>t.addEventListener('click',e=>{const a=e.target.closest('a[data-h]');if(a){e.preventDefault();document.getElementById(a.dataset.h).scrollIntoView({behavior:'smooth'});}}));
 document.addEventListener('click',e=>{const a=e.target.closest('h2 .a,h3 .a');if(a){e.preventDefault();a.parentElement.scrollIntoView({behavior:'smooth'});}});
 $('#burger').onclick=()=>$('#side').classList.toggle('open');
@@ -1451,8 +1559,8 @@ $('#kReset').onclick=()=>{kS.b=[1,1,1];kS.c=[1,1,1];drawKraft();};drawKraft();
 
 /* ---------- partition demo ---------- */
 const PN=['Anna','Ben','Chen','Dara','Eli','Fay'];let P=[0,0,0],pl=[];
-const hashK=s=>[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%3;
-function pOne(){const k=PN[Math.floor(Math.random()*PN.length)],p=hashK(k);P[p]++;pl.unshift('<div>key <b>'+k+'</b> → partition <b>'+p+'</b> (offset '+(P[p]-1)+')</div>');pl=pl.slice(0,30);}
+const hashH=s=>[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7);const hashK=s=>hashH(s)%3;
+function pOne(){const k=PN[Math.floor(Math.random()*PN.length)],p=hashK(k);P[p]++;pl.unshift('<div>key <b>'+k+'</b>: hash '+hashH(k)+' mod 3 = <b>'+p+'</b> → partition <b>'+p+'</b> (offset '+(P[p]-1)+')</div>');pl=pl.slice(0,30);}
 function pDraw(){const m=Math.max(1,...P);$('#pBars').innerHTML=P.map((v,i)=>'<div class="b"><b>P'+i+'</b><div class="tr"><div class="bar" style="width:'+(v/m*100)+'%"></div></div><span>'+v+' events</span></div>').join('');$('#pLog').innerHTML=pl.join('')||'<div>no events yet</div>';}
 $('#pSend').onclick=()=>{pOne();pDraw();};$('#pBurst').onclick=()=>{for(let i=0;i<12;i++)pOne();pDraw();};$('#pReset').onclick=()=>{P=[0,0,0];pl=[];pDraw();};pDraw();
 
@@ -1506,10 +1614,44 @@ const SC={addd:[1,'Accepted','A new field with a default value: new readers fill
  typ:[0,'Rejected','int and string are different types. Old events with a number cannot be read as text. Add a new field instead.']};
 $$('.sc').forEach(b=>b.onclick=()=>{const r=SC[b.dataset.c];$('#scRes').innerHTML='<h4><span class="tag '+(r[0]?'tg-g':'tg-o')+'">'+r[1]+'</span> '+b.textContent+'</h4><p>'+r[2]+'</p>';});
 
+
+/* ---------- topology demo ---------- */
+const TP={
+ small:{t:'Small production: one cluster, one site (this demo)',h:230,
+  dcs:[{n:'OpenShift cluster, 3 nodes or zones',x:240,w:400,c:3,b:3,s:2,k:2}],cl:{x:10,w:190},link:0,
+  txt:'<h4>Small: one cluster in one site</h4><p><b>3 controllers</b> on 3 nodes, <b>3 brokers</b>, 2 Schema Registry, 2 Connect workers. Each kind runs one pod per node, so a node failure takes away at most one of each. Survives <b>one node or one zone</b>. Does <b>not</b> survive the loss of the whole site: for that, a second site is needed (next size). This is what the demo runs, only with smaller pods.</p><p><b>Applications</b> connect with the bootstrap address of this one cluster.</p>'},
+ medium:{t:'Medium production: two data centers, two clusters, one linked to the other',h:230,
+  dcs:[{n:'Data center 1: primary cluster',x:215,w:365,c:3,b:6,s:2,k:3},{n:'Data center 2: standby cluster',x:625,w:365,c:3,b:6,s:2,k:2}],cl:{x:5,w:150},link:1,
+  txt:'<h4>Medium: two data centers, each with its own cluster</h4><p>Each data center has a <b>complete, independent cluster</b> with its own <b>3 controllers</b>. They never vote together. <b>Cluster Linking</b> copies chosen topics (and optionally consumer offsets) from data center 1 to data center 2 asynchronously. If data center 1 is lost, the copies are promoted and applications switch their bootstrap address to data center 2. Because the copy is asynchronous, the last few events may be missing (small RPO, not zero).</p><p>Why not one cluster over two sites? With <b>two</b> sites there is no safe majority: the site with more controllers would be a single point of failure, and with an equal split a link failure leaves nobody with a majority. That needs a <b>third site</b> (next size). Cluster Linking needs the enterprise licence.</p>'},
+ large:{t:'Large production: one cluster stretched over three sites',h:230,
+  dcs:[{n:'Site A',x:170,w:260,c:2,b:4,s:2,k:3},{n:'Site B',x:450,w:260,c:2,b:4,s:2,k:3},{n:'Site C: tie-breaker',x:730,w:260,c:1,b:2,s:1,k:0}],cl:{x:5,w:150},link:2,
+  txt:'<h4>Large: one cluster over three sites (Multi-Region)</h4><p><b>5 controllers</b> (2 + 2 + 1) in <b>one</b> cluster, brokers in all three sites, replicas spread so that each site holds a copy. Lose <b>any one whole site</b> and 3 of 5 controllers remain, so the vote still works, the surviving brokers elect new leaders, and <b>no data is lost</b> when replication is synchronous. Clients just reconnect to the remaining brokers, no address change.</p><p>The price: the sites need a <b>fast, reliable link</b>, because every write waits for the copies in other sites. Confluent calls this <b>Multi-Region Clusters</b> (enterprise licence) and sets a limit on the round-trip time <span class="tag tg-y">to confirm</span> the current figure in the docs. Very large customers combine both: a stretched cluster per region plus Cluster Linking between regions.</p>'}
+};
+function topo(sz){
+  const D=TP[sz];let h='<svg viewBox="0 0 '+(sz==='small'?680:1000)+' '+D.h+'" style="width:100%;font-family:Inter,sans-serif">';
+  const pill=(x,y,col,bg,txt)=>'<rect x="'+x+'" y="'+y+'" width="32" height="24" rx="7" fill="'+bg+'" stroke="'+col+'" stroke-width="1.5"/><text x="'+(x+16)+'" y="'+(y+16)+'" text-anchor="middle" style="font:600 11px Inter;fill:'+col+'">'+txt+'</text>';
+  const rows=[['KRaft','c','#6047ff','#f1eeff'],['Brokers','b','#176ee8','#eaf3ff'],['Schema R.','s','#c9772b','#fff3e6'],['Connect','k','#13a3ae','#e6fafb']];
+  D.dcs.forEach(d=>{
+    h+='<rect x="'+d.x+'" y="30" width="'+d.w+'" height="185" rx="14" fill="none" stroke="#9a98a8" stroke-width="1.5" stroke-dasharray="6 5"/><text x="'+(d.x+14)+'" y="52" style="font:600 13px Inter;fill:#322f45">'+d.n+'</text>';
+    rows.forEach((r,i)=>{const y=70+i*34;h+='<text x="'+(d.x+14)+'" y="'+(y+16)+'" style="font:12px Inter;fill:#5d5a70">'+r[0]+'</text>';
+      for(let j=0;j<d[r[1]];j++)h+=pill(d.x+96+j*38,y,r[2],r[3],r[1]==='c'?'C'+(j+1):r[1]==='b'?'B'+(j+1):r[1]==='s'?'SR':'W'+(j+1));});
+    h+='<text x="'+(d.x+14)+'" y="207" style="font:11.5px Inter;fill:#7a7890">'+d.c+' controller'+(d.c>1?'s':'')+', '+d.b+' brokers</text>';
+  });
+  const c=D.cl;
+  h+='<rect x="'+c.x+'" y="95" width="'+c.w+'" height="70" rx="12" fill="#fff" stroke="#6047ff" stroke-width="1.5"/><text x="'+(c.x+c.w/2)+'" y="123" text-anchor="middle" style="font:600 13px Inter;fill:#322f45">Applications</text><text x="'+(c.x+c.w/2)+'" y="143" text-anchor="middle" style="font:11.5px Inter;fill:#7a7890">bootstrap list</text>';
+  const d0=D.dcs[0];h+='<path d="M'+(c.x+c.w)+' 130 L'+d0.x+' 130" stroke="#6047ff" stroke-width="2" fill="none" marker-end="url(#ta)"/>';
+  if(D.link===1)h+='<path d="M'+(d0.x+d0.w)+' 130 L'+D.dcs[1].x+' 130" stroke="#1f9d6b" stroke-width="2.5" stroke-dasharray="7 5" fill="none" marker-end="url(#tg)"/><text x="'+(d0.x+d0.w+22)+'" y="118" text-anchor="middle" style="font:600 11px Inter;fill:#1f9d6b">Cluster</text><text x="'+(d0.x+d0.w+22)+'" y="132" text-anchor="middle" style="font:600 11px Inter;fill:#1f9d6b">Linking</text>';
+  if(D.link===2)h+='<text x="500" y="20" text-anchor="middle" style="font:600 12px Inter;fill:#1f9d6b">one cluster, 5 KRaft voters: 2 + 2 + 1. Lose any one site and 3 of 5 still vote.</text>';
+  h+='<defs><marker id="ta" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9z" fill="#6047ff"/></marker><marker id="tg" markerWidth="9" markerHeight="9" refX="7" refY="4.5" orient="auto"><path d="M0 0L9 4.5L0 9z" fill="#1f9d6b"/></marker></defs></svg>';
+  $('#topoSvg').innerHTML=h;$('#topoTitle').textContent=D.t;$('#topoTxt').innerHTML=D.txt;
+  $$('#topoBtns .btn').forEach(b=>b.classList.toggle('sec',b.dataset.t!==sz));
+}
+$$('#topoBtns .btn').forEach(b=>b.onclick=()=>topo(b.dataset.t));topo('small');
+
 /* keep sticky offsets equal to the real header height, keep the active sidebar entry visible */
 function fitHdr(){document.documentElement.style.setProperty('--hh',document.querySelector('.hdr').offsetHeight+'px');}
 fitHdr();addEventListener('resize',fitHdr);if(document.fonts)document.fonts.ready.then(fitHdr);
-const _go=go;go=function(id){_go(id);fitHdr();const a=document.querySelector('#sideNav>a.on');if(a)a.scrollIntoView({block:'center'});};
+const _go=go;go=function(id){_go(id);fitHdr();toTop();const a=document.querySelector('#sideNav>a.on'),sd=document.querySelector('#side');if(a&&sd)sd.scrollTop=Math.max(0,a.offsetTop-sd.clientHeight/3);toTop();};
 route();
 </script>
 </body>
