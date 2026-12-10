@@ -205,6 +205,7 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
 .pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff;text-align:center}
 .p-small{background:var(--g60)}.p-medium{background:#b28300}.p-large{background:var(--r60)}
 .bars .b{display:grid;grid-template-columns:36px 1fr 150px;gap:12px;align-items:center;margin:10px 0;font-size:14px}
+.bars .b.sz{grid-template-columns:78px 1fr 90px}.bars .b.sz .pill{width:auto}
 .bars .tr{height:14px;border-radius:7px;background:var(--surface2);border:1px solid var(--border);overflow:hidden}
 .bars .bar{height:100%;background:var(--p60);transition:width .45s}
 .log{max-height:240px;overflow:auto;font:12.5px/1.5 var(--mono)}.log div{padding:4px 0;border-bottom:1px solid var(--border)}.log b{color:var(--link)}
@@ -313,6 +314,74 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
   </ol>
 </section>
 
+
+<!-- =============================== BLOCKS =============================== -->
+<section class="page" id="blocks" data-title="The building blocks, by example" data-group="Data flow">
+  <h1>The building blocks, explained with one example</h1>
+  <p class="lede">Think of a <b>post office</b>. Letters arrive, are sorted into boxes, and several clerks work in parallel. Each part of Confluent Platform has a counterpart in that office. Below the table are two small demos: a broker and controller failure, and a partition sorter.</p>
+
+  <div class="tbl"><table>
+    <tr><th>Post office</th><th>In Confluent Platform</th><th>One sentence</th></tr>
+    <tr><td>Letter</td><td><b>Event</b> (message)</td><td>One thing that happened: “order 17, 450 euro”.</td></tr>
+    <tr><td>Pigeonhole box with a label</td><td><b>Topic</b></td><td>A named, append-only list of events. New ones go on the end; old ones are not changed.</td></tr>
+    <tr><td>Section of that box</td><td><b>Partition</b></td><td>A topic is cut into parts so several clerks can read at once. Events with the same key always land in the same part, so their order is kept.</td></tr>
+    <tr><td>Clerk who stores the letters</td><td><b>Broker</b></td><td>A server that stores partitions on disk and serves readers and writers.</td></tr>
+    <tr><td>Photocopy in two other offices</td><td><b>Replica</b></td><td>Every partition exists three times, on three brokers. If one office burns down nothing is lost.</td></tr>
+    <tr><td>The manager with the master plan</td><td><b>KRaft controller</b></td><td>Knows which box lives where and who is the leader of each. Not a clerk, not a post box.</td></tr>
+    <tr><td>Standard form of a letter</td><td><b>Schema</b> (Schema Registry)</td><td>The agreed fields, so a reader can understand a letter written by someone else.</td></tr>
+    <tr><td>Delivery van</td><td><b>Kafka Connect</b></td><td>Brings letters from outside (a database) into the boxes, or takes them out.</td></tr>
+    <tr><td>Analyst at a desk</td><td><b>Flink</b></td><td>Reads the boxes continuously, counts and joins, and writes results into new boxes.</td></tr>
+    <tr><td>Wall display in the lobby</td><td><b>Control Center</b></td><td>Shows what is where and whether everything is healthy.</td></tr>
+  </table></div>
+
+  <h2 id="kraft">KRaft: the controller, in simple terms <a class="a" href="#kraft">#</a></h2>
+  <p>A common guess is that the controller is a <i>load balancer</i> or <i>proxy</i> in front of Kafka. It is not: <b>your data never passes through it</b>. Producers talk straight to the brokers. The controller is the <b>map and the referee</b>: it keeps the list of what exists and decides who is in charge of what.</p>
+  <div class="g2">
+    <div class="tile"><span class="tag tg-p">what it is</span><h4>The cluster’s memory of itself</h4><p>A small group of three servers that agree on facts with the Raft voting method. One of them is the <b>leader</b> and the other two keep an identical copy.</p></div>
+    <div class="tile"><span class="tag tg-p">what it is not</span><h4>Not in the data path</h4><p>It does not store your events, does not forward them and does not balance traffic. Clients learn the map from it once and then talk to brokers directly.</p></div>
+  </div>
+  <h3>What is metadata, if it is not the topics’ content?</h3>
+  <p>Metadata is data <b>about</b> the data. Not the letters, but the facts that make the post office work:</p>
+  <div class="tbl"><table>
+    <tr><th>Metadata</th><th>Example in this system</th></tr>
+    <tr><td>Which topics exist and how many partitions</td><td><code>retail.bronze.orders</code>: 3 partitions</td></tr>
+    <tr><td>Where each copy lives</td><td>partition 0 on broker 0, 1 and 2</td></tr>
+    <tr><td>Who is the leader of each partition</td><td>broker 1 is the leader of partition 0</td></tr>
+    <tr><td>Which brokers are alive</td><td>broker 0, 1, 2 registered</td></tr>
+    <tr><td>Topic settings</td><td>retention 96 hours, min in-sync replicas 2</td></tr>
+    <tr><td>Access rules (ACLs) and quotas</td><td>user <code>connect</code> may write to bronze topics</td></tr>
+  </table></div>
+  <p>Before KRaft this lived in a separate system called ZooKeeper. Since Confluent Platform 8.0 Kafka keeps it in <b>its own internal topic</b>, <code>__cluster_metadata</code>, managed by the controllers. That is why this system has no ZooKeeper.</p>
+
+  <h3>Try it: kill a broker and a controller</h3>
+  <p>Click a broker or a controller to switch it off. Partition leaders move, and the cluster keeps working as long as most of the voters are alive.</p>
+  <figure><div class="fh"><span>A topic with 3 partitions, each copied 3 times</span><span class="row"><button class="btn sec" id="kReset">Bring everything back</button><span id="kState" class="tag tg-g">healthy</span></span></div>
+    <div class="fb"><div id="kraftDemo"></div></div></figure>
+
+  <h2 id="partition">Partitions and keys <a class="a" href="#partition">#</a></h2>
+  <p>Press <b>Send</b>. Each order goes to a partition chosen from its <b>key</b> (the customer). Orders of one customer always end in the same partition, so their order is never mixed up.</p>
+  <div class="row"><button class="btn" id="pSend">Send an order</button><button class="btn sec" id="pBurst">Send 12</button><button class="btn sec" id="pReset">Reset</button></div>
+  <div class="g2" style="margin-top:14px"><div class="bars" id="pBars"></div><figure style="margin:0"><div class="fh">Last events</div><div class="fb"><div class="log" id="pLog"></div></div></figure></div>
+
+  <h2 id="roles">The others in one example <a class="a" href="#roles">#</a></h2>
+  <p>One order, <b>“order 17, customer Anna, 450 euro”</b>, passes through every part:</p>
+  <ol>
+    <li><b>PostgreSQL</b> stores the row. This is the shop’s own database.</li>
+    <li><b>Debezium</b> (a Connect connector) notices the new row in the database log and makes an event from it.</li>
+    <li>The <b>Connect worker</b> sends the event to a <b>broker</b>, into the topic <code>retail.bronze.orders</code>.</li>
+    <li><b>Schema Registry</b> checked that the event fits the agreed form, so every reader understands it.</li>
+    <li>The <b>controllers</b> were not involved in this step. They only decided earlier where the topic lives.</li>
+    <li><b>Flink</b> reads the event, adds <code>order_size = MEDIUM</code> and writes it into <code>retail.silver.orders_flat</code>.</li>
+    <li>A second Flink job adds 450 to the total of Anna’s country in <code>retail.gold.sales_by_country</code>.</li>
+    <li><b>Control Center</b> and <b>Kafbat UI</b> show the topics and the message. <b>Prometheus</b> counts messages and raises an alert if a broker disappears.</li>
+  </ol>
+  <div class="adm tip"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div class="bd"><p class="ti">Remember it like this</p><p>Brokers <b>hold</b> the data, controllers <b>know where it is</b>, Connect <b>moves</b> it, Flink <b>calculates</b> with it, Schema Registry <b>defines</b> it, Control Center <b>shows</b> it.</p></div></div>
+  <div class="related"><b>Related content</b><br>
+    <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
+    <a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a>
+    <a href="https://docs.confluent.io/platform/current/schema-registry/index.html" target="_blank" rel="noopener">Schema Registry</a></div>
+</section>
+
 <!-- =============================== CONNECT =============================== -->
 <section class="page" id="connect" data-title="Kafka Connect and CDC" data-group="Data flow">
   <h1>Kafka Connect and Change Data Capture</h1>
@@ -402,6 +471,17 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
   </div>
   <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">What happened</p><p id="explain">This is a small simulation of the real pipeline. On the cluster a change travels from PostgreSQL to the silver topic in about a second.</p></div></div>
 
+
+  <h2 id="live">What the numbers do <a class="a" href="#live">#</a></h2>
+  <p>The same clicks, as charts. Left: what is in the <b>database</b> right now. Right: what Flink has <b>written to silver</b> so far. Watch the difference after a delete.</p>
+  <div class="g2">
+    <figure style="margin:0"><div class="fh"><span>PostgreSQL: total order value per size</span><span id="kDb" class="tag tg-n">0 rows</span></div><div class="fb"><div class="bars" id="chDb"></div></div></figure>
+    <figure style="margin:0"><div class="fh"><span>Silver topic: messages per size</span><span id="kSi" class="tag tg-n">0 messages</span></div><div class="fb"><div class="bars" id="chSi"></div></div></figure>
+  </div>
+  <figure><div class="fh"><span>Messages on the bronze topic over time (one bar per click)</span><span class="tag tg-n" id="kBr">0 events</span></div><div class="fb"><div id="chTime" style="display:flex;align-items:flex-end;gap:6px;height:110px;padding:6px 10px"></div></div>
+    <div class="legend"><span><i style="border-color:#107f49;background:#dbfaeb"></i>c = insert</span><span><i style="border-color:#b28300;background:#f9f0d7"></i>u = update</span><span><i style="border-color:#c43b42;background:#ffecee"></i>d = delete</span></div></figure>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Why the two charts differ</p><p>The database always shows the <b>current</b> state: a deleted order is gone. The silver topic is a <b>log of what happened</b>: it keeps the insert, adds a line for each update, and never removes anything. That is why a delete lowers the left chart and leaves the right one unchanged. Downstream jobs that need the current state, such as the gold totals, use the key to keep only the newest value.</p></div></div>
+
   <h2 id="envelope">How to read the Debezium event <a class="a" href="#envelope">#</a></h2>
   <dl class="def">
     <dt><code>op</code></dt><dd><code>c</code> created · <code>u</code> updated · <code>d</code> deleted · <code>r</code> read (the first snapshot)</dd>
@@ -416,6 +496,25 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
 <section class="page" id="flink" data-title="Flink SQL transforms" data-group="Data flow">
   <h1>How Flink SQL changes values</h1>
   <p class="lede">It is normal SQL with one big difference: the query <b>never finishes</b>. It sits on a topic and processes every new event as it arrives. The statements are sent to Confluent Manager for Apache Flink (CMF), which runs each one as a small Flink cluster on OpenShift.</p>
+
+
+  <h2 id="primer">Flink in plain words <a class="a" href="#primer">#</a></h2>
+  <p>Imagine a spreadsheet that <b>updates itself</b> while you watch. Every time a new row arrives, the formulas run for that row only, and the result appears in another sheet. That is what Flink SQL does with a Kafka topic.</p>
+  <div class="tiles">
+    <div class="tile"><span class="tag tg-n">normal SQL</span><h4>Ask once, get one answer</h4><p>You run <code>SELECT SUM(amount)</code>. The database reads the table, gives you <b>one number</b> and the query is over. Run it again in an hour to see the change.</p></div>
+    <div class="tile"><span class="tag tg-t">Flink SQL</span><h4>Ask once, get answers forever</h4><p>You start the query once. It <b>never ends</b>. For every new order it updates the number and writes the new result. Nobody has to ask again.</p></div>
+  </div>
+  <dl class="def">
+    <dt>Stream</dt><dd>A table that keeps getting new rows. A Kafka topic is a stream.</dd>
+    <dt>Statement</dt><dd>One SQL query that you start and leave running.</dd>
+    <dt>State</dt><dd>What Flink remembers between two events, for example “Germany: 41 orders, 10 300 revenue so far”. Without it, a sum would be impossible.</dd>
+    <dt>Checkpoint</dt><dd>A snapshot of that memory every 60 seconds. If a pod dies, Flink continues from the last snapshot and does not start from zero.</dd>
+    <dt>Changelog</dt><dd>When a result changes, Flink writes “this key now has this value”. A reader that keeps the newest per key sees the current table.</dd>
+  </dl>
+  <div class="g2">
+    <div class="tile"><h4>Why not do this in Python or Java?</h4><p>You could. Then you must handle restarts, memory, ordering, late data and scaling yourself. Flink does that, and you only write the SQL.</p></div>
+    <div class="tile"><h4>Why here and not inside the database?</h4><p>The analysis must not slow the live system, and it should also combine data from several sources. Flink reads from Kafka, so the database stays untouched.</p></div>
+  </div>
 
   <h2 id="silver">Job 1: silver, flatten and label <a class="a" href="#silver">#</a></h2>
 <pre><span class="k">INSERT INTO</span> `retail.silver.orders_flat`
@@ -876,6 +975,23 @@ $('#bDel').onclick=()=>{if(!rows.length)return;const b=rows.pop();emit('d',b,nul
 $('#bRst').onclick=()=>{rows=seed();nextId=3;silverRows=[];$('#evt').textContent='Press a button.';$('#explain').textContent='Reset.';drawPg();drawSilver();};
 drawPg();
 
+
+/* ---------- charts for follow-one-change ---------- */
+const SZ=['SMALL','MEDIUM','LARGE'];let evs=[];
+function bar(id,vals,fmt){const m=Math.max(1,...vals);$(id).innerHTML=SZ.map((s,i)=>'<div class="b sz"><span class="pill p-'+s.toLowerCase()+'">'+s+'</span><div class="tr"><div class="bar" style="width:'+(vals[i]/m*100)+'%;background:'+['#42bd82','#e0b12a','#ef6b72'][i]+'"></div></div><span>'+fmt(vals[i])+'</span></div>').join('');}
+function drawCharts(){
+  const dbv=[0,0,0],dbn=[0,0,0],sin=[0,0,0];
+  rows.forEach(r=>{const i=SZ.indexOf(size(r.amount));dbv[i]+=r.amount;dbn[i]++;});
+  silverRows.forEach(r=>{sin[SZ.indexOf(r.order_size)]++;});
+  bar('#chDb',dbv,(v)=>v+' total');bar('#chSi',sin,(v)=>v+' msg');
+  $('#kDb').textContent=rows.length+' rows';$('#kSi').textContent=silverRows.length+' messages';$('#kBr').textContent=evs.length+' events';
+  const col={c:'#42bd82',u:'#e0b12a',d:'#ef6b72'};
+  $('#chTime').innerHTML=evs.slice(-24).map((e,i)=>'<div title="'+e+'" style="flex:1;max-width:34px;height:'+(e==='d'?55:e==='u'?75:100)+'%;background:'+col[e]+';border-radius:6px 6px 0 0;display:flex;align-items:flex-start;justify-content:center;color:#fff;font:700 11px var(--font);padding-top:4px">'+e+'</div>').join('')||'<span style="color:var(--text3)">no events yet</span>';
+}
+const _emit=emit;emit=function(op,b,a,m){evs.push(op);_emit(op,b,a,m);drawCharts();};
+const _rst=$('#bRst').onclick;$('#bRst').onclick=()=>{_rst();evs=[];drawCharts();};
+drawCharts();
+
 /* ---------- CASE ---------- */
 function a2(){const v=+$('#a2').value;$('#a2v').textContent=v;const s=size(v);$('#a2p').textContent=s;$('#a2p').className='pill p-'+s.toLowerCase();
   $('#a2c').innerHTML='<span class="k">CASE WHEN</span> '+v+' &gt;= 1000 <span class="k">THEN</span> <span class="s">\'LARGE\'</span>   <span class="c">'+(v>=1000?'← true, result':'false')+'</span>\n     <span class="k">WHEN</span> '+v+' &gt;= 300  <span class="k">THEN</span> <span class="s">\'MEDIUM\'</span>  <span class="c">'+(v<1000&&v>=300?'← true, result':'false')+'</span>\n     <span class="k">ELSE</span> <span class="s">\'SMALL\'</span>                 <span class="c">'+(v<300?'← result':'')+'</span>';}
@@ -892,6 +1008,48 @@ function gDraw(){const max=Math.max(1,...C.map(c=>G[c].r));
 $('#gNew').onclick=()=>{gOne();gDraw();};
 $('#gBurst').onclick=()=>{for(let i=0;i<10;i++)gOne();gDraw();};
 $('#gRst').onclick=gReset;gReset();
+
+
+/* ---------- KRaft failover demo ---------- */
+const kS={b:[1,1,1],c:[1,1,1]};
+// leader per partition = first alive broker in preference list
+const pref=[[0,1,2],[1,2,0],[2,0,1]];
+function drawKraft(){
+  const aliveC=kS.c.filter(Boolean).length,aliveB=kS.b.filter(Boolean).length,quorum=aliveC>=2;
+  const lead=pref.map(p=>p.find(i=>kS.b[i]));
+  const ctrlLeader=kS.c.findIndex(Boolean);
+  let h='<svg viewBox="0 0 900 330" style="width:100%;min-width:760px;display:block;font-family:Inter,sans-serif">';
+  h+='<text x="10" y="22" style="font:700 12px Inter;letter-spacing:.1em;fill:var(--text3)">KRAFT CONTROLLERS (the map and the referee)</text>';
+  [0,1,2].forEach(i=>{const x=60+i*150,on=kS.c[i],ld=quorum&&i===ctrlLeader;
+    h+=`<g class="kn" data-t="c" data-i="${i}" style="cursor:pointer"><rect x="${x}" y="34" width="130" height="58" rx="14" fill="${on?(ld?'#efeaff':'#f7f5ff'):'#f1f1f4'}" stroke="${on?'#6047ff':'#bebdc7'}" stroke-width="${ld?2.5:1.3}" stroke-opacity="${on?.8:1}"/><text x="${x+65}" y="58" text-anchor="middle" style="font:600 13px Inter;fill:${on?'var(--text)':'#838093'}">controller ${i}</text><text x="${x+65}" y="76" text-anchor="middle" style="font:12px Inter;fill:#838093">${on?(ld?'leader (active)':'follower'):'DOWN'}</text></g>`;});
+  h+=`<text x="560" y="58" style="font:600 13px Inter;fill:${quorum?'#107f49':'#c43b42'}">${quorum?'Quorum: '+aliveC+' of 3 vote, map is available':'NO QUORUM: map frozen'}</text>`;
+  h+=`<text x="560" y="78" style="font:12px Inter;fill:var(--text2)">needs 2 of 3 to agree</text>`;
+  h+='<text x="10" y="132" style="font:700 12px Inter;letter-spacing:.1em;fill:var(--text3)">BROKERS (store the data)</text>';
+  [0,1,2].forEach(i=>{const x=60+i*150,on=kS.b[i];
+    h+=`<g class="kn" data-t="b" data-i="${i}" style="cursor:pointer"><rect x="${x}" y="144" width="130" height="150" rx="14" fill="${on?'#f3f8ff':'#f1f1f4'}" stroke="${on?'#176ee8':'#bebdc7'}" stroke-width="1.3" stroke-opacity="${on?.8:1}"/><text x="${x+65}" y="166" text-anchor="middle" style="font:600 13px Inter;fill:${on?'var(--text)':'#838093'}">broker ${i}${on?'':' (DOWN)'}</text>`;
+    [0,1,2].forEach(p=>{const has=pref[p].includes(i),isL=on&&lead[p]===i;
+      if(has) h+=`<rect x="${x+14}" y="${180+p*34}" width="102" height="26" rx="8" fill="${!on?'#e4e3e8':isL?'#6047ff':'#e3efff'}"/><text x="${x+65}" y="${197+p*34}" text-anchor="middle" style="font:600 12px Inter;fill:${!on?'#a09fad':isL?'#fff':'#0f55b8'}">partition ${p}${isL?' · leader':''}</text>`;});
+    h+='</g>';});
+  h+=`<text x="520" y="190" style="font:600 13px Inter;fill:var(--text)">Who leads each partition now</text>`;
+  lead.forEach((l,p)=>{h+=`<text x="520" y="${214+p*26}" style="font:13px Inter;fill:${l===undefined?'#c43b42':'var(--text2)'}">partition ${p}: ${l===undefined?'no leader, unavailable':'broker '+l}</text>`;});
+  h+='<text x="520" y="300" style="font:12px Inter;fill:var(--text3)">Click a box to switch it off or on.</text></svg>';
+  $('#kraftDemo').innerHTML=h;
+  const okData=lead.every(l=>l!==undefined)&&aliveB>=2;
+  const s=$('#kState');
+  if(!quorum){s.className='tag tg-o';s.textContent='controllers lost quorum: no changes to the map, existing data keeps flowing';}
+  else if(!okData){s.className='tag tg-o';s.textContent='degraded: writes need 2 copies in sync (min ISR 2)';}
+  else if(aliveB<3||aliveC<3){s.className='tag tg-y';s.textContent='running with a failure, no data lost';}
+  else{s.className='tag tg-g';s.textContent='healthy';}
+  $$('#kraftDemo .kn').forEach(n=>n.onclick=()=>{const a=kS[n.dataset.t],i=+n.dataset.i;a[i]=a[i]?0:1;drawKraft();});
+}
+$('#kReset').onclick=()=>{kS.b=[1,1,1];kS.c=[1,1,1];drawKraft();};drawKraft();
+
+/* ---------- partition demo ---------- */
+const PN=['Anna','Ben','Chen','Dara','Eli','Fay'];let P=[0,0,0],pl=[];
+const hashK=s=>[...s].reduce((a,c)=>(a*31+c.charCodeAt(0))>>>0,7)%3;
+function pOne(){const k=PN[Math.floor(Math.random()*PN.length)],p=hashK(k);P[p]++;pl.unshift('<div>key <b>'+k+'</b> → partition <b>'+p+'</b> (offset '+(P[p]-1)+')</div>');pl=pl.slice(0,30);}
+function pDraw(){const m=Math.max(1,...P);$('#pBars').innerHTML=P.map((v,i)=>'<div class="b"><b>P'+i+'</b><div class="tr"><div class="bar" style="width:'+(v/m*100)+'%"></div></div><span>'+v+' events</span></div>').join('');$('#pLog').innerHTML=pl.join('')||'<div>no events yet</div>';}
+$('#pSend').onclick=()=>{pOne();pDraw();};$('#pBurst').onclick=()=>{for(let i=0;i<12;i++)pOne();pDraw();};$('#pReset').onclick=()=>{P=[0,0,0];pl=[];pDraw();};pDraw();
 
 /* keep sticky offsets equal to the real header height, keep the active sidebar entry visible */
 function fitHdr(){document.documentElement.style.setProperty('--hh',document.querySelector('.hdr').offsetHeight+'px');}
