@@ -12,6 +12,7 @@ does not exist is an answer ({available: false, reason}), never an error.
 """
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import decimal
 import json
@@ -23,8 +24,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Callable
 
 import structlog
-from fastapi import APIRouter, HTTPException
-from fastapi.responses import JSONResponse
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import JSONResponse, StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from .. import kube
@@ -201,11 +202,25 @@ def decode(topic: str, data: bytes | None, is_key: bool = False) -> Any:
         return data.decode("utf-8", errors="replace")[:200]
 
 
+def merge_key(key: Any, val: Any) -> Any:
+    """Flink upsert topics keep the primary key columns only in the Kafka key. Put them back into the row: key fields first, the key wins."""
+    if isinstance(key, dict) and isinstance(val, dict):
+        return {**key, **{k: v for k, v in val.items() if k not in key}}
+    return val
+
+
 def read_tail(topic: str, limit: int, timeout: float = READ_TIMEOUT) -> list[dict]:
     """The newest `limit` records (newest first): [{partition, offset, ts, key, value}]. Missing topic: Unavailable. Empty topic: []."""
-    msgs, _ = _consume(topic, lambda lo, hi: hi - limit, timeout, limit * 8)
+    # Tombstones (a null value, written when a key is deleted) carry no values: leave them out and read a little further back
+    # so that the newest `limit` real records are still there.
+    msgs, _ = _consume(topic, lambda lo, hi: hi - limit * 3, timeout, limit * 24)
+    msgs = [m for m in msgs if m[4] is not None]
     msgs.sort(key=lambda m: (m[2], m[1]), reverse=True)
-    return [{"partition": p, "offset": o, "ts": ts, "key": decode(topic, k, True), "value": decode(topic, v)} for p, o, ts, k, v in msgs[:limit]]
+    out = []
+    for p, o, ts, k, v in msgs[:limit]:
+        key = decode(topic, k, True)
+        out.append({"partition": p, "offset": o, "ts": ts, "key": key, "value": merge_key(key, decode(topic, v))})
+    return out
 
 
 def read_latest_by_key(topic: str, timeout: float = READ_TIMEOUT) -> tuple[dict[str, Any], bool]:
@@ -214,13 +229,13 @@ def read_latest_by_key(topic: str, timeout: float = READ_TIMEOUT) -> tuple[dict[
     msgs.sort(key=lambda m: (m[2], m[1]))
     out: dict[str, Any] = {}
     for _, _, _, k, v in msgs:
-        key = decode(topic, k, True)
-        key = json.dumps(key, sort_keys=True) if isinstance(key, (dict, list)) else str(key)
+        dk = decode(topic, k, True)
+        key = json.dumps(dk, sort_keys=True) if isinstance(dk, (dict, list)) else str(dk)
         val = decode(topic, v)
         if val is None:
             out.pop(key, None)
         else:
-            out[key] = val
+            out[key] = merge_key(dk, val)
     return out, complete
 
 
@@ -244,6 +259,7 @@ class Sampler:
             with self.lock:
                 self.samples.append((now if now is not None else time.time(), row))
             self.error = None
+            live.bump()
         except Exception as e:
             self.error = _short(e)
             log.warning("analytics_sample_failed", error=self.error)
@@ -339,7 +355,7 @@ def cached(name: str, fn: Callable[[], Any], ttl: float = CACHE_SECONDS) -> Any:
 def gold_section() -> dict:
     topic = topic_name("gold_quality")
     try:
-        values, complete = read_latest_by_key(topic)
+        values, complete = live.view("gold_quality") if live.serving() else read_latest_by_key(topic)
     except Unavailable as e:
         return {"available": False, "reason": str(e)}
     except Exception as e:
@@ -355,21 +371,28 @@ def gold_section() -> dict:
             "reason": "" if sources else f"{topic} holds no rows yet."}
 
 
-def violations_section() -> dict:
+def violations_section(minutes: int = 15) -> dict:
     topic = topic_name("silver_violations")
+    window = None
     try:
-        rows = read_tail(topic, TAIL_VIOLATIONS)
+        if live.serving():
+            counts, n = live.violation_counts(minutes, time.time())
+            rows, window = [None] * n, minutes
+            live.view_exists("silver_violations")
+        else:
+            rows = read_tail(topic, TAIL_VIOLATIONS)
+            counts = {}
+            for r in rows:
+                v = r["value"]
+                rule = v.get("rule") if isinstance(v, dict) else None
+                if rule:
+                    counts[str(rule)] = counts.get(str(rule), 0) + 1
     except Unavailable as e:
         return {"available": False, "reason": str(e)}
     except Exception as e:
         return {"available": False, "reason": f"Cannot read {topic}: {_short(e)}"}
-    counts = {r: 0 for r in RULES}
-    for r in rows:
-        v = r["value"]
-        rule = v.get("rule") if isinstance(v, dict) else None
-        if rule:
-            counts[str(rule)] = counts.get(str(rule), 0) + 1
-    return {"available": True, "topic": topic, "sample": len(rows), "rules": [{"rule": k, "label": RULE_LABELS.get(k, k), "count": n} for k, n in counts.items()],
+    counts = {**{r: 0 for r in RULES}, **counts}
+    return {"available": True, "topic": topic, "sample": len(rows), "window": window, "rules": [{"rule": k, "label": RULE_LABELS.get(k, k), "count": n} for k, n in counts.items()],
             "reason": "" if rows else f"{topic} holds no records yet."}
 
 
@@ -383,7 +406,7 @@ def build_overview(minutes: int, now: float | None = None) -> dict:
     if not samples:
         return {"available": False, "reason": sampler.error or "No sample of the topics yet.", "minutes": minutes, **pod_info()}
     with ThreadPoolExecutor(max_workers=2) as pool:
-        fg, fv = pool.submit(cached, "gold", gold_section), pool.submit(cached, "violations", violations_section)
+        fg, fv = pool.submit(cached, "gold", gold_section), pool.submit(cached, f"violations{minutes}", lambda: violations_section(minutes))
         gold, viol = fg.result(), fv.result()
     last = samples[-1][1]
     flat = {"merged": last.get("silver_customers"), "violations": last.get("silver_violations"),
@@ -402,13 +425,18 @@ def build_overview(minutes: int, now: float | None = None) -> dict:
         s["customers_d"], s["defective_d"] = delta(s["customers"], p.get("customers")), delta(s["defective"], p.get("defective"))
     for r in viol.get("rules", []):
         r["d"] = delta(r["count"], prev.get("rules", {}).get(r["rule"]))
-    series = build_series(samples, minutes, now)
+    series, step = build_series(samples, minutes, now), step_for(minutes)
+    fine = live.rate_series(minutes, now) if minutes <= 5 and live.serving() else None
+    if fine:
+        series, step = fine, 1
     topics = {}
     latest = [p["rates"] for p in series if p["rates"]]
     for k, (_, label, who) in TOPICS.items():
         topics[k] = {"topic": topic_name(k), "label": label, "writer": who, "end": last.get(k),
                      "exists": last.get(k) is not None, "rate": next((r[k] for r in reversed(latest) if r.get(k) is not None), None)}
-    return {"available": True, "minutes": minutes, "step": step_for(minutes), "interval": SAMPLE_SECONDS, "now": int(now),
+        if live.serving():
+            topics[k]["rate"] = live.recent_rate(k, now)
+    return {"available": True, "minutes": minutes, "step": step, "interval": SAMPLE_SECONDS, "now": int(now),
             "sampled_since": int(samples[0][0]), "points": series, "topics": topics, "kpis": kpis, "gold": gold, "violations": viol,
             "prev_age": None if not prev else round(now - next(ts for ts, snap in reversed(_snaps) if snap is prev), 1), **pod_info()}
 
@@ -421,6 +449,7 @@ VALUES_ACTIVE_SECONDS = 600
 VALUES_TTL = 4.0
 VALUE_POINTS = 60
 value_history: deque = deque(maxlen=MAX_MINUTES * 60 // VALUE_SAMPLE_SECONDS + 16)    # (ts, active, premium, coverage, compliant_pct)
+value_ring: deque = deque(maxlen=300)                      # one sample per second for the last 5 minutes: (ts, active, premium, compliant_pct)
 _vsnaps: list[tuple[float, dict]] = []
 _vlock = threading.Lock()
 AGE_BUCKET = 10
@@ -507,6 +536,10 @@ def compute_values(policies: list[dict], customers: list[dict], gold: list[dict]
 
 def value_series(minutes: int, now: float) -> list[list]:
     """The KPI history of the window, at most about VALUE_POINTS points (the last sample of every bucket): [t, active, premium, compliant_pct]."""
+    with _vlock:
+        fine = [[int(ts), a, p, pct] for ts, a, p, pct in value_ring if ts >= now - minutes * 60]
+    if minutes <= 5 and len(fine) >= 2:
+        return fine
     step = max(VALUE_SAMPLE_SECONDS, -(-minutes * 60 // VALUE_POINTS // VALUE_SAMPLE_SECONDS) * VALUE_SAMPLE_SECONDS)
     last: dict[int, list] = {}
     with _vlock:
@@ -524,27 +557,41 @@ def record_value_sample(kp: dict, now: float) -> None:
         value_history.append((now, kp["active"], kp["premium"], kp["coverage"], kp["compliant_pct"]))
 
 
+def record_ring_sample(kp: dict, now: float) -> None:
+    with _vlock:
+        if not value_ring or now - value_ring[-1][0] >= 1.0:
+            value_ring.append((now, kp["active"], kp["premium"], kp["compliant_pct"]))
+
+
 def build_values(minutes: int, now: float | None = None) -> dict:
     now = now if now is not None else time.time()
     sampler.last_values_request = now
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        fp, fc, fg = pool.submit(latest_rows, "silver_policies"), pool.submit(latest_rows, "silver_customers"), pool.submit(latest_rows, "gold_quality")
-        (pol, pc, pr), (cus, cc, cr), (gld, gc, gr) = fp.result(), fc.result(), fg.result()
-    if not pol and not cus:
-        return {"available": False, "minutes": minutes, **pod_info(),
-                "reason": "The silver topics hold no rows yet. They are filled by the Flink SQL statements; if Flink is not running, nothing shows here. "
-                          + " ".join(x for x in (pr, cr) if x)}
-    d = compute_values(pol, cus, [g for g in gld if g.get("source_system")])
+    if live.serving():
+        d, notes, partial = live.aggregate(now)
+        if d is None:
+            return {"available": False, "minutes": minutes, **pod_info(), "reason": notes[0]}
+        d = dict(d)
+    else:
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            fp, fc, fg = pool.submit(latest_rows, "silver_policies"), pool.submit(latest_rows, "silver_customers"), pool.submit(latest_rows, "gold_quality")
+            (pol, pc, pr), (cus, cc, cr), (gld, gc, gr) = fp.result(), fc.result(), fg.result()
+        if not pol and not cus:
+            return {"available": False, "minutes": minutes, **pod_info(),
+                    "reason": "The silver topics hold no rows yet. They are filled by the Flink SQL statements; if Flink is not running, nothing shows here. "
+                              + " ".join(x for x in (pr, cr) if x)}
+        d = compute_values(pol, cus, [g for g in gld if g.get("source_system")])
+        notes, partial = [x for x in (pr, cr) if x], not (pc and cc and gc)
     kp = d["kpis"]
     record_value_sample(kp, now)
+    if live.serving():
+        record_ring_sample(kp, now)
     with _vlock:
         prev = next((snap for ts, snap in reversed(_vsnaps) if ts <= now - SNAP_GAP), {})
         if not _vsnaps or _vsnaps[-1][0] <= now - SNAP_GAP:
             _vsnaps.append((now, kp))
             del _vsnaps[:-50]
     d["kpis"] = {k: delta(v, prev.get(k)) for k, v in kp.items()}
-    notes = [x for x in (pr, cr) if x]
-    return {"available": True, "minutes": minutes, "as_of": int(now), "partial": not (pc and cc and gc), "notes": notes,
+    return {"available": True, "minutes": minutes, "as_of": int(now), "partial": partial, "notes": notes,
             "history": value_series(minutes, now), "history_step": VALUE_SAMPLE_SECONDS, **d, **pod_info()}
 
 
@@ -576,12 +623,16 @@ def build_topic(key: str, limit: int) -> dict:
     if not settings.KAFKA_ENABLED:
         return {**base, "available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false)."}
     try:
-        rows = read_tail(topic, limit)
+        if live.serving():
+            out = live.recent(key, limit)
+            rows = out
+        else:
+            rows = read_tail(topic, limit)
+            out = [{"id": f"{r['partition']}:{r['offset']}", "ts": r["ts"], "key": r["key"], "row": flatten(r["value"])} for r in rows if r["value"] is not None]
     except Unavailable as e:
         return {**base, "available": False, "reason": str(e)}
     except Exception as e:
         return {**base, "available": False, "reason": f"Cannot read {topic}: {_short(e)}"}
-    out = [{"id": f"{r['partition']}:{r['offset']}", "ts": r["ts"], "key": r["key"], "row": flatten(r["value"])} for r in rows]
     columns: list[str] = []
     for r in out[:5]:
         columns += [c for c in r["row"] if c not in columns]
@@ -589,8 +640,410 @@ def build_topic(key: str, limit: int) -> dict:
 
 
 # =============================================================================================================================
+# The live consumer: one long-lived consumer per pod keeps the topics as a materialised view in memory
+# =============================================================================================================================
+COMPACTED = ("silver_customers", "silver_policies", "gold_quality")      # read from the beginning, one row per key
+TAIL_START = {"silver_violations": 2000}                                  # every other topic: this many records before the end (default 200)
+MAX_ROWS = 200_000                                                        # rows per compacted topic; the least recently updated go first
+RECENT = 200                                                              # newest records per topic for the live table
+VIEWER_IDLE_SECONDS = 600                                                 # the consumer stops when nobody watched for this long
+VIOLATION_BUCKET = 5                                                      # seconds per bucket of the violation window
+DELETE_TYPES = ("delete", "d")
+
+
+def _is_delete(v: Any) -> bool:
+    return isinstance(v, dict) and str(v.get("change_type") or "").lower() in DELETE_TYPES
+
+
+class TopicState:
+    def __init__(self, key: str):
+        self.key = key
+        self.exists = True
+        self.rows: dict[str, Any] = {}
+        self.recent: deque = deque(maxlen=RECENT)
+        self.arrivals: deque = deque(maxlen=400)       # [second, count] of messages that arrived after the catch-up
+        self.read = 0                                   # messages read since the consumer started (tombstones included)
+        self.total = 0                                  # messages to read before the topic counts as caught up (an estimate for compacted topics)
+        self.end: dict[int, int] = {}                   # partition -> end offset at the start, until the partition is read up to it
+        self.caught_up = False
+
+
+class Live:
+    def __init__(self, factory: Callable[[], Any] | None = None, idle_seconds: float = VIEWER_IDLE_SECONDS, poll_seconds: float = 0.3):
+        self.factory = factory or self._default_factory
+        self.idle_seconds, self.poll_seconds = idle_seconds, poll_seconds
+        self.lock = threading.RLock()
+        self.thread: threading.Thread | None = None
+        self.stop_event = threading.Event()
+        self.last_viewer = 0.0
+        self.state = "off"
+        self.error: str | None = None
+        self.starts = 0
+        self.messages = 0
+        self.version = 0                  # changes with every message and every sample: the stream sends when it moved
+        self.data_version = 0             # changes with every message
+        self.lag: int | None = None
+        self.assigned = 0
+        self.started_at = 0.0
+        self._agg: tuple[int, float, Any] | None = None
+        self.viol: deque = deque()        # [bucket start, {rule: n}]
+        self.topics: dict[str, TopicState] = {}
+        self._reset()
+
+    @staticmethod
+    def _default_factory():
+        from confluent_kafka import Consumer
+        cfg = client_config("datagen-analytics-live")
+        cfg.update({"group.id": f"datagen-analytics-live-{uuid.uuid4().hex[:10]}", "enable.auto.commit": False, "auto.offset.reset": "earliest"})
+        return Consumer(cfg)
+
+    def _reset(self) -> None:
+        with self.lock:
+            self.topics = {k: TopicState(k) for k in TOPICS}
+            self.viol.clear()
+            self._agg = None
+            self.lag, self.assigned, self.messages = None, 0, 0
+            self.bump()
+
+    def bump(self) -> None:
+        self.version += 1
+
+    # ---- lifecycle ----
+    def touch(self) -> None:
+        """A viewer is there: start the consumer if it does not run."""
+        self.last_viewer = time.time()
+        if self.thread is None or not self.thread.is_alive():
+            self.stop_event.clear()
+            self.state = "starting"
+            self.thread = threading.Thread(target=self._run, name="analytics-live", daemon=True)
+            self.thread.start()
+
+    def stop(self, wait: float = 5.0) -> None:
+        self.stop_event.set()
+        t = self.thread
+        if t is not None and t is not threading.current_thread():
+            t.join(wait)
+
+    def serving(self) -> bool:
+        return self.thread is not None and self.thread.is_alive() and self.state in ("catching_up", "running") and not self.stop_event.is_set()
+
+    # ---- the thread ----
+    def _run(self) -> None:
+        self._reset()
+        self.starts += 1
+        self.started_at = time.time()
+        log.info("analytics_consumer_started", starts=self.starts)
+        try:
+            while not self.stop_event.is_set() and time.time() - self.last_viewer < self.idle_seconds:
+                try:
+                    self._consume_loop()
+                except Exception as e:
+                    self.state, self.error = "error", _short(e)
+                    log.warning("analytics_consumer_failed", error=self.error)
+                    self.stop_event.wait(10)                      # the view is rebuilt from the beginning after an error
+                    self._reset()
+                    self.state = "starting"
+        finally:
+            self.state = "stopped" if self.state != "error" else "error"
+            log.info("analytics_consumer_stopped", messages=self.messages)
+
+    def _consume_loop(self) -> None:
+        from confluent_kafka import TopicPartition
+        c = self.factory()
+        pos: dict[tuple[str, int], int] = {}
+        pending = set(TOPICS)
+        last_discover = last_lag = 0.0
+        try:
+            while not self.stop_event.is_set() and time.time() - self.last_viewer < self.idle_seconds:
+                now = time.time()
+                if pending and now - last_discover >= (0.0 if last_discover == 0 else 15.0):
+                    last_discover = now
+                    if self._discover(c, pending, pos):
+                        c.assign([TopicPartition(t, p, o) for (t, p), o in pos.items()])
+                        self.assigned = len(pos)
+                    self._update_state()
+                m = c.poll(self.poll_seconds)
+                n = 0
+                while m is not None and n < 2000:
+                    if not m.error():
+                        self.handle(m.topic(), m.partition(), m.offset(), max(m.timestamp()[1], 0) if m.timestamp() else 0, m.key(), m.value())
+                        pos[(m.topic(), m.partition())] = m.offset() + 1
+                    n += 1
+                    m = c.poll(0)
+                if n:
+                    self._update_state()
+                if now - last_lag >= 5.0 and pos:
+                    last_lag = now
+                    lag = 0
+                    for (t, p), o in pos.items():
+                        try:
+                            lag += max(c.get_watermark_offsets(TopicPartition(t, p), timeout=1, cached=False)[1] - o, 0)
+                        except Exception:
+                            pass
+                    self.lag = lag
+                    self.bump()
+        finally:
+            try:
+                c.close()
+            except Exception:
+                pass
+
+    def _discover(self, c: Any, pending: set, pos: dict) -> bool:
+        """Find the topics that exist and give each partition its start offset. Returns True when something was added."""
+        from confluent_kafka import TopicPartition
+        md = c.list_topics(timeout=5)
+        added = False
+        by_name = {topic_name(k): k for k in TOPICS}
+        for name, key in by_name.items():
+            if key not in pending:
+                continue
+            meta = md.topics.get(name)
+            st = self.topics[key]
+            if meta is None or meta.error is not None:
+                st.exists, st.caught_up = False, True
+                continue
+            st.exists = True
+            pending.discard(key)
+            for part in meta.partitions:
+                lo, hi = c.get_watermark_offsets(TopicPartition(name, part), timeout=5, cached=False)
+                start = lo if key in COMPACTED else max(lo, hi - TAIL_START.get(key, RECENT))
+                pos[(name, part)] = start
+                if hi > start:
+                    st.end[part] = hi
+                    st.total += hi - start
+                added = True
+            st.caught_up = not st.end
+        if added:
+            self.bump()
+        return added
+
+    def _update_state(self) -> None:
+        with self.lock:
+            done = all(st.caught_up for st in self.topics.values())
+            self.state = "running" if done else "catching_up"
+            self.bump()
+
+    # ---- one message ----
+    def handle(self, topic: str, partition: int, offset: int, ts_ms: int, key_b: bytes | None, value_b: bytes | None) -> None:
+        tkey = next((k for k in TOPICS if topic_name(k) == topic), None)
+        if tkey is None:
+            return
+        dk = decode(topic, key_b, True)
+        key = json.dumps(dk, sort_keys=True) if isinstance(dk, (dict, list)) else str(dk)
+        val = merge_key(dk, decode(topic, value_b))
+        now = time.time()
+        with self.lock:
+            st = self.topics[tkey]
+            st.read += 1
+            self.messages += 1
+            if tkey in COMPACTED:
+                if val is None or _is_delete(val):
+                    st.rows.pop(key, None)
+                    val = None
+                else:
+                    st.rows.pop(key, None)
+                    st.rows[key] = val
+                    if len(st.rows) > MAX_ROWS:
+                        st.rows.pop(next(iter(st.rows)))
+            elif val is not None and _is_delete(val):
+                val = None
+            if val is not None:
+                st.recent.append({"id": f"{partition}:{offset}", "ts": ts_ms, "key": key, "row": flatten(val)})
+                if tkey == "silver_violations" and isinstance(val, dict) and val.get("rule"):
+                    self._count_violation(str(val["rule"]), (ts_ms / 1000) if ts_ms else now)
+            if partition in st.end and offset >= st.end[partition] - 1:
+                del st.end[partition]
+                st.caught_up = not st.end
+            elif st.caught_up:
+                sec = int(now)
+                if st.arrivals and st.arrivals[-1][0] == sec:
+                    st.arrivals[-1][1] += 1
+                else:
+                    st.arrivals.append([sec, 1])
+            self.data_version += 1
+            self.bump()
+
+    def _count_violation(self, rule: str, ts: float) -> None:
+        b = int(ts // VIOLATION_BUCKET) * VIOLATION_BUCKET
+        if self.viol and self.viol[-1][0] == b:
+            d = self.viol[-1][1]
+        elif self.viol and self.viol[-1][0] > b:                      # an older message: find its bucket or put it in front of a newer one
+            d = next((x[1] for x in reversed(self.viol) if x[0] == b), None)
+            if d is None:
+                d = {}
+                self.viol.append([b, d])
+                self.viol = deque(sorted(self.viol, key=lambda x: x[0]))
+        else:
+            d = {}
+            self.viol.append([b, d])
+        d[rule] = d.get(rule, 0) + 1
+        while self.viol and self.viol[0][0] < time.time() - MAX_MINUTES * 60 - VIOLATION_BUCKET:
+            self.viol.popleft()
+
+    # ---- reading the view ----
+    def view_exists(self, key: str) -> None:
+        if not self.topics[key].exists:
+            raise Unavailable(f"The topic {topic_name(key)} does not exist yet.")
+
+    def view(self, key: str) -> tuple[dict, bool]:
+        """A copy of the current rows of a compacted topic and whether the consumer has read up to the end offsets of its start."""
+        self.view_exists(key)
+        with self.lock:
+            st = self.topics[key]
+            return dict(st.rows), st.caught_up
+
+    def recent(self, key: str, limit: int) -> list[dict]:
+        self.view_exists(key)
+        with self.lock:
+            return list(reversed(self.topics[key].recent))[:limit]
+
+    def violation_counts(self, minutes: int, now: float) -> tuple[dict[str, int], int]:
+        since = now - minutes * 60
+        out: dict[str, int] = {}
+        with self.lock:
+            for b, d in self.viol:
+                if b + VIOLATION_BUCKET > since:
+                    for r, n in d.items():
+                        out[r] = out.get(r, 0) + n
+        return out, sum(out.values())
+
+    def recent_rate(self, key: str, now: float, span: int = 10) -> float | None:
+        st = self.topics[key]
+        if not st.exists:
+            return None
+        if not st.caught_up:
+            return 0.0
+        with self.lock:
+            n = sum(c for s, c in st.arrivals if s > now - span)
+        return round(n / span, 2)
+
+    def rate_series(self, minutes: int, now: float) -> list[dict] | None:
+        """Events per second measured from the messages that arrived, one point per second (for windows up to 5 minutes)."""
+        if not any(st.caught_up and st.exists for st in self.topics.values()):
+            return None
+        end = int(now)
+        with self.lock:
+            counts = {k: {s: c for s, c in st.arrivals if s > end - minutes * 60} for k, st in self.topics.items()}
+        return [{"t": t, "rates": {k: (float(counts[k].get(t, 0)) if self.topics[k].exists and self.topics[k].caught_up else None) for k in TOPICS}}
+                for t in range(end - minutes * 60 + 1, end + 1)]
+
+    def aggregate(self, now: float) -> tuple[dict | None, list[str], bool]:
+        """The business values from the rows in memory, recomputed at most once a second and only when a message came in.
+        Returns (values or None, notes or [reason], partial)."""
+        with self.lock:
+            cached_ = self._agg
+            if cached_ and (cached_[0] == self.data_version or now - cached_[1] < 1.0):
+                return cached_[2]
+            version = self.data_version
+            sts = {k: self.topics[k] for k in ("silver_policies", "silver_customers", "gold_quality")}
+            pol = [v for v in sts["silver_policies"].rows.values() if isinstance(v, dict) and not _is_delete(v)]
+            cus = [v for v in sts["silver_customers"].rows.values() if isinstance(v, dict) and not _is_delete(v)]
+            gld = [v for v in sts["gold_quality"].rows.values() if isinstance(v, dict) and v.get("source_system")]
+            partial = not all(st.caught_up for st in sts.values())
+            notes = [f"{topic_name(k)} does not exist yet." for k, st in sts.items() if not st.exists]
+            progress = self._progress_text()
+        if not pol and not cus:
+            why = (f"Catching up with the topics: {progress}." if partial else
+                   "The silver topics hold no rows yet. They are filled by the Flink SQL statements; if Flink is not running, nothing shows here. " + " ".join(notes))
+            result: tuple = (None, [why.strip()], partial)
+        else:
+            result = (compute_values(pol, cus, gld), notes, partial)
+        with self.lock:
+            self._agg = (version, now, result)
+        return result
+
+    def stale(self) -> bool:
+        a = self._agg
+        return a is not None and a[0] != self.data_version
+
+    def _progress_text(self) -> str:
+        read = sum(min(st.read, st.total) for st in self.topics.values() if not st.caught_up)
+        total = sum(st.total for st in self.topics.values() if not st.caught_up)
+        return f"{fmt_n(read)} of {fmt_n(total)} records read"
+
+    def info(self) -> dict:
+        with self.lock:
+            prog = {k: {"read": st.read, "total": st.total, "done": st.caught_up, "exists": st.exists} for k, st in self.topics.items()}
+            caught = all(st.caught_up for st in self.topics.values())
+        return {"state": self.state, "assigned": self.assigned, "caught_up": caught, "progress": prog, "progress_text": "" if caught else self._progress_text(),
+                "starts": self.starts, "messages": self.messages, "error": self.error, "uptime": round(time.time() - self.started_at) if self.started_at else 0}
+
+
+def fmt_n(n: int) -> str:
+    return f"{int(n):,}"
+
+
+live = Live()
+
+
+# ---- Server-Sent Events ---------------------------------------------------------------------------------------------------------
+STREAM_TICK = 1.0
+KEEPALIVE_SECONDS = 15.0
+
+
+def sse_event(seq: int, payload: dict, event: str = "state") -> str:
+    """One event in the text/event-stream format. The data is one line of JSON."""
+    return f"id: {seq}\nevent: {event}\ndata: {json.dumps(payload, separators=(',', ':'), default=str)}\n\n"
+
+
+def sse_comment(text: str = "keepalive") -> str:
+    return f": {text}\n\n"
+
+
+def build_stream_payload(minutes: int, topic: str, vtopic: str, now: float | None = None) -> dict:
+    """What the page needs for one redraw: the same structures the polling endpoints answer, plus the state of the consumer."""
+    now = now if now is not None else time.time()
+    sampler.touch()
+    return {"pod": settings.POD_NAME, "pod_url": kube.pod_url(settings.POD_NAME), "ts": now, "minutes": minutes, "consumer": live.info(), "lag": live.lag,
+            "overview": build_overview(minutes, now), "values": build_values(minutes, now), "table": build_topic(topic, 15), "vtable": build_topic(vtopic, 50)}
+
+
+async def stream_events(is_gone: Callable[[], Any], minutes: int, topic: str, vtopic: str, tick: float = STREAM_TICK, keepalive: float = KEEPALIVE_SECONDS):
+    """The body of the event stream: an event when something changed (at most one a second), else a comment now and then."""
+    seq, last_v, last_out = 0, -1, time.time()
+    yield "retry: 3000\n\n"
+    while not await is_gone():
+        await run_in_threadpool(live.touch)
+        v = live.version
+        if v != last_v or live.stale():
+            last_v = v
+            seq += 1
+            try:
+                payload = await run_in_threadpool(build_stream_payload, minutes, topic, vtopic)
+            except Exception as e:
+                payload = {"pod": settings.POD_NAME, "overview": {"available": False, "reason": _short(e)}, "values": {"available": False, "reason": _short(e)},
+                           "consumer": live.info(), "lag": live.lag}
+            last_out = time.time()
+            yield sse_event(seq, payload)
+        elif time.time() - last_out >= keepalive:
+            last_out = time.time()
+            yield sse_comment()
+        await asyncio.sleep(tick)
+
+
+# =============================================================================================================================
 # Endpoints
 # =============================================================================================================================
+@router.get("/api/analytics/stream")
+async def analytics_stream(request: Request, minutes: int = 15, topic: str = "silver_customers", vtopic: str = "silver_policies"):
+    """Server-Sent Events: the overview, the business values and the newest records, pushed when they change."""
+    for k in (topic, vtopic):
+        if k not in TOPICS:
+            raise HTTPException(404, f"Unknown topic key. Use one of: {', '.join(TOPICS)}")
+    minutes = max(1, min(int(minutes), MAX_MINUTES))
+    if not settings.KAFKA_ENABLED:
+        async def off():
+            yield "retry: 60000\n\n"
+            off_ = {"available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false).", "minutes": minutes, **pod_info()}
+            yield sse_event(1, {**pod_info(), "overview": off_, "values": off_, "consumer": live.info(), "lag": None})
+            while not await request.is_disconnected():
+                yield sse_comment()
+                await asyncio.sleep(KEEPALIVE_SECONDS)
+        return StreamingResponse(off(), media_type="text/event-stream", headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+    return StreamingResponse(stream_events(request.is_disconnected, minutes, topic, vtopic), media_type="text/event-stream",
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 @router.get("/api/analytics/overview")
 async def analytics_overview(minutes: int = 15):
     minutes = max(1, min(int(minutes), MAX_MINUTES))
@@ -598,6 +1051,7 @@ async def analytics_overview(minutes: int = 15):
         return JSONResponse({"available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false).", "minutes": minutes, **pod_info()})
     try:
         await run_in_threadpool(sampler.touch)
+        await run_in_threadpool(live.touch)
         return JSONResponse(await run_in_threadpool(build_overview, minutes))
     except Exception as e:
         reason = _short(e)
@@ -611,6 +1065,7 @@ async def analytics_values(minutes: int = 15):
     if not settings.KAFKA_ENABLED:
         return JSONResponse({"available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false).", "minutes": minutes, **pod_info()})
     try:
+        await run_in_threadpool(live.touch)
         return JSONResponse(await run_in_threadpool(build_values, minutes))
     except Exception as e:
         reason = _short(e)
@@ -624,6 +1079,7 @@ async def analytics_topic(key: str, limit: int = 15):
         raise HTTPException(404, f"Unknown topic key. Use one of: {', '.join(TOPICS)}")
     limit = max(1, min(int(limit), MAX_LIMIT))
     try:
+        await run_in_threadpool(live.touch)
         return JSONResponse(await run_in_threadpool(build_topic, key, limit))
     except Exception as e:
         return JSONResponse({"available": False, "reason": _short(e), "key": key, "limit": limit, **pod_info()})

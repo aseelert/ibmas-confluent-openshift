@@ -63,3 +63,16 @@ table.data td.an-cell{max-width:230px;overflow:hidden;text-overflow:ellipsis}
 .vc-donut ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px;flex:1;min-width:150px}
 .vc-donut li{display:flex;align-items:center;gap:8px}.vc-donut li b{margin-left:auto;font-variant-numeric:tabular-nums}
 .vt-card{padding:14px 18px 10px}.vt-card h4{font-size:13px;display:flex;justify-content:space-between;gap:8px}.vt-card h4 span{color:var(--ink-3);font-weight:500}
+
+/* live */
+.an-live{display:inline-flex;align-items:center;gap:7px;font-size:12.5px;font-weight:600;color:var(--ink-3)}
+.an-live i{width:9px;height:9px;border-radius:50%;background:var(--ink-3)}
+.an-live.on{color:var(--ok)}.an-live.on i{background:#1fa971;animation:pulse 2.4s infinite}
+.an-live.paused i{background:#e8c466}.an-live.poll i{background:#92bbec}
+table.data tr.an-new td{animation:annew 2.4s ease-out}
+table.data tr.an-new{animation:anin .35s ease-out}
+@keyframes anin{from{opacity:0;transform:translateY(-8px)}to{opacity:1;transform:none}}
+.vk b{min-height:30px}.vk .sp{display:block;font-style:normal}
+.an-bar{transition:width .6s ease}
+.an-stack span{transition:flex-grow .6s ease}
+.vk .an-dx{display:block}

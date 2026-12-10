@@ -230,7 +230,8 @@
       <div class="head-actions">
         <div class="seg" id="anWindow" role="group" aria-label="Time window"><button type="button" data-min="5">5 min</button><button type="button" data-min="15" class="on">15 min</button><button type="button" data-min="60">1 h</button><button type="button" data-min="360">6 h</button><button type="button" data-min="1440">24 h</button></div>
         <label class="switch"><input type="checkbox" id="anAuto" checked><span>Auto refresh</span></label>
-        <button class="btn" type="button" id="anRefresh">Refresh</button><span class="muted small" id="anStamp"></span></div></header>
+        <button class="btn" type="button" id="anRefresh">Refresh</button><span class="an-live wait" id="anLive" title="Server-Sent Events from this pod"><i></i><span>connecting</span></span><span class="muted small" id="anStamp"></span></div></header>
+    <p class="muted small" id="anConsumer" style="margin:-8px 6px 12px"></p>
     <div id="anNote"></div>
     <div class="section-title"><h2>Business values</h2><p id="vCaption">What the silver and gold topics say now. The arrow shows the change since the last refresh.</p></div>
     <div id="vNote"></div>

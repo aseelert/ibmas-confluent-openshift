@@ -59,6 +59,7 @@ ring buffer in the pod's memory, 24 h at most, plus a copy in the browser), silv
 refresh, customers vs defective per source system (latest value per key of `AGGREGATE_TOPIC`), violations per rule (tail of
 `GOVERNANCE_TOPIC`) and the newest records of a chosen topic. API: `GET /api/analytics/overview?minutes=`,
 `GET /api/analytics/topic/{key}?limit=`. Kafka off or a missing topic answers `{available:false, reason}`.
+A long-lived consumer per pod keeps the silver and gold topics as a materialised view in memory (started by the first viewer, stopped 10 min after the last) and `GET /api/analytics/stream` pushes the changes as Server-Sent Events; the GET endpoints read the same memory and remain the fallback.
 
 ## Configuration (environment, see `.env.example`)
 

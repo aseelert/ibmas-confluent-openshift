@@ -97,6 +97,13 @@
     if (!g.available || !g.sources.length) { box.innerHTML = `<div class="an-msg">${esc(g.reason || 'No data.')}</div>`; $('anGoldSub').textContent = ''; return; }
     const max = Math.max(...g.sources.map(s => s.customers), 1);
     $('anGoldSub').textContent = g.topic;
+    const sig = g.sources.map(s => s.source_system).join('|');
+    if (box.dataset.sig === sig) {                       // same sources: only move the bars, the CSS transition animates them
+      g.sources.forEach((s, i) => { const row = box.querySelectorAll('.an-row')[i]; row.querySelector('.an-top span').innerHTML = `${fmt(s.customers)} customers${arrow(s.customers_d)} · ${fmt(s.defective)} defective${arrow(s.defective_d)}`;
+        const bars = row.querySelectorAll('.an-bar'); bars[0].style.width = (100 * s.customers / max).toFixed(1) + '%'; bars[1].style.width = (100 * s.defective / max).toFixed(1) + '%'; });
+      return;
+    }
+    box.dataset.sig = sig;
     box.innerHTML = '<div class="an-bars">' + g.sources.map(s => `<div class="an-row"><div class="an-top"><b>${esc(s.source_system)}</b><span class="num">${fmt(s.customers)} customers${arrow(s.customers_d)} · ${fmt(s.defective)} defective${arrow(s.defective_d)}</span></div>
       <div class="an-track" title="customers"><div class="an-bar c${changed(s.customers_d) ? ' an-flash' : ''}" style="width:${(100 * s.customers / max).toFixed(1)}%"></div></div>
       <div class="an-track" title="defective"><div class="an-bar d${changed(s.defective_d) ? ' an-flash' : ''}" style="width:${(100 * s.defective / max).toFixed(1)}%"></div></div></div>`).join('') +
@@ -125,35 +132,38 @@
       t.rows.map(r => `<tr class="${fresh.has(r.id) ? 'an-new' : ''}"><td class="num">${r.ts ? esc(hhmm(r.ts / 1000, true)) : ''}</td>${t.columns.map(c => `<td class="an-cell" title="${esc(typeof r.row[c] === 'object' ? JSON.stringify(r.row[c]) : r.row[c] ?? '')}">${cell(r.row[c])}</td>`).join('')}</tr>`).join('') + '</table></div>';
   }
   async function loadTable() {
+    if (live) return;
     tableKey = $('anTopic').value;
     try { const t = await j(`/api/analytics/topic/${encodeURIComponent(tableKey)}?limit=15`); if (t.key === $('anTopic').value) table(t); }
     catch (e) { $('anTable').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
   }
 
   /* ---- the whole page ---- */
-  async function refresh() {
+  function renderOverview(d) {
+    if (!d.available) {
+      note(esc(d.reason || 'No data from Kafka.'));
+      ['anKpis', 'anRate', 'anLegend', 'anGold', 'anVio'].forEach(id => { $(id).innerHTML = ''; });
+      setPod(d); return;
+    }
+    note('');
+    if (!live) { const c = load().byMin[minutes]; d.points = merge(c, d); keep(minutes, d); }
+    data = d; setPod(d); kpis(d); rateChart(d); legend(d); gold(d); violations(d);
+    $('anStamp').textContent = 'Updated ' + clock();
+  }
+  async function refresh() {                       // the polling path: used until the stream delivers, and when the stream does not work
     if (busy) return; busy = true;
     try {
       const d = await j('/api/analytics/overview?minutes=' + minutes);
-      if (!d.available) {
-        note(esc(d.reason || 'No data from Kafka.'));
-        ['anKpis', 'anRate', 'anLegend', 'anGold', 'anVio'].forEach(id => { $(id).innerHTML = ''; });
-        $('anGold').innerHTML = $('anVio').innerHTML = '';
-        setPod(d); vRefresh(); return;
-      }
-      note('');
-      const c = load().byMin[minutes]; d.points = merge(c, d); keep(minutes, d);
-      data = d; setPod(d); kpis(d); rateChart(d); legend(d); gold(d); violations(d);
-      $('anStamp').textContent = 'Updated ' + clock();
-      await loadTable();
-      vRefresh();
+      renderOverview(d);
+      if (d.available) await loadTable();
+      await vRefresh();
     } catch (e) { note(esc(e.message), 'note-bad'); }
     finally { busy = false; }
   }
   function setPod(d) { const a = $('podLink'); if (a && d.pod_url) a.href = d.pod_url; }
-  function schedule() {
+  function schedule(pollOnly) {                      // polling is the fallback: it runs only when the stream does not
     clearInterval(timer); timer = null;
-    if ($('anAuto').checked && location.hash.slice(1) === 'analytics') timer = setInterval(() => { if (!document.hidden) refresh(); }, EVERY);
+    if (pollOnly && $('anAuto').checked && location.hash.slice(1) === 'analytics') { refresh(); timer = setInterval(() => { if (!document.hidden) refresh(); }, EVERY); }
   }
 
 
@@ -169,6 +179,15 @@
   const tipHide = () => { $('chxTip').hidden = true; };
   const vNote = (t, cls) => { $('vNote').innerHTML = t ? `<div class="note ${cls || 'note-info'}" style="margin-bottom:14px">${t}</div>` : ''; };
 
+  /* the number runs from the shown value to the new one in 600 ms */
+  function tween(node, to, f) {
+    if (to == null) { node.textContent = '–'; node._v = null; return; }
+    const from = node._v == null ? to : node._v; node._v = to; cancelAnimationFrame(node._raf);
+    if (from === to) { node.textContent = f(to); return; }
+    const t0 = performance.now();
+    const step = now => { const k = Math.min(1, (now - t0) / 600), e = 1 - Math.pow(1 - k, 3); node.textContent = f(from + (to - from) * e); if (k < 1) node._raf = requestAnimationFrame(step); else node.textContent = f(to); };
+    node._raf = requestAnimationFrame(step);
+  }
   function spark(vals) {
     const v = vals.filter(x => x != null); if (v.length < 2) return '<svg viewBox="0 0 100 30"></svg>';
     const lo = Math.min(...v), hi = Math.max(...v), r = hi - lo || 1;
@@ -177,8 +196,15 @@
   function vKpis(d) {
     VK.forEach(([k]) => { const x = d.kpis[k]; if (x && x.value != null) { const a = vspark[k] = vspark[k] || []; if (a.length === 0 || a[a.length - 1] !== x.value || true) a.push(x.value); if (a.length > 60) a.splice(0, a.length - 60); } });
     try { localStorage.setItem(VKEY, JSON.stringify({v: 1, k: vspark})); } catch { /* full */ }
-    $('vKpis').innerHTML = VK.map(([k, label, c, f]) => { const x = d.kpis[k] || {}; const ch = changed(x) && vprev[k] !== x.value;
-      return `<div class="vk ${c}${ch ? ' an-flash' : ''}"><b class="num">${x.value == null ? '–' : f(x.value)}</b><span>${esc(label)}</span>${arrow(x) || '<span class="an-d"></span>'}${spark(vspark[k] || [])}</div>`; }).join('');
+    const box = $('vKpis');
+    if (box.children.length !== VK.length) box.innerHTML = VK.map(([k, label, c]) => `<div class="vk ${c}"><b class="num"></b><span>${esc(label)}</span><span class="an-dx"></span><i class="sp"></i></div>`).join('');
+    VK.forEach(([k, label, c, f], i) => {
+      const x = d.kpis[k] || {}, tile = box.children[i], b = tile.querySelector('b');
+      if (changed(x) && vprev[k] !== x.value) { tile.classList.remove('an-flash'); void tile.offsetWidth; tile.classList.add('an-flash'); }
+      tween(b, x.value, f);
+      tile.querySelector('.an-dx').innerHTML = arrow(x) || '<span class="an-d"></span>';
+      tile.querySelector('.sp').outerHTML = '<i class="sp">' + spark(vspark[k] || []) + '</i>';
+    });
     vprev = Object.fromEntries(VK.map(([k]) => [k, (d.kpis[k] || {}).value]));
   }
   const svgBox = (box, W, H) => { box.innerHTML = ''; const s = el('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`}); box.appendChild(s); return s; };
@@ -272,9 +298,14 @@
     return esc(typeof v === 'object' ? JSON.stringify(v) : v);
   }
   async function vLoadTable() {
+    if (live) return;
     const key = $('vTopic').value;
-    try {
-      const t = await j(`/api/analytics/topic/${encodeURIComponent(key)}?limit=50`);
+    try { vTable(await j(`/api/analytics/topic/${encodeURIComponent(key)}?limit=50`)); }
+    catch (e) { $('vTable').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }
+  function vTable(t) {
+    {
+      const key = t.key;
       if (key !== $('vTopic').value) return;
       const box = $('vTable');
       if (!t.available || !t.rows.length) { box.innerHTML = `<div class="empty">${esc(t.reason || 'No records.')}</div>`; return; }
@@ -284,32 +315,73 @@
       const cols = t.columns;
       box.innerHTML = '<div class="tablewrap"><table class="data"><tr>' + cols.map(c => `<th class="${MONEY.test(c) ? 'n' : ''}">${esc(c)}</th>`).join('') + '</tr>' +
         rows.map(r => `<tr class="${fresh.has(r.id) ? 'an-new' : ''}">${cols.map(c => `<td class="an-cell${MONEY.test(c) ? ' n' : ''}">${fv(c, r.row[c])}</td>`).join('')}</tr>`).join('') + '</table></div>';
-    } catch (e) { $('vTable').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+    }
+  }
+  function renderValues(d) {
+    if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vAge', 'vIncome', 'vSource', 'vClaims', 'vTrend'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
+    vNote(d.notes && d.notes.length ? esc(d.notes.join(' ')) : '');
+    vdata = d; $('vStatus').className = 'vc';
+    $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} customers read${d.partial ? ' (catching up, the numbers are not complete yet)' : ''}. The arrow shows the change since the last refresh.`;
+    vKpis(d); vType(d); vStatus(d); vAge(d); vIncome(d); vSource(d); vClaims(d); vTrend(d);
   }
   async function vRefresh() {
-    try {
-      const d = await j('/api/analytics/values?minutes=' + minutes);
-      if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vAge', 'vIncome', 'vSource', 'vClaims', 'vTrend'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
-      vNote(d.notes && d.notes.length ? esc(d.notes.join(' ')) : '');
-      vdata = d; $('vStatus').className = 'vc';
-      $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} customers read${d.partial ? ' (partly: reading took too long)' : ''}. The arrow shows the change since the last refresh.`;
-      vKpis(d); vType(d); vStatus(d); vAge(d); vIncome(d); vSource(d); vClaims(d); vTrend(d);
-      vLoadTable();
-    } catch (e) { vNote(esc(e.message), 'note-bad'); }
+    try { const d = await j('/api/analytics/values?minutes=' + minutes); renderValues(d); if (d.available) await vLoadTable(); }
+    catch (e) { vNote(esc(e.message), 'note-bad'); }
   }
-  $('vTopic').addEventListener('change', () => { $('vTable').innerHTML = '<div class="empty">Reading the topic.</div>'; vLoadTable(); });
+  $('vTopic').addEventListener('change', () => { $('vTable').innerHTML = '<div class="empty">Reading the topic.</div>'; if (es) openStream(); else vLoadTable(); });
   document.addEventListener('bublex:analytics-refresh', vRefresh);
+
+
+  /* ================= live: Server-Sent Events ================= */
+  let es = null, fails = 0, live = false, lastEvent = 0, ageTimer = null, got = false;
+  function paint(state) {
+    const chip = $('anLive'); if (!chip) return;
+    const age = lastEvent ? Math.max(0, Math.round((Date.now() - lastEvent) / 1000)) : null;
+    chip.className = 'an-live ' + state;
+    chip.querySelector('span').textContent = state === 'on' ? (age == null ? 'live' : `live, last update ${age} s ago`) : state === 'paused' ? 'paused (tab hidden)' : state === 'poll' ? 'polling every 4 s' : 'connecting';
+  }
+  function onEvent(e) {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    fails = 0; got = true; live = true; lastEvent = Date.now();
+    if (m.overview && m.overview.minutes && m.overview.minutes !== minutes) return;
+    renderOverview(m.overview || {available: false, reason: 'No data.'});
+    renderValues(m.values || {available: false});
+    if (m.table && m.table.key === $('anTopic').value) table(m.table);
+    if (m.vtable && m.vtable.key === $('vTopic').value) vTable(m.vtable);
+    const c = m.consumer || {};
+    $('anConsumer').textContent = c.state === 'catching_up' ? `Catching up with the topics: ${c.progress_text || ''}` :
+      c.state === 'error' ? `Consumer problem: ${c.error || ''}` : `Consumer on pod ${m.pod}: ${fmt(c.assigned || 0)} partitions, lag ${m.lag == null ? '–' : fmt(m.lag)}, ${fmt(c.messages || 0)} records read`;
+    if (m.pod) { $('podName').textContent = m.pod; }
+    if (m.pod_url) setPod(m);
+    paint('on');
+  }
+  function openStream() {
+    closeStream();
+    if (!window.EventSource || !$('anAuto').checked || document.hidden || location.hash.slice(1) !== 'analytics') return;
+    const q = `minutes=${minutes}&topic=${encodeURIComponent($('anTopic').value)}&vtopic=${encodeURIComponent($('vTopic').value)}`;
+    es = new EventSource('/api/analytics/stream?' + q);
+    es.addEventListener('state', onEvent);
+    es.onerror = () => { fails++; paint('wait'); if (fails >= 3) { closeStream(); live = false; paint('poll'); schedule(true); } };   // EventSource reconnects by itself until then
+    clearInterval(ageTimer); ageTimer = setInterval(() => paint(es ? 'on' : 'poll'), 1000);
+    paint('wait');
+  }
+  function closeStream() { if (es) { es.close(); es = null; } clearInterval(ageTimer); live = false; }
+  document.addEventListener('visibilitychange', () => {
+    if (location.hash.slice(1) !== 'analytics') return;
+    if (document.hidden) { closeStream(); paint('paused'); } else { fails = 0; start(); }
+  });
+  function start() { if ($('anAuto').checked) { openStream(); if (!es) refresh(); } else { paint('poll'); refresh(); } }
 
   $('anWindow').addEventListener('click', e => {
     const b = e.target.closest('button[data-min]'); if (!b) return;
     minutes = Number(b.dataset.min);
     $('anWindow').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b));
-    refresh();
+    start();
   });
-  $('anAuto').addEventListener('change', schedule);
+  $('anAuto').addEventListener('change', () => { clearInterval(timer); if ($('anAuto').checked) start(); else { closeStream(); paint('poll'); } });
   $('anRefresh').addEventListener('click', refresh);
-  $('anTopic').addEventListener('change', () => { $('anTable').innerHTML = '<div class="empty">Reading the topic.</div>'; loadTable(); });
-  document.addEventListener('bublex:route', e => { if (e.detail.view === 'analytics') { refresh(); } schedule(); });
-  if (location.hash.slice(1) === 'analytics') { refresh(); schedule(); }
+  $('anTopic').addEventListener('change', () => { $('anTable').innerHTML = '<div class="empty">Reading the topic.</div>'; if (es) openStream(); else loadTable(); });
+  document.addEventListener('bublex:route', e => { if (e.detail.view === 'analytics') start(); else { closeStream(); clearInterval(timer); } });
+  if (location.hash.slice(1) === 'analytics') start();
   window.addEventListener('resize', () => { if (data && location.hash.slice(1) === 'analytics') rateChart(data); });
 })();

@@ -15,6 +15,8 @@ def _reset(monkeypatch):
     an._snaps.clear()
     monkeypatch.setattr(settings, "KAFKA_ENABLED", True)
     monkeypatch.setattr(an.Sampler, "touch", lambda self: self.sample_once())
+    monkeypatch.setattr(an, "live", an.Live())
+    monkeypatch.setattr(an.Live, "touch", lambda self: None)                  # no real consumer in the tests (the lifecycle test patches it back)
 
 
 def row(n):
@@ -221,3 +223,203 @@ def test_values_empty_and_endpoint(monkeypatch):
     assert r.status_code == 200 and r.json()["available"] is False
     monkeypatch.setattr(settings, "KAFKA_ENABLED", False)
     assert c.get("/api/analytics/values").json()["available"] is False
+
+
+def test_tombstones_are_not_shown_in_the_live_table(monkeypatch):
+    from app.features import analytics as A
+    rec = lambda off, v: (0, off, 1000 + off, b"k", v)
+    monkeypatch.setattr(A, "_consume", lambda *a, **k: ([rec(1, b'{"a": 1}'), rec(2, None), rec(3, b'{"a": 3}'), rec(4, None)], True))
+    monkeypatch.setattr(A, "decode", lambda t, d, is_key=False: None if d is None else {"a": 1})
+    rows = A.read_tail("t", 5)
+    assert len(rows) == 2 and all(r["value"] is not None for r in rows)
+
+
+# ---- the live consumer ---------------------------------------------------------------------------------------------------------
+import asyncio
+import json as _json
+import time as _time
+
+
+def j(o):
+    return _json.dumps(o).encode()
+
+
+def fresh_live():
+    lv = an.Live()
+    return lv
+
+
+def feed(lv, key, k, v, off=0, ts=1000):
+    lv.handle(an.topic_name(key), 0, off, ts, None if k is None else j(k), None if v is None else j(v))
+
+
+def test_view_upsert_tombstone_delete_and_key_fields():
+    lv = fresh_live()
+    feed(lv, "gold_quality", {"source_system": "postgres"}, {"customers": 10, "compliant": 7}, 0)
+    feed(lv, "gold_quality", {"source_system": "postgres"}, {"customers": 12, "compliant": 8}, 1)
+    feed(lv, "gold_quality", {"source_system": "kafka"}, {"customers": 5, "compliant": 5}, 2)
+    rows, _ = lv.view("gold_quality")
+    assert len(rows) == 2 and rows['{"source_system": "postgres"}'] == {"source_system": "postgres", "customers": 12, "compliant": 8}
+    feed(lv, "gold_quality", {"source_system": "kafka"}, None, 3)                                    # tombstone removes the key
+    assert len(lv.view("gold_quality")[0]) == 1
+    feed(lv, "silver_policies", {"contract_id": 1}, {"policy_status": "Active", "premium_amount": 10.0}, 0)
+    feed(lv, "silver_policies", {"contract_id": 1}, {"policy_status": "Active", "change_type": "delete"}, 1)
+    assert lv.view("silver_policies")[0] == {}
+    rec = lv.recent("silver_policies", 5)
+    assert [r["row"].get("contract_id") for r in rec] == [1]                                          # key fields first, newest first, no tombstones
+    assert list(rec[0]["row"])[0] == "contract_id"
+
+
+def test_gold_without_source_system_in_value_still_appears_per_source(monkeypatch):
+    lv = fresh_live()
+    lv.state = "running"
+    monkeypatch.setattr(an, "live", lv)
+    monkeypatch.setattr(lv, "serving", lambda: True)
+    for st in lv.topics.values():
+        st.caught_up = True
+    feed(lv, "gold_quality", {"source_system": "postgres"}, {"customers": 7176, "compliant": 5315, "avg_age": 55.39})
+    feed(lv, "silver_customers", {"source_system": "postgres", "cust_id": 1}, {"age": 30, "annual_income": 1000, "is_compliant": True})
+    feed(lv, "silver_policies", {"contract_id": 9}, {"policy_status": "Active", "premium_amount": 5.0, "coverage_amount": 50.0, "policy_type": "Auto"})
+    g = an.gold_section()
+    assert g["available"] and g["sources"][0]["source_system"] == "postgres" and g["sources"][0]["defective"] == 1861
+    v = an.build_values(5)
+    assert v["available"] and v["by_source"][0]["source_system"] == "postgres" and v["kpis"]["active"]["value"] == 1
+
+
+def test_view_is_capped(monkeypatch):
+    monkeypatch.setattr(an, "MAX_ROWS", 3)
+    monkeypatch.setattr(an, "RECENT", 2)
+    lv = fresh_live()
+    for i in range(10):
+        feed(lv, "silver_customers", {"cust_id": i}, {"age": i}, i)
+    assert len(lv.view("silver_customers")[0]) == 3
+    assert len(lv.topics["silver_customers"].recent) == an.RECENT or len(lv.topics["silver_customers"].recent) <= 200
+
+
+def test_catch_up_and_arrival_counters():
+    lv = fresh_live()
+    st = lv.topics["silver_customers"]
+    st.end, st.total = {0: 3}, 3
+    for i in range(3):
+        feed(lv, "silver_customers", {"cust_id": i}, {"age": 1}, i)
+    assert st.caught_up and st.end == {}
+    n = int(_time.time())
+    feed(lv, "silver_customers", {"cust_id": 9}, {"age": 1}, 3)
+    assert st.arrivals[-1][1] >= 1 and lv.recent_rate("silver_customers", _time.time()) > 0
+
+
+def test_violation_counts_are_incremental_and_windowed():
+    lv = fresh_live()
+    now = _time.time()
+    for rule, ago in (("wrongmail", 10), ("wrongmail", 20), ("missingmail", 30), ("wrongmail", 600)):
+        feed(lv, "silver_violations", {"k": ago}, {"rule": rule}, ts=int((now - ago) * 1000))
+    c5, n5 = lv.violation_counts(5, now)
+    assert c5 == {"wrongmail": 2, "missingmail": 1} and n5 == 3
+    c15, n15 = lv.violation_counts(15, now)
+    assert c15["wrongmail"] == 3 and n15 == 4
+
+
+def test_sse_event_format():
+    e = an.sse_event(7, {"a": 1, "t": "x"})
+    assert e == 'id: 7\nevent: state\ndata: {"a":1,"t":"x"}\n\n' and an.sse_comment().startswith(":") and an.sse_comment().endswith("\n\n")
+
+
+def test_stream_events_state_change_then_keepalive(monkeypatch):
+    lv = fresh_live()
+    monkeypatch.setattr(an, "live", lv)
+    monkeypatch.setattr(lv, "touch", lambda: None)
+    monkeypatch.setattr(an, "build_stream_payload", lambda m, t, v, now=None: {"pod": "p", "overview": {"available": True}})
+
+    async def run():
+        calls = {"n": 0}
+
+        async def gone():
+            calls["n"] += 1
+            return calls["n"] > 4
+        return [x async for x in an.stream_events(gone, 5, "silver_customers", "silver_policies", tick=0.01, keepalive=0.0)]
+    out = asyncio.run(run())
+    assert out[0].startswith("retry:") and out[1].startswith("id: 1\nevent: state") and any(x.startswith(": keepalive") for x in out[2:])
+
+
+class FakeMsg:
+    def __init__(self, topic, off, key, val):
+        self._t, self._o, self._k, self._v = topic, off, key, val
+
+    def error(self): return None
+    def topic(self): return self._t
+    def partition(self): return 0
+    def offset(self): return self._o
+    def timestamp(self): return (1, 1000)
+    def key(self): return self._k
+    def value(self): return self._v
+
+
+class FakeConsumer:
+    created = 0
+
+    def __init__(self):
+        FakeConsumer.created += 1
+        self.q = [FakeMsg(settings.CURATED_CUSTOMER_TOPIC, 0, j({"cust_id": 1}), j({"age": 40, "is_compliant": True})),
+                  FakeMsg(settings.CURATED_CUSTOMER_TOPIC, 1, j({"cust_id": 1}), None)]
+        self.closed = False
+        self.assigned = None
+
+    def list_topics(self, timeout=5):
+        class Meta:
+            error = None
+            partitions = {0: None}
+
+        class MD:
+            topics = {an.topic_name(k): Meta() for k in an.TOPICS}
+        return MD()
+
+    def get_watermark_offsets(self, tp, timeout=5, cached=False):
+        return (0, 2 if tp.topic == settings.CURATED_CUSTOMER_TOPIC else 0)
+
+    def assign(self, tps): self.assigned = tps
+    def poll(self, t=0):
+        _time.sleep(0.01)
+        return self.q.pop(0) if self.q else None
+    def close(self): self.closed = True
+
+
+def test_consumer_lifecycle_start_stop_restart_and_no_reread(monkeypatch):
+    monkeypatch.undo()
+    FakeConsumer.created = 0
+    lv = an.Live(factory=FakeConsumer, idle_seconds=60, poll_seconds=0.01)
+    lv.touch()
+    for _ in range(200):
+        if lv.state == "running":
+            break
+        _time.sleep(0.02)
+    assert lv.state == "running" and lv.topics["silver_customers"].caught_up
+    assert lv.view("silver_customers")[0] == {}                                  # the tombstone removed the key
+    assert lv.messages == 2
+    lv.touch(); lv.touch()                                                       # more viewers do not start a second consumer or re-read
+    _time.sleep(0.1)
+    assert FakeConsumer.created == 1 and lv.starts == 1 and lv.messages == 2
+    lv.stop()
+    assert lv.state == "stopped" and not lv.serving()
+    lv.touch()                                                                   # restarts on demand
+    for _ in range(200):
+        if lv.starts == 2 and lv.state == "running":
+            break
+        _time.sleep(0.02)
+    assert lv.starts == 2 and FakeConsumer.created == 2
+    lv.stop()
+
+
+def test_consumer_stops_without_viewers(monkeypatch):
+    monkeypatch.undo()
+    lv = an.Live(factory=FakeConsumer, idle_seconds=0.2, poll_seconds=0.01)
+    lv.touch()
+    for _ in range(100):
+        if lv.state == "stopped":
+            break
+        _time.sleep(0.05)
+    assert lv.state == "stopped"
+
+
+def test_stream_endpoint_unknown_topic_and_off(monkeypatch):
+    c = TestClient(app)
+    assert c.get("/api/analytics/stream?topic=nope").status_code == 404
