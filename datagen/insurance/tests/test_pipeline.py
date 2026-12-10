@@ -63,7 +63,7 @@ def test_counts_without_anything_switched_on_are_all_unmeasured_with_a_reason(cl
     monkeypatch.setattr(settings, "POSTGRES_ENABLED", False)
     monkeypatch.setattr(settings, "KAFKA_ENABLED", False)
     st = stations(client)
-    assert list(st) == ["pg", "direct", "cdc", "curated", "violations"]
+    assert list(st) == ["pg", "direct", "cdc", "curated", "violations", "gold"]
     assert all(not s["measured"] and s["value"] is None and s["reason"] for s in st.values())
     assert "switched off" in st["pg"]["reason"] and "switched off" in st["direct"]["reason"]
 

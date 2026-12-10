@@ -111,13 +111,14 @@ def flow_counts() -> dict[str, Any]:
     t0 = time.time()
     pg_n, pg_why = pg_customer_count()
     topics = {"direct": settings.KAFKA_CUSTOMER_TOPIC, "cdc": settings.CDC_CUSTOMER_TOPIC,
-              "curated": settings.CURATED_CUSTOMER_TOPIC, "violations": settings.GOVERNANCE_TOPIC}
+              "curated": settings.CURATED_CUSTOMER_TOPIC, "violations": settings.GOVERNANCE_TOPIC, "gold": settings.AGGREGATE_TOPIC}
     counts = kafka_counts(list(topics.values()))
     labels = {"direct": "Direct customer topic", "cdc": "Change topic, customers",
-              "curated": "Curated customer topic", "violations": "Violations topic"}
+              "curated": "Curated customer topic", "violations": "Violations topic", "gold": "Gold topic, quality by source"}
     absent = {"cdc": (not settings.CONNECT_URL, "Debezium is not part of this setup, so nothing writes this topic"),
               "curated": (not settings.CMF_URL, "Flink is not part of this setup, so nothing writes this topic"),
               "violations": (not settings.CMF_URL, "Flink is not part of this setup, so nothing writes this topic"),
+              "gold": (not settings.CMF_URL, "Flink is not part of this setup, so nothing writes this topic"),
               "direct": (False, "")}
     stations = [{"id": "pg", "label": "Customers in PostgreSQL", "unit": "customers", "topic": None,
                  "value": pg_n, "measured": pg_n is not None, "reason": pg_why}]
@@ -140,7 +141,7 @@ async def api_flow_counts():
         log.warning("flow_counts_failed", error=_short(e))
         why = f"the numbers could not be read: {_short(e)}"
         return {"stations": [{"id": i, "label": i, "unit": "events", "topic": None, "value": None, "measured": False, "reason": why}
-                             for i in ("pg", "direct", "cdc", "curated", "violations")], "at": time.time(), "ms": 0}
+                             for i in ("pg", "direct", "cdc", "curated", "violations", "gold")], "at": time.time(), "ms": 0}
 
 
 # =============================================================================================================================

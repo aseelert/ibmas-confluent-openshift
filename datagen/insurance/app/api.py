@@ -121,9 +121,11 @@ def _startup_block(listen: Optional[str]) -> None:
               ("Kafka", on_off(s.KAFKA_ENABLED, f"{s.KAFKA_BOOTSTRAP_SERVERS}, messages as {s.kafka_message_format}")),
               ("Oracle", on_off(s.ORACLE_ENABLED, "on"))]
     rows = [("Release", f"{app.version} ({release()})"),
-            ("Open", public or local or "address not known (set PUBLIC_URL)"),
-            ("Listens on", listen if (public or (listen and listen != local)) else ""),
-            ("API", f"{public or local}/api-docs  and  {public or local}/swagger" if (public or local) else ""),
+            # Inside a pod "localhost" is no address a person can open: without PUBLIC_URL say how to get one.
+            ("Open", public or ("through the Route or Service of this deployment (set PUBLIC_URL to show the address here)" if namespace
+                                else local or "address not known (set PUBLIC_URL)")),
+            ("Listens on", listen if (public or namespace or (listen and listen != local)) else ""),
+            ("API", f"{public or local}/api-docs  and  {public or local}/swagger" if (public or (local and not namespace)) else "/api-docs  and  /swagger"),
             ("Runs as", f"pod {s.POD_NAME}" + (f" in namespace {namespace}" if namespace else "") + f", Python {platform.python_version()}, pid {os.getpid()}"),
             ("Started", datetime.fromtimestamp(STARTED_AT, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")),
             *[(name, text) for name, text in writes],

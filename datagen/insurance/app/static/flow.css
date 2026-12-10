@@ -1,6 +1,6 @@
 /* Insurance Bublex: the bubble view on the Live stream page. Loaded after app.css, uses its tokens. */
 .flow-card{padding:20px 22px 16px}
-.flow-stage{position:relative;width:100%;max-width:1240px;margin:0 auto;aspect-ratio:1200/448}
+.flow-stage{position:relative;width:100%;max-width:1240px;margin:0 auto;aspect-ratio:1200/585}
 .flow-stage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .flow-stage .lane{fill:none;stroke:var(--line-2);stroke-width:2.5;stroke-dasharray:1 9;stroke-linecap:round}
 .fs rect{fill:var(--surface-2);stroke:var(--line-2);stroke-width:1.5}
@@ -92,7 +92,14 @@
 @media(prefers-reduced-motion:reduce){.fs.err{animation:none}}
 
 /* the Flink box: two steps, the four rule colours, and the split into two outputs */
-.fm-h{font:600 13px var(--sans)}.fm-s{font:500 11px var(--sans);fill:#c9cbe6}
+.fm-h{font:600 13px var(--sans)}.fm-s{font:500 11.5px var(--sans);fill:#c9cbe6}
 .fm-line{stroke:#4a4d7a;stroke-width:1.2;fill:none}
 .fm-dot{fill:var(--rc);stroke:rgba(255,255,255,.35);stroke-width:1}
 .fl-in.ghost .fm{fill:var(--ink-2)}.fl-in.ghost .fm-s{fill:var(--ink-3)}.fl-in.ghost .fm-line{stroke:var(--line-2)}.fl-in.ghost .fm-dot{opacity:.5}
+
+/* gold: the aggregate per source system */
+.fs.bin.gold rect{fill:#fff6d6;stroke:#efd98a}
+.fs.gold.pulse rect{animation:gold-pulse .9s ease-out}
+@keyframes gold-pulse{0%{stroke:#e0a52e;stroke-width:4;filter:drop-shadow(0 0 8px rgba(224,165,46,.65))}100%{stroke-width:1;filter:none}}
+.bub.gold{width:18px;height:18px;margin:-9px 0 0 -9px;background:radial-gradient(circle at 32% 26%,#fff 0,#ffe9a3 35%,#e8b33c 100%);box-shadow:0 3px 8px rgba(200,150,30,.4);pointer-events:none}
+.bub.gold .sat{display:none}

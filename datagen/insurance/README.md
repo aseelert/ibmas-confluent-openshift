@@ -248,9 +248,71 @@ each. After that a line appears only when something happens:
 - The release is the git commit and build time that `scripts/deploy.sh` passes to the image build (`APP_RELEASE`, `APP_BUILT`).
   Without them the block says how old the newest application file is. `GET /healthz` returns the same release.
 
+### Schemas: export, register, and a schema evolution demo
+
+The tab "Schema versions" (Connections, Kafka / Schema Registry) has three tools.
+
+- **Use these schemas in another registry:** Copy schema, Copy curl and Download .avsc for the customer and the policy schema. The
+  same files and import commands are in [`schemas/`](schemas/README.md), for Confluent Platform, Confluent Cloud, Karapace and
+  Apicurio (the last three commands are written from the documentation and were not run here).
+- **Register missing schemas:** appears when a subject of the generator is not in the registry. It never changes a subject that
+  exists. On the command line: `python -m app.cli schemas register`. An Avro send registers the subjects too; with JSON nothing is
+  registered.
+- **Try schema evolution:** start, add an optional field, try a breaking change, reset. It only works on the demo subject
+  `insurance.demo.evolution-value`. The breaking change is tested with the registry's compatibility check and is never stored.
+
+English and German data use the same Avro schema and the same field names. Only the values differ. A message on the direct Kafka
+topics does not say which language it is; in PostgreSQL the column `locale` does.
+
+### Real numbers in the bubble view, and repairing defects
+
+A green chip in "Watch the rows travel" is a measured number: customers in PostgreSQL and events in the direct, change, curated
+and violations topics, with the change since the last round and since the page was opened. A topic holds events, not customers.
+A defective customer stays in the curated topic with `is_compliant = false` and also produces one violation event per broken
+rule for every change event. Parts that are not in the setup keep the calculated picture, labelled "calculated here".
+
+"Repair defects" counts defective customers per rule from the real columns (never from the Governance column). "Repair 10" and
+"Repair all" fix the newest ones in one transaction: an e-mail built from the name, a marital status in the language of the row,
+a date of birth for an age between 25 and 70. Every repaired customer is an update event for Debezium.
+API: `GET /api/flow/counts`, `GET /api/defects`, `POST /api/repair`.
+
+### Remembered settings, presets and scenarios
+
+- The settings of Generate and Live stream are kept in this browser. "Reset to defaults" restores the environment values.
+- Presets on Generate fill the four defect shares: Clean demo, Typical, Bad data day, As the scheduled stream.
+- Scenario on Live stream, while repeating: Spike (2 minutes with 30 % missing and 15 % malformed e-mail) or Slow decay
+  (3 minutes, falling back to the Generate settings). The "Data settings" row shows the shares of the next round and the time
+  left. A manual round always uses the Generate settings.
+
+### Charts on History
+
+The card "Over time" has a period switch (15 min, 1 h, 6 h, 24 h). Left: new customers per bar, stacked into clean and the four
+defects, and the share of defective customers. Right: rows written by streaming rounds and the round duration (median and
+longest); a red dot marks a bar with a failed round. A customer with several defects is counted once, under the first matching
+rule. End-to-end delay over time is not charted, because no stage stores a time per record.
+
+### Controlling the scheduled stream (OpenShift only, optional)
+
+When the page runs on OpenShift and its service account has the optional Role at the end of `openshift/datagen.yaml`, the Live
+stream page shows whether the CronJob runs or is paused, its last five runs, a Pause / Resume button and a form for the
+`STREAM_*` values in the ConfigMap. A saved change is used by the next CronJob run, within a minute; the web pods keep the values
+they started with until they restart. Everywhere else (Docker, a laptop, a cluster without the Role) the page shows the plain
+information card and one line saying why control is not offered. Applying the manifest again resets the `STREAM_*` values to the
+ones in the file. This part was tested against a simulated Kubernetes API only.
+
+### Checks that can now fail, and German values
+
+- "Numbers across the stages" fails only when the stage in front runs and the stage behind stays silent: Debezium running with no
+  events for rows of the last 24 hours, Flink running with an empty curated or violations topic, or a change stream more than
+  5 minutes behind. A stopped part only warns here; what cannot be judged is skipped.
+- The delay of the change stream is worded for both directions: a topic as new as or newer than the newest row change is "up to
+  date".
+- "Every policy has a customer" fails on a policy without a customer and warns when the foreign key is missing.
+- German datasets carry Männlich / Weiblich and German job titles. Rows written before this change keep their old values.
+
 ## Tested and not tested
 
-Tested locally: unit tests (111, including characterization tests that pin the original Kafka and Oracle variables, schemas and
+Tested locally: unit tests (310, including characterization tests that pin the original Kafka and Oracle variables, schemas and
 table names), PostgreSQL, Kafka JSON and Avro with Schema Registry (Apache Kafka in Docker), Oracle Free, Debezium CDC, `validate`,
 governance SQL in Flink 2.3 batch mode. Tested on OpenShift with Confluent Platform (SASL_SSL, private CA): connection checks for
 PostgreSQL, Kafka, Schema Registry, Connect and CMF, an Avro send and a PostgreSQL write from inside the cluster, and database

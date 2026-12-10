@@ -71,7 +71,8 @@ CATALOG: list[tuple[str, str, str, str]] = [
      "Passes when the database enforces it with a foreign key from policies to customers. Without that key the check counts the "
      "policies whose customer is missing: any such policy is a failure, because it would break every join."),
     ("postgres", "generator.last_run", "Last streaming round",
-     "A successful round less than two minutes ago means the CronJob is alive."),
+     "Reads the rounds this pod ran itself (kept in its memory, not in the database): a successful one less than two minutes ago "
+     "passes, a failed one warns. The CronJob runs in its own pod, so its rounds are not visible here and nothing can be said about them."),
     ("kafka", "kafka.connect", "Login", "The producer can reach the brokers and log in."),
     ("kafka", "kafka.brokers", "Brokers", "There are enough brokers for the configured replication factor."),
     ("kafka", "topic.", "Topic health",
@@ -171,17 +172,25 @@ def check_postgres() -> list[Check]:
         cnt = conn.execute(f"SELECT (SELECT count(*) FROM {s}.customers), (SELECT count(*) FROM {s}.policies)").fetchone()
         out.append(_c("postgres.counts", "pass" if cnt[0] else "warn", f"customers={cnt[0]}, policies={cnt[1]}", customers=cnt[0], policies=cnt[1]))
         out.append(integrity_check(*_integrity_facts(conn, s)))
-        from . import runlog
-        rec = runlog.recent(1)
-        if rec:
-            last = rec[0]
-            age = round(time.time() - last["ts"])
-            out.append(_c("generator.last_run", "pass" if last["ok"] and age < 120 else "warn",
-                          f"{age} s ago on {last['pod']}, ok={last['ok']}" + (f", error: {last['error']}" if last["error"] else "")
-                          + " (this pod's memory)"))
-        else:
-            out.append(_c("generator.last_run", "warn", "no round recorded in this pod's memory yet"))
+        out.append(last_round_check())
     return out
+
+
+def last_round_check() -> Check:
+    """The last streaming round this pod ran. The history is in the memory of the pod, so the CronJob (its own pod) is not in it."""
+    from . import runlog
+    rec = runlog.recent(1)
+    if not rec:
+        return _c("generator.last_run", "skip", "this pod has not run a round yet; the CronJob runs in its own pod, which this pod cannot see")
+    last = rec[0]
+    age = round(time.time() - last["ts"])
+    text = (f"{age} s ago on {last['pod']}, ok={last['ok']}" + (f", error: {last['error']}" if last["error"] else "")
+            + " (this pod's memory)")
+    if not last["ok"]:
+        return _c("generator.last_run", "warn", text)
+    if age < 120:
+        return _c("generator.last_run", "pass", text)
+    return _c("generator.last_run", "skip", text + ". Older than two minutes: this pod cannot tell whether the CronJob runs.")
 
 
 def _integrity_facts(conn, s: str) -> tuple[bool, int, int]:

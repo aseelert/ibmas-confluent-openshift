@@ -406,3 +406,12 @@ def test_german_addresses_phones_and_domains():
         assert re.fullmatch(r"\+49-1\d\d-\d{7}", c.phone_number)
         assert re.search(r" \d{1,3}$", c.street_address)
         assert c.email.endswith(".de") and c.email.isascii()
+
+
+# ---- last round: the history is in this pod's memory --------------------------------------------------------------------------------
+@pytest.mark.parametrize("rec, status", [(None, "skip"), ({"ok": True, "age": 30}, "pass"), ({"ok": True, "age": 900}, "skip"),
+                                         ({"ok": False, "age": 30}, "warn")])
+def test_last_round_only_claims_what_this_pod_knows(monkeypatch, rec, status):
+    from app import runlog
+    monkeypatch.setattr(runlog, "recent", lambda n: [] if rec is None else [{"ts": time.time() - rec["age"], "ok": rec["ok"], "pod": "p1", "error": None}])
+    assert validation.last_round_check()["status"] == status

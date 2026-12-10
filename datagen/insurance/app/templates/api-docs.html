@@ -23,6 +23,7 @@
       <a href="#a-conn">Connections and checks</a>
       <a href="#a-ops">Stream, validate, history</a>
       <a href="#a-logs">Logs and schemas</a>
+      <a href="#a-tools">Pipeline tools</a>
       <a href="#a-health">Health</a>
       <b>Examples</b>
       <a href="#a-curl">A complete run with curl</a>
@@ -99,6 +100,23 @@
         <div class="ep"><span class="verb get">GET</span><code>/api/logs?level=INFO&amp;q=kafka&amp;rid=&amp;after=0&amp;limit=300</code><span>The newest log lines of the pod that answers, oldest first. <code>level</code> is the lowest level returned, <code>q</code> a text to search, <code>rid</code> one request, <code>after</code> a sequence number to continue from. Passwords, keys and tokens are replaced by <code>***</code> before a line is kept.</span></div>
         <div class="ep"><span class="verb put">PUT</span><code>/api/logs/level</code><span>Body <code>{"level": "DEBUG"}</code>. Changes what this pod logs until it restarts. The lasting setting is the variable <code>LOG_LEVEL</code>; <code>LOG_FORMAT=json</code> writes one JSON object per line.</span></div>
         <div class="ep"><span class="verb get">GET</span><code>/api/schemas</code><span>The subjects of the Schema Registry with their versions, schema ids, fields and what each version changed against the one before, plus the two schemas this application registers on its first Avro send. Read only.</span></div>
+      </div></section>
+
+      <section class="card" id="a-tools"><div class="card-pad">
+        <h2>Pipeline tools</h2>
+        <p class="muted">A service that is switched off or not reachable is an answer with status 200 and <code>available: false</code> or <code>ok: false</code> plus a reason, not an error.</p>
+        <div class="ep"><span class="verb get">GET</span><code>/api/flow/counts</code><span>Measured numbers for the bubble view: customers in PostgreSQL and events in the direct, change, curated and violations topics. Each entry has <code>measured</code> and, when it is false, a <code>reason</code>.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/defects</code><span>Defective customers in PostgreSQL per rule, counted on the real columns.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/api/repair</code><span>Body <code>{"rules": ["missingmail"], "limit": 10}</code>, both optional (limit 1 to 5000). Repairs the newest defective rows in one transaction; returns counts per rule and a sample with before and after.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/history/series?minutes=60</code><span>Zero-filled time buckets for the charts on History: new customers by defect, share of defective customers, rounds and their duration. At most 1440 minutes.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/schemas/export</code><span>The two schemas of the generator with subject, <code>.avsc</code> text, request body and a curl command with placeholders.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/api/schemas/register</code><span>Registers the subjects of the generator when they are missing. A subject that exists is never changed.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/schemas/demo</code><span>State of the schema evolution demo on the subject <code>insurance.demo.evolution-value</code>.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/api/schemas/demo</code><span>Body <code>{"step": "start"}</code>; steps are start, compatible, incompatible and reset. The incompatible step only asks the compatibility check of the registry and stores nothing.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/cron</code><span>The scheduled stream on OpenShift: <code>available</code> with a reason, the CronJob state, the live <code>STREAM_*</code> values and the last five runs.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/api/cron/suspend</code><span>Body <code>{"suspended": true}</code>. Pauses or resumes the CronJob. 409 with the reason where the cluster does not allow it.</span></div>
+        <div class="ep"><span class="verb put">PUT</span><code>/api/cron/settings</code><span>Body with <code>STREAM_*</code> keys of the allowlist. Used by the next CronJob run. Unknown keys and values out of range are refused with 422.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/analytics/overview?minutes=15</code><span>Streaming Analytics: event rates per topic and the figures of the curated and aggregate topics. See also <code>/api/analytics/values</code>, <code>/api/analytics/topic/{key}</code> and the event stream <code>/api/analytics/stream</code>.</span></div>
       </div></section>
 
       <section class="card" id="a-health"><div class="card-pad">

@@ -79,9 +79,10 @@ and Confluent Cloud implement the same calls; if one of them answers differently
 
 ## Make sure the subjects exist (also locally)
 
-An Avro send registers the schema by itself with the first message (the serializer's default). With `KAFKA_MESSAGE_FORMAT=json`
-nothing is registered. So on a fresh local stack (`docker compose -f docker-compose.local.yml up -d`) the Schema Registry is empty until
-the first Avro send. `docker-compose.local.yml` needs no extra container for this: the application has its own register action.
+An Avro send registers the schema by itself with the first message (the serializer's default). `KAFKA_MESSAGE_FORMAT` defaults to `auto`:
+Avro when `KAFKA_SCHEMA_REGISTRY_URL` is set, JSON otherwise. With JSON (or `KAFKA_MESSAGE_FORMAT=json`) nothing is registered. So on a fresh
+local stack (`docker compose -f docker-compose.local.yml up -d`) the Schema Registry is empty until the first Avro send, and stays empty for a
+setup that sends JSON. `docker-compose.local.yml` needs no extra container for this: the application has its own register action.
 
 * Page: the tab Schema versions shows a note "Register missing schemas" while a subject of the generator is missing.
 * API: `POST /api/schemas/register`. Per subject the answer says `existed`, `registered` (with id and version) or `failed` (with the registry's reason).
