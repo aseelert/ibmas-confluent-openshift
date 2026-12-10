@@ -13,7 +13,8 @@
     or: [300, 385], f1: [800, 140], f2: [800, 250], fl: [880, 195], o1: [985, 140], o2: [985, 250], ok: [1085, 80], gold: [1305, 80], bad: [1085, 310]};
   const RULE = {missingmail: ['e-mail missing', 'EmailAddress'], wrongmail: ['e-mail malformed', 'EmailAddress'],
     missingmarital: ['marital status missing', 'MaritalStatus'], outofrangeage: ['age outside 18 to 90', 'DateOfBirth']};
-  const all = [], slots = {ok: [], bad: []}, totals = {ok: 0, bad: 0, pg: 0, k1: 0, k2: 0, blocked: 0, rules: {}};
+  const all = [], slots = {ok: [], bad: []}, totals = {ok: 0, bad: 0, pg: 0, k1: 0, k2: 0, blocked: 0, gold: 0, rules: {}};
+  let inflight = 0;       // bubbles on their way: with many at once they get smaller and lose their letters
   let timers = [], lastShape = null, lastRound = null, fail = {};     // fail: places that refused this round: {pg|k2|or|gen: {label, message, errors}}
   const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
   const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
@@ -123,7 +124,7 @@
       ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20)}
  ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('gold', 56)}${mark('bad', 56)}
       <text class="fc" id="fcPg" x="342" y="${P.pg[1] + 5}"></text><text class="fc" id="fcK1" x="752" y="${P.k1[1] + 5}"></text><text class="fc" id="fcK2" x="752" y="${P.k2[1] + 5}"></text>
-      <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text>
+      <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text><text class="fc big gold" id="fcGold" x="1380" y="48"></text>
       <g class="fl-in ${on.flink ? '' : 'ghost'}" pointer-events="none">
         <text class="fm fm-h" x="${P.fl[0]}" y="${P.fl[1] - 30}">1 join</text><text class="fm fm-s" x="${P.fl[0]}" y="${P.fl[1] - 16}">customer + policy</text>
         <path class="fm-line" d="M${P.fl[0] - 36} ${P.fl[1] - 6}H${P.fl[0] + 36}"/>
@@ -145,7 +146,7 @@
   function counters() {
     const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v ? v.toLocaleString('en-US') : ''; };
     const real = id => meas.by[id] && meas.by[id].measured;       // a measured station shows its real number below the box instead
-    set('fcOk', totals.ok); set('fcBad', totals.bad); set('fcPg', real('pg') ? 0 : totals.pg); set('fcK1', real('cdc') ? 0 : totals.k1); set('fcK2', real('direct') ? 0 : totals.k2);
+    set('fcOk', totals.ok); set('fcGold', totals.gold); set('fcBad', totals.bad); set('fcPg', real('pg') ? 0 : totals.pg); set('fcK1', real('cdc') ? 0 : totals.k1); set('fcK2', real('direct') ? 0 : totals.k2);
     const chips = Object.keys(RULE).map(k => `<span class="pill pill-rule r-${k}">${RULE[k][0]} <b>${totals.rules[k] || 0}</b></span>`).join('');
     document.getElementById('flowLegend').innerHTML = `<span class="lg"><i class="bub ok demo"></i>clean row</span><span class="lg"><i class="bub bad demo"></i>row with a defect</span>
       <span class="lg"><i class="bub odd demo"></i>wrong shape, ${avroOn() ? 'stopped at the wall' : 'an Avro wall would stop it'}</span><span class="lg"><i class="mk on"></i>measured</span><span class="lg"><i class="mk"></i>calculated here</span><span class="grow"></span>${chips}
@@ -163,10 +164,15 @@
   function bubble(cls, text, title, tag, index) {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'bub ' + cls; b.title = title;
     if (index != null) b.dataset.flow = index;
-    b.innerHTML = `<span>${esc(text)}</span><i class="sat"></i>${tag ? `<em>${esc(tag)}</em>` : ''}`;
+    const crowd = inflight > 14;                       // many at once: small bubbles without letters and tags, the colour tells the story
+    b.innerHTML = `<span>${crowd ? '' : esc(text)}</span><i class="sat"></i>${tag && !crowd ? `<em>${esc(tag)}</em>` : ''}`;
+    if (crowd) b.classList.add(inflight > 40 ? 'tiny' : 'small');
+    inflight++; b._live = true;
     at(b, P.gen); stage.appendChild(b); return b;
   }
+  function landed(el) { if (el._live) { el._live = false; inflight = Math.max(0, inflight - 1); } }
   function rest(el, kind) {
+    landed(el);
     const list = slots[kind], n = totals[kind]++ % 15, [cx, cy] = P[kind];
     if (list[n]) list[n].remove();
     list[n] = el; el.classList.add('rest'); at(el, [cx - 62 + (n % 5) * 27, cy - 14 + Math.floor(n / 5) * 27]);
@@ -179,7 +185,7 @@
         bad ? RULE[v[0]][0] : '', i);
       const first = lane === 'pg' ? (endsInDb ? [P.pg] : [P.pg, P.dbz, P.g1, P.k1]) : [P.d1, P.g2, P.k2];
       travel(el, [P.gen, ...first], () => {
-        if (!feedsFlink) { totals[lane === 'pg' ? (endsInDb ? 'pg' : 'k1') : 'k2']++; counters(); el.classList.add('gone'); return later(() => el.remove(), 500); }
+        if (!feedsFlink) { totals[lane === 'pg' ? (endsInDb ? 'pg' : 'k1') : 'k2']++; counters(); landed(el); el.classList.add('gone'); return later(() => el.remove(), 500); }
         totals[lane === 'pg' ? 'k1' : 'k2']++;
         travel(el, [lane === 'pg' ? P.f1 : P.f2, P.fl], () => {
           el.classList.add('joined');
@@ -189,10 +195,16 @@
     }, delay);
   }
   /* Gold is aggregated from the curated topic: a compliant row that lands in Curated sends a small gold dot on to the Gold box, which lights up. */
-  function pulseGold() { const g = stage.querySelector('.fs.gold'); if (!g) return; g.classList.remove('pulse'); void g.getBoundingClientRect(); g.classList.add('pulse'); }
+  let goldAt = 0, goldDots = 0;
+  function pulseGold() { const g = stage.querySelector('.fs.gold'); if (!g) return; g.classList.add('lit'); clearTimeout(pulseGold.t); pulseGold.t = setTimeout(() => g.classList.remove('lit'), 1800); }
   function toGold() {
+    totals.gold++; counters();                         // the number is exact; the picture is calm: one glow that stays on while rows arrive
+    pulseGold();
+    const now = Date.now();
+    if (now - goldAt < 700 || goldDots >= 2) return;   // at most a dot every 0.7 s, two at a time, never one per row
+    goldAt = now; goldDots++;
     const el = bubble('gold', '', 'The aggregate job updates the gold row of this source system', '', null); at(el, P.ok);
-    later(() => travel(el, [P.gold], () => { el.classList.add('gone'); later(() => el.remove(), 500); pulseGold(); }), 30);
+    later(() => travel(el, [P.gold], () => { el.classList.add('gone'); goldDots--; later(() => el.remove(), 500); }), 30);
   }
   function sendOdd(test, lane, delay) {
     later(() => {
