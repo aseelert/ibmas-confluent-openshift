@@ -39,3 +39,27 @@ table.data tr.an-new td{animation:annew 2.4s ease-out}
 table.data td.an-cell{max-width:230px;overflow:hidden;text-overflow:ellipsis}
 .pod-link{color:inherit;text-decoration:none}.pod-link:hover b{color:var(--accent);text-decoration:underline}
 .chip-pod .pod-link b{color:var(--ink-2)}
+/* business values */
+.vk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px;margin-bottom:16px}
+.vk{border-radius:var(--radius);padding:16px 18px 10px;background:var(--c,var(--p-grey))}
+.vk b{display:block;font:600 26px/1.15 var(--display);letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.vk>span{color:var(--ink-2);font-size:12.5px}
+.vk .an-d{display:flex;margin:3px 0 0;min-height:16px}
+.vk svg{display:block;width:100%;height:30px;margin-top:4px}
+.vk svg path{fill:none;stroke:var(--ink-2);stroke-width:1.6;stroke-linejoin:round;stroke-linecap:round;opacity:.7}
+.vk.an-flash{animation:anflash 1.2s ease-out}
+.an-cols3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@media(max-width:1180px){.an-cols3{grid-template-columns:minmax(0,1fr)}}
+.vc svg{display:block;width:100%;overflow:visible}
+.vc svg text{font:11.5px var(--sans);fill:var(--ink-3)}
+.vc svg text.val{fill:var(--ink-2);font-weight:600}
+.vc svg .grid{stroke:var(--line);stroke-width:1}.vc svg .base{stroke:var(--line-2);stroke-width:1}
+.vc svg rect.b{transition:height .4s,y .4s}
+.vc svg .band{fill:var(--p-green);opacity:.55}
+.vc svg .ln{fill:none;stroke:var(--accent);stroke-width:2;stroke-linejoin:round}
+.vc svg .hit{fill:transparent}.vc svg .hit:hover{fill:rgba(20,22,43,.05)}
+.vc-donut{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.vc-donut svg{width:170px;flex:none}
+.vc-donut ul{list-style:none;margin:0;padding:0;display:grid;gap:6px;font-size:13px;flex:1;min-width:150px}
+.vc-donut li{display:flex;align-items:center;gap:8px}.vc-donut li b{margin-left:auto;font-variant-numeric:tabular-nums}
+.vt-card{padding:14px 18px 10px}.vt-card h4{font-size:13px;display:flex;justify-content:space-between;gap:8px}.vt-card h4 span{color:var(--ink-3);font-weight:500}

@@ -234,6 +234,7 @@ class Sampler:
         self.thread: threading.Thread | None = None
         self.last_request = 0.0
         self.error: str | None = None
+        self.last_values_request = 0.0
 
     def sample_once(self, now: float | None = None) -> None:
         names = {k: topic_name(k) for k in TOPICS}
@@ -266,6 +267,11 @@ class Sampler:
             if not settings.KAFKA_ENABLED:
                 continue
             self.sample_once()
+            if time.time() - self.last_values_request < VALUES_ACTIVE_SECONDS:      # the page with the values was open lately
+                try:
+                    build_values(5)
+                except Exception as e:
+                    log.warning("analytics_values_sample_failed", error=_short(e))
 
 
 sampler = Sampler()
@@ -318,11 +324,11 @@ _snaps: list[tuple[float, dict]] = []
 SNAP_GAP = 8.0
 
 
-def cached(name: str, fn: Callable[[], Any]) -> Any:
+def cached(name: str, fn: Callable[[], Any], ttl: float = CACHE_SECONDS) -> Any:
     now = time.time()
     with _cache_lock:
         hit = _cache.get(name)
-        if hit and now - hit[0] < CACHE_SECONDS:
+        if hit and now - hit[0] < ttl:
             return hit[1]
     value = fn()
     with _cache_lock:
@@ -407,6 +413,141 @@ def build_overview(minutes: int, now: float | None = None) -> dict:
             "prev_age": None if not prev else round(now - next(ts for ts, snap in reversed(_snaps) if snap is prev), 1), **pod_info()}
 
 
+# =============================================================================================================================
+# Business values: what the silver and gold topics say, as an end user reads them
+# =============================================================================================================================
+VALUE_SAMPLE_SECONDS = 15
+VALUES_ACTIVE_SECONDS = 600
+VALUES_TTL = 4.0
+VALUE_POINTS = 60
+value_history: deque = deque(maxlen=MAX_MINUTES * 60 // VALUE_SAMPLE_SECONDS + 16)    # (ts, active, premium, coverage, compliant_pct)
+_vsnaps: list[tuple[float, dict]] = []
+_vlock = threading.Lock()
+AGE_BUCKET = 10
+INCOME_WIDTHS = (5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000, 1000000)
+
+
+def _num(v: Any) -> float | None:
+    try:
+        return None if v is None or isinstance(v, bool) else float(v)
+    except (TypeError, ValueError):
+        return None
+
+
+def latest_rows(key: str) -> tuple[list[dict], bool, str]:
+    """The current rows of a compacted topic: the last record per key, no tombstones, no change_type 'delete'.
+    Returns (rows, complete, reason). A missing or empty topic gives ([], True, sentence)."""
+    topic = topic_name(key)
+    try:
+        values, complete = cached("latest:" + key, lambda: read_latest_by_key(topic), VALUES_TTL)
+    except Unavailable as e:
+        return [], True, str(e)
+    except Exception as e:
+        return [], True, f"Cannot read {topic}: {_short(e)}"
+    rows = [v for v in values.values() if isinstance(v, dict) and str(v.get("change_type") or "").lower() not in ("delete", "d")]
+    return rows, complete, "" if rows else f"{topic} holds no rows yet."
+
+
+def histogram(values: list[float], width: float, lo: float = 0, top: float | None = None) -> list[dict]:
+    """Buckets [lo, lo+width), ... ; values at or above `top` go to the last bucket (open end). [{lo, n}]."""
+    if not values:
+        return []
+    hi = max(values) if top is None else top
+    n = int(max(hi - lo, 0) // width) + 1
+    counts = [0] * n
+    for v in values:
+        counts[max(0, min(n - 1, int((v - lo) // width)))] += 1
+    return [{"lo": lo + i * width, "n": c} for i, c in enumerate(counts)]
+
+
+def income_width(values: list[float]) -> float:
+    top = max(values) if values else 0
+    return next((w for w in INCOME_WIDTHS if top // w + 1 <= 12), INCOME_WIDTHS[-1])
+
+
+def compute_values(policies: list[dict], customers: list[dict], gold: list[dict]) -> dict:
+    """Pure part: every aggregate of the dashboard from the current rows. Money counts policies with status Active."""
+    active = [p for p in policies if str(p.get("policy_status") or "").lower() == "active"]
+    prem = [_num(p.get("premium_amount")) or 0.0 for p in active]
+    cov = [_num(p.get("coverage_amount")) or 0.0 for p in active]
+    ages = [a for a in (_num(c.get("age")) for c in customers) if a is not None]
+    comp = [c for c in customers if c.get("is_compliant") is not None]
+    kpis = {"active": len(active), "premium": round(sum(prem), 2), "coverage": round(sum(cov), 2),
+            "avg_premium": round(sum(prem) / len(prem), 2) if prem else None,
+            "avg_age": round(sum(ages) / len(ages), 1) if ages else None,
+            "compliant_pct": round(100 * sum(1 for c in comp if c.get("is_compliant")) / len(comp), 1) if comp else None,
+            "claims": int(sum(_num(p.get("claim_count")) or 0 for p in policies))}
+    types: dict[str, dict] = {}
+    for p in policies:
+        t = types.setdefault(str(p.get("policy_type") or "unknown"), {"type": str(p.get("policy_type") or "unknown"), "premium": 0.0, "coverage": 0.0, "policies": 0, "claims": 0})
+        t["claims"] += int(_num(p.get("claim_count")) or 0)
+        if str(p.get("policy_status") or "").lower() == "active":
+            t["policies"] += 1
+            t["premium"] += _num(p.get("premium_amount")) or 0.0
+            t["coverage"] += _num(p.get("coverage_amount")) or 0.0
+    by_type = sorted(({**t, "premium": round(t["premium"], 2), "coverage": round(t["coverage"], 2)} for t in types.values()), key=lambda t: -t["premium"])
+    status: dict[str, int] = {}
+    for p in policies:
+        k = str(p.get("policy_status") or "unknown")
+        status[k] = status.get(k, 0) + 1
+    incomes = [v for v in (_num(c.get("annual_income")) for c in customers) if v is not None]
+    w = income_width(incomes)
+    claim_counts = [min(int(_num(p.get("claim_count")) or 0), 5) for p in policies]
+    sources = []
+    for g in gold:
+        n, ok = int(_num(g.get("customers")) or 0), int(_num(g.get("compliant")) or 0)
+        sources.append({"source_system": str(g.get("source_system")), "customers": n, "compliant": ok, "defective": max(n - ok, 0),
+                        "avg_age": None if _num(g.get("avg_age")) is None else round(_num(g.get("avg_age")), 1)})
+    sources.sort(key=lambda s: s["source_system"])
+    return {"kpis": kpis, "by_type": by_type, "status": [{"status": k, "n": n} for k, n in sorted(status.items(), key=lambda kv: -kv[1])],
+            "age_hist": histogram(ages, AGE_BUCKET, 0, 100), "income_hist": {"width": w, "buckets": histogram(incomes, w)},
+            "claims_hist": histogram([float(c) for c in claim_counts], 1, 0, 5), "by_source": sources,
+            "policies_n": len(policies), "customers_n": len(customers)}
+
+
+def value_series(minutes: int, now: float) -> list[list]:
+    """The KPI history of the window, at most about VALUE_POINTS points (the last sample of every bucket): [t, active, premium, compliant_pct]."""
+    step = max(VALUE_SAMPLE_SECONDS, -(-minutes * 60 // VALUE_POINTS // VALUE_SAMPLE_SECONDS) * VALUE_SAMPLE_SECONDS)
+    last: dict[int, list] = {}
+    with _vlock:
+        rows = list(value_history)
+    for ts, active, premium, _cov, pct in rows:
+        if ts >= now - minutes * 60:
+            last[int(ts // step)] = [int(ts), active, premium, pct]
+    return [last[b] for b in sorted(last)]
+
+
+def record_value_sample(kp: dict, now: float) -> None:
+    with _vlock:
+        if value_history and now - value_history[-1][0] < VALUE_SAMPLE_SECONDS - 1:
+            return
+        value_history.append((now, kp["active"], kp["premium"], kp["coverage"], kp["compliant_pct"]))
+
+
+def build_values(minutes: int, now: float | None = None) -> dict:
+    now = now if now is not None else time.time()
+    sampler.last_values_request = now
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        fp, fc, fg = pool.submit(latest_rows, "silver_policies"), pool.submit(latest_rows, "silver_customers"), pool.submit(latest_rows, "gold_quality")
+        (pol, pc, pr), (cus, cc, cr), (gld, gc, gr) = fp.result(), fc.result(), fg.result()
+    if not pol and not cus:
+        return {"available": False, "minutes": minutes, **pod_info(),
+                "reason": "The silver topics hold no rows yet. They are filled by the Flink SQL statements; if Flink is not running, nothing shows here. "
+                          + " ".join(x for x in (pr, cr) if x)}
+    d = compute_values(pol, cus, [g for g in gld if g.get("source_system")])
+    kp = d["kpis"]
+    record_value_sample(kp, now)
+    with _vlock:
+        prev = next((snap for ts, snap in reversed(_vsnaps) if ts <= now - SNAP_GAP), {})
+        if not _vsnaps or _vsnaps[-1][0] <= now - SNAP_GAP:
+            _vsnaps.append((now, kp))
+            del _vsnaps[:-50]
+    d["kpis"] = {k: delta(v, prev.get(k)) for k, v in kp.items()}
+    notes = [x for x in (pr, cr) if x]
+    return {"available": True, "minutes": minutes, "as_of": int(now), "partial": not (pc and cc and gc), "notes": notes,
+            "history": value_series(minutes, now), "history_step": VALUE_SAMPLE_SECONDS, **d, **pod_info()}
+
+
 def flatten(value: Any) -> dict:
     """A record as one row: a Debezium envelope shows its `after` (or `before` for a delete) plus the operation, other nesting is joined with dots."""
     if isinstance(value, dict) and isinstance(value.get("after") or value.get("before"), dict):
@@ -444,7 +585,7 @@ def build_topic(key: str, limit: int) -> dict:
     columns: list[str] = []
     for r in out[:5]:
         columns += [c for c in r["row"] if c not in columns]
-    return {**base, "available": True, "columns": columns[:12], "rows": out, "reason": "" if out else f"{topic} holds no records yet."}
+    return {**base, "available": True, "columns": columns[:16], "rows": out, "reason": "" if out else f"{topic} holds no records yet."}
 
 
 # =============================================================================================================================
@@ -461,6 +602,19 @@ async def analytics_overview(minutes: int = 15):
     except Exception as e:
         reason = _short(e)
         log.warning("analytics_overview_failed", error=reason)
+        return JSONResponse({"available": False, "reason": reason, "minutes": minutes, **pod_info()})
+
+
+@router.get("/api/analytics/values")
+async def analytics_values(minutes: int = 15):
+    minutes = max(1, min(int(minutes), MAX_MINUTES))
+    if not settings.KAFKA_ENABLED:
+        return JSONResponse({"available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false).", "minutes": minutes, **pod_info()})
+    try:
+        return JSONResponse(await run_in_threadpool(build_values, minutes))
+    except Exception as e:
+        reason = _short(e)
+        log.warning("analytics_values_failed", error=reason)
         return JSONResponse({"available": False, "reason": reason, "minutes": minutes, **pod_info()})
 
 

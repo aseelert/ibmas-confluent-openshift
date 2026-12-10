@@ -232,10 +232,28 @@
         <label class="switch"><input type="checkbox" id="anAuto" checked><span>Auto refresh</span></label>
         <button class="btn" type="button" id="anRefresh">Refresh</button><span class="muted small" id="anStamp"></span></div></header>
     <div id="anNote"></div>
+    <div class="section-title"><h2>Business values</h2><p id="vCaption">What the silver and gold topics say now. The arrow shows the change since the last refresh.</p></div>
+    <div id="vNote"></div>
+    <div class="vk-grid" id="vKpis"></div>
+    <div class="an-cols">
+      <div class="card chx an-card"><div class="chx-head"><h3>Premium and coverage per policy type</h3><span>active policies</span></div><div id="vType"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Policies by status</h3><span>all policies</span></div><div id="vStatus"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Customer age</h3><span>10-year groups, valid 18 to 90</span></div><div id="vAge"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Annual income</h3><span>customers per income group</span></div><div id="vIncome"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Compliant customers per source</h3><span>gold, with average age</span></div><div id="vSource"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Claims</h3><span>policies by number of claims</span></div><div id="vClaims"></div></div>
+    </div>
+    <div class="section-title"><h2>Values over time</h2><p>Active policies, total premium and share compliant in the chosen window. One sample every 15 s while this page is open, kept in the pod's memory.</p></div>
+    <div class="an-cols3" id="vTrend"></div>
+    <div class="section-title"><h2>Live values</h2><p>The newest changes, newest first.</p>
+      <select id="vTopic" aria-label="Topic"><option value="silver_policies">silver.policies_enriched</option><option value="silver_customers">silver.customers</option></select></div>
+    <div class="card"><div id="vTable"></div></div>
+
+    <div class="section-title"><h2>Pipeline activity</h2><p>How many records the topics receive. This is about events, not about values.</p></div>
     <div class="kpis" id="anKpis"></div>
     <div class="section-title"><h2>Events per second</h2><p id="anRateSub">New records per topic over time. The pod samples the topic offsets every few seconds and keeps them in memory.</p></div>
     <div class="card chx an-card"><div id="anRate"></div><div class="an-legend" id="anLegend"></div></div>
-    <div class="section-title"><h2>Silver and gold</h2><p>The latest numbers in the topics. The arrow shows the change since the last refresh.</p></div>
+    <div class="section-title"><h2>Row counts</h2><p>The latest numbers in the topics. The arrow shows the change since the last refresh.</p></div>
     <div class="an-cols">
       <div class="card chx an-card"><div class="chx-head"><h3>Customers per source system</h3><span id="anGoldSub"></span></div><div id="anGold"></div></div>
       <div class="card chx an-card"><div class="chx-head"><h3>Violations per rule</h3><span id="anVioSub"></span></div><div id="anVio"></div></div>

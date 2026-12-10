@@ -146,3 +146,78 @@ def test_pod_link(monkeypatch):
     monkeypatch.setattr(settings, "OPENSHIFT_CONSOLE_URL", "https://console.example.org")
     html = TestClient(app).get("/").text
     assert 'href="https://console.example.org/k8s/ns/' in html and 'id="view-analytics"' in html
+
+
+# ---- business values -----------------------------------------------------------------------------------------------------------
+POL = [{"contract_id": 1, "policy_type": "Auto", "policy_status": "Active", "premium_amount": 100.0, "coverage_amount": 1000.0, "claim_count": 1},
+       {"contract_id": 2, "policy_type": "Auto", "policy_status": "Active", "premium_amount": 300.0, "coverage_amount": 3000.0, "claim_count": 0},
+       {"contract_id": 3, "policy_type": "Life", "policy_status": "Expired", "premium_amount": 50.0, "coverage_amount": 500.0, "claim_count": 7}]
+CUS = [{"cust_id": 1, "age": 25, "annual_income": 30000, "is_compliant": True}, {"cust_id": 2, "age": 17, "annual_income": 52000.5, "is_compliant": False},
+       {"cust_id": 3, "age": 95, "annual_income": 8000, "is_compliant": True}]
+
+
+def test_value_aggregation_math():
+    d = an.compute_values(POL, CUS, [{"source_system": "pg", "customers": 10, "compliant": 7, "avg_age": 41.234}])
+    k = d["kpis"]
+    assert (k["active"], k["premium"], k["coverage"], k["avg_premium"], k["claims"]) == (2, 400.0, 4000.0, 200.0, 8)
+    assert k["avg_age"] == 45.7 and k["compliant_pct"] == 66.7
+    assert [t["type"] for t in d["by_type"]] == ["Auto", "Life"] and d["by_type"][1]["premium"] == 0 and d["by_type"][0]["claims"] == 1
+    assert {s["status"]: s["n"] for s in d["status"]} == {"Active": 2, "Expired": 1}
+    assert d["by_source"] == [{"source_system": "pg", "customers": 10, "compliant": 7, "defective": 3, "avg_age": 41.2}]
+    assert d["claims_hist"][-1] == {"lo": 5, "n": 1} and d["claims_hist"][0]["n"] == 1
+    assert d["policies_n"] == 3 and d["customers_n"] == 3
+
+
+def test_histogram_buckets():
+    h = an.histogram([5, 17, 18, 25, 95, 130], 10, 0, 100)
+    assert len(h) == 11 and h[0]["n"] == 1 and h[1]["n"] == 2 and h[2]["n"] == 1 and h[9]["n"] == 1 and h[10]["n"] == 1   # 130 lands in the open last bucket
+    assert an.histogram([], 10) == []
+    assert an.income_width([1000, 90000]) == 10000 and an.income_width([]) == 5000
+
+
+def test_empty_aggregates():
+    d = an.compute_values([], [], [])
+    assert d["kpis"]["avg_premium"] is None and d["kpis"]["compliant_pct"] is None and d["age_hist"] == [] and d["by_source"] == []
+
+
+def _reset_values():
+    an._vsnaps.clear()
+    an.value_history.clear()
+
+
+def test_latest_rows_drops_deletes_and_values_delta(monkeypatch):
+    _reset_values()
+    store = {}
+
+    def latest(topic, *a, **k):
+        if topic == settings.CURATED_POLICY_TOPIC:
+            return {"1": POL[0], "2": {**POL[1], "change_type": "delete"}, "3": POL[2]}, True
+        if topic == settings.CURATED_CUSTOMER_TOPIC:
+            return {str(i): c for i, c in enumerate(CUS)}, True
+        return store.get("gold", {"pg": {"source_system": "pg", "customers": 3, "compliant": 2}}), True
+    monkeypatch.setattr(an, "read_latest_by_key", latest)
+    d = an.build_values(5, now=1000.0)
+    assert d["available"] and d["kpis"]["active"]["value"] == 1 and d["kpis"]["active"]["dir"] is None
+    assert d["history"] and d["history"][-1][1] == 1
+    an._cache.clear()
+    store_pol = dict(POL[1])
+    monkeypatch.setattr(an, "read_latest_by_key", lambda t: ({"1": POL[0], "2": store_pol}, True) if t == settings.CURATED_POLICY_TOPIC else latest(t))
+    d2 = an.build_values(5, now=1100.0)
+    assert d2["kpis"]["active"]["delta"] == 1 and d2["kpis"]["active"]["dir"] == "up" and len(d2["history"]) == 2
+
+
+def test_values_empty_and_endpoint(monkeypatch):
+    _reset_values()
+    monkeypatch.setattr(an, "read_latest_by_key", lambda t: ({}, True))
+    c = TestClient(app)
+    d = c.get("/api/analytics/values?minutes=5").json()
+    assert d["available"] is False and "Flink" in d["reason"]
+
+    def missing(t):
+        raise an.Unavailable("The topic x does not exist yet.")
+    an._cache.clear()
+    monkeypatch.setattr(an, "read_latest_by_key", missing)
+    r = c.get("/api/analytics/values")
+    assert r.status_code == 200 and r.json()["available"] is False
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", False)
+    assert c.get("/api/analytics/values").json()["available"] is False

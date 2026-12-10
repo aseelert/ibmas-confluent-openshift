@@ -139,13 +139,14 @@
         note(esc(d.reason || 'No data from Kafka.'));
         ['anKpis', 'anRate', 'anLegend', 'anGold', 'anVio'].forEach(id => { $(id).innerHTML = ''; });
         $('anGold').innerHTML = $('anVio').innerHTML = '';
-        setPod(d); return;
+        setPod(d); vRefresh(); return;
       }
       note('');
       const c = load().byMin[minutes]; d.points = merge(c, d); keep(minutes, d);
       data = d; setPod(d); kpis(d); rateChart(d); legend(d); gold(d); violations(d);
       $('anStamp').textContent = 'Updated ' + clock();
       await loadTable();
+      vRefresh();
     } catch (e) { note(esc(e.message), 'note-bad'); }
     finally { busy = false; }
   }
@@ -154,6 +155,150 @@
     clearInterval(timer); timer = null;
     if ($('anAuto').checked && location.hash.slice(1) === 'analytics') timer = setInterval(() => { if (!document.hidden) refresh(); }, EVERY);
   }
+
+
+  /* ================= Business values ================= */
+  const VKEY = 'bublex.analytics.values.v1', PAL = ['#5b53f0', '#86cdaa', '#eea58d', '#e8c466', '#92bbec', '#b6a6f2', '#d98a5f', '#8aa0b8'];
+  let vdata = null, vspark = (() => { try { const s = JSON.parse(localStorage.getItem(VKEY) || 'null'); if (s && s.v === 1 && s.k && typeof s.k === 'object') return s.k; } catch { /* ignore */ } return {}; })();
+  let vprev = {}, vseen = {};
+  const money = v => v == null ? '–' : Number(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const short = v => v == null ? '–' : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + ' B' : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + ' M' : Math.abs(v) >= 1e4 ? (v / 1e3).toFixed(1) + ' k' : fmt(Math.round(v));
+  const VK = [['active', 'Active policies', 'k1', fmt], ['premium', 'Total premium', 'k2', money], ['coverage', 'Total coverage', 'k3', money], ['avg_premium', 'Average premium', 'k4', money],
+    ['avg_age', 'Average customer age', 'k1', v => v == null ? '–' : v.toFixed(1)], ['compliant_pct', 'Share compliant', 'k3', v => v == null ? '–' : v.toFixed(1) + ' %'], ['claims', 'Total claims', 'k-bad', fmt]];
+  const tipShow = (e, html) => { const t = $('chxTip'); t.innerHTML = html; t.hidden = false; t.style.left = Math.min(e.clientX + 14, innerWidth - 300) + 'px'; t.style.top = (e.clientY + 14) + 'px'; };
+  const tipHide = () => { $('chxTip').hidden = true; };
+  const vNote = (t, cls) => { $('vNote').innerHTML = t ? `<div class="note ${cls || 'note-info'}" style="margin-bottom:14px">${t}</div>` : ''; };
+
+  function spark(vals) {
+    const v = vals.filter(x => x != null); if (v.length < 2) return '<svg viewBox="0 0 100 30"></svg>';
+    const lo = Math.min(...v), hi = Math.max(...v), r = hi - lo || 1;
+    return `<svg viewBox="0 0 100 30" preserveAspectRatio="none"><path d="${v.map((x, i) => (i ? 'L' : 'M') + (100 * i / (v.length - 1)).toFixed(1) + ',' + (27 - 24 * (x - lo) / r).toFixed(1)).join('')}"/></svg>`;
+  }
+  function vKpis(d) {
+    VK.forEach(([k]) => { const x = d.kpis[k]; if (x && x.value != null) { const a = vspark[k] = vspark[k] || []; if (a.length === 0 || a[a.length - 1] !== x.value || true) a.push(x.value); if (a.length > 60) a.splice(0, a.length - 60); } });
+    try { localStorage.setItem(VKEY, JSON.stringify({v: 1, k: vspark})); } catch { /* full */ }
+    $('vKpis').innerHTML = VK.map(([k, label, c, f]) => { const x = d.kpis[k] || {}; const ch = changed(x) && vprev[k] !== x.value;
+      return `<div class="vk ${c}${ch ? ' an-flash' : ''}"><b class="num">${x.value == null ? '–' : f(x.value)}</b><span>${esc(label)}</span>${arrow(x) || '<span class="an-d"></span>'}${spark(vspark[k] || [])}</div>`; }).join('');
+    vprev = Object.fromEntries(VK.map(([k]) => [k, (d.kpis[k] || {}).value]));
+  }
+  const svgBox = (box, W, H) => { box.innerHTML = ''; const s = el('svg', {width: W, height: H, viewBox: `0 0 ${W} ${H}`}); box.appendChild(s); return s; };
+  const width = id => Math.max(300, $(id).clientWidth || 520);
+
+  /* vertical bars; groups: [{label, bars:[{v, color, name}]}] */
+  function barChart(id, groups, fmtV, opts = {}) {
+    const box = $(id); box.classList.add('vc');
+    if (!groups.length || groups.every(g => g.bars.every(b => !b.v))) { box.innerHTML = '<div class="an-msg">No data yet.</div>'; return; }
+    const W = width(id), H = opts.h || 210, ML2 = 8, top = 22, bot = 26, ph = H - top - bot, max = Math.max(...groups.flatMap(g => g.bars.map(b => b.v)), 1) * 1.05;
+    const svg = svgBox_(box, W, H), gw = (W - ML2 * 2) / groups.length, nb = groups[0].bars.length, bw = Math.min(46, gw * 0.8 / nb);
+    el('line', {class: 'base', x1: ML2, x2: W - ML2, y1: top + ph, y2: top + ph}, svg);
+    if (opts.band) { const [a, b] = opts.band; el('rect', {class: 'band', x: ML2 + gw * a, y: top, width: gw * (b - a), height: ph}, svg); el('text', {x: ML2 + gw * (a + b) / 2, y: top - 8, 'text-anchor': 'middle'}, svg).textContent = opts.bandLabel || ''; }
+    groups.forEach((g, gi) => {
+      const x0 = ML2 + gi * gw + (gw - bw * nb) / 2;
+      g.bars.forEach((b, bi) => {
+        const h = ph * b.v / max, x = x0 + bi * bw;
+        el('rect', {class: 'b', x: x + 1, y: top + ph - h, width: Math.max(bw - 2, 1), height: h, rx: 3, fill: b.color}, svg);
+        if (gw > 34 && b.v) el('text', {class: 'val', x: x + bw / 2, y: top + ph - h - 4, 'text-anchor': 'middle'}, svg).textContent = fmtV(b.v);
+      });
+      if (gw > 24 || gi % 2 === 0) el('text', {x: ML2 + gi * gw + gw / 2, y: H - 8, 'text-anchor': 'middle'}, svg).textContent = g.label.length > 14 ? g.label.slice(0, 13) + '…' : g.label;
+      const hit = el('rect', {class: 'hit', x: ML2 + gi * gw, y: top, width: gw, height: ph}, svg);
+      hit.addEventListener('mousemove', e => tipShow(e, `<h4>${esc(g.label)}</h4>` + g.bars.map(b => `<div class="tr"><i class="chx-sw" style="--rc:${b.color}"></i>${esc(b.name)}<b>${esc(fmtV(b.v))}</b></div>`).join('') + (g.extra || '')));
+      hit.addEventListener('mouseleave', tipHide);
+    });
+  }
+  const svgBox_ = (box, W, H) => svgBox(box, W, H);
+
+  function vType(d) {
+    const t = d.by_type; barChart('vType', t.map(x => ({label: x.type, bars: [{v: x.premium, color: '#5b53f0', name: 'Premium'}, {v: x.coverage, color: '#92bbec', name: 'Coverage'}], extra: `<div class="tr sum">Active policies<b>${fmt(x.policies)}</b></div>`})), short);
+    if (t.length) $('vType').insertAdjacentHTML('beforeend', '<div class="chx-ptitle"><span class="chx-key"><i class="chx-sw" style="--rc:#5b53f0"></i>Premium</span><span class="chx-key"><i class="chx-sw" style="--rc:#92bbec"></i>Coverage</span></div>');
+  }
+  function vStatus(d) {
+    const box = $('vStatus'), tot = d.status.reduce((a, s) => a + s.n, 0);
+    if (!tot) { box.innerHTML = '<div class="an-msg">No policies yet.</div>'; return; }
+    let a0 = -Math.PI / 2, paths = '';
+    d.status.forEach((s, i) => { const a1 = a0 + 2 * Math.PI * s.n / tot, big = a1 - a0 > Math.PI ? 1 : 0, R = 80, r = 50, f = a => [Math.cos(a), Math.sin(a)];
+      const full = d.status.length === 1, [x0, y0] = f(a0), [x1, y1] = f(full ? a0 + 2 * Math.PI - 0.001 : a1);
+      paths += `<path data-i="${i}" d="M${90 + R * x0},${90 + R * y0}A${R},${R} 0 ${big} 1 ${90 + R * x1},${90 + R * y1}L${90 + r * x1},${90 + r * y1}A${r},${r} 0 ${big} 0 ${90 + r * x0},${90 + r * y0}Z" fill="${PAL[i % PAL.length]}" stroke="var(--surface)" stroke-width="2"/>`; a0 = a1; });
+    box.className = 'vc vc-donut';
+    box.innerHTML = `<svg viewBox="0 0 180 180">${paths}<text x="90" y="88" text-anchor="middle" class="val" style="font-size:20px">${fmt(tot)}</text><text x="90" y="105" text-anchor="middle">policies</text></svg><ul>${d.status.map((s, i) => `<li><i class="chx-sw" style="--rc:${PAL[i % PAL.length]}"></i>${esc(s.status)}<b>${fmt(s.n)} · ${(100 * s.n / tot).toFixed(0)} %</b></li>`).join('')}</ul>`;
+    box.querySelectorAll('path').forEach(p => { const s = d.status[+p.dataset.i]; p.addEventListener('mousemove', e => tipShow(e, `<h4>${esc(s.status)}</h4><div class="tr">Policies<b>${fmt(s.n)}</b></div><div class="tr">Share<b>${(100 * s.n / tot).toFixed(1)} %</b></div>`)); p.addEventListener('mouseleave', tipHide); });
+  }
+  function vAge(d) {
+    const h = d.age_hist; $('vAge').className = 'vc';
+    barChart('vAge', h.map(b => ({label: b.lo >= 100 ? '100+' : `${b.lo}-${b.lo + 9}`, bars: [{v: b.n, color: b.lo + 9 < 18 || b.lo > 90 ? '#eea58d' : '#86cdaa', name: 'Customers'}]})), fmt, {band: [1.8, 9.1], bandLabel: 'valid 18 to 90'});
+  }
+  function vIncome(d) {
+    const h = d.income_hist; $('vIncome').className = 'vc';
+    barChart('vIncome', h.buckets.map(b => ({label: short(b.lo), bars: [{v: b.n, color: '#b6a6f2', name: `Income ${money(b.lo)} to ${money(b.lo + h.width)}`}]})), fmt);
+  }
+  function vSource(d) {
+    const s = d.by_source; $('vSource').className = 'vc';
+    if (!s.length) { $('vSource').innerHTML = '<div class="an-msg">The gold topic holds no rows yet.</div>'; return; }
+    $('vSource').innerHTML = '<div class="an-bars">' + s.map(x => `<div class="an-row"><div class="an-top"><b>${esc(x.source_system)}</b><span class="num">${fmt(x.compliant)} compliant · ${fmt(x.defective)} not · avg age ${x.avg_age == null ? '–' : x.avg_age}</span></div>
+      <div class="an-stack" style="margin-top:0" title="${esc(x.source_system)}"><span style="flex-grow:${x.compliant};--rc:#86cdaa" title="compliant ${fmt(x.compliant)}"></span><span style="flex-grow:${x.defective};--rc:#eea58d" title="not compliant ${fmt(x.defective)}"></span></div></div>`).join('') +
+      '</div><div class="chx-ptitle"><span class="chx-key"><i class="chx-sw" style="--rc:#86cdaa"></i>Compliant</span><span class="chx-key"><i class="chx-sw" style="--rc:#eea58d"></i>Not compliant</span></div>';
+  }
+  function vClaims(d) {
+    $('vClaims').className = 'vc';
+    barChart('vClaims', d.claims_hist.map(b => ({label: b.lo >= 5 ? '5+' : String(b.lo), bars: [{v: b.n, color: '#e8c466', name: 'Policies'}]})), fmt);
+  }
+  function vTrend(d) {
+    const h = d.history || [], box = $('vTrend');
+    const defs = [['Active policies', 1, fmt], ['Total premium', 2, short], ['Share compliant', 3, v => v == null ? '–' : v.toFixed(1) + ' %']];
+    box.innerHTML = defs.map((x, i) => `<div class="card vt-card"><h4>${x[0]}<span>${h.length ? x[2](h[h.length - 1][x[1]]) : ''}</span></h4><div id="vT${i}" class="vc"></div></div>`).join('');
+    defs.forEach(([name, col, f], i) => {
+      const b = $('vT' + i), pts = h.filter(r => r[col] != null);
+      if (pts.length < 2) { b.innerHTML = '<div class="an-msg">Needs two samples (15 s apart).</div>'; return; }
+      const W = Math.max(240, b.clientWidth || 300), H = 120, L = 6, R = 6, t0 = pts[0][0], t1 = pts[pts.length - 1][0] || 1;
+      const lo = Math.min(...pts.map(r => r[col])), hi = Math.max(...pts.map(r => r[col])), rg = hi - lo || 1, pad = 14;
+      const X = r => L + (W - L - R) * (r[0] - t0) / Math.max(t1 - t0, 1), Y = r => pad + (H - pad - 20) * (1 - (r[col] - lo) / rg);
+      const svg = svgBox(b, W, H); el('line', {class: 'base', x1: L, x2: W - R, y1: H - 20, y2: H - 20}, svg);
+      el('path', {class: 'ln', d: pts.map((r, k) => (k ? 'L' : 'M') + X(r).toFixed(1) + ',' + Y(r).toFixed(1)).join('')}, svg);
+      el('text', {x: L, y: H - 5}, svg).textContent = hhmm(t0); el('text', {x: W - R, y: H - 5, 'text-anchor': 'end'}, svg).textContent = hhmm(t1);
+      el('text', {class: 'val', x: L, y: 10}, svg).textContent = f(hi); if (hi !== lo) el('text', {x: W - R, y: 10, 'text-anchor': 'end'}, svg).textContent = 'low ' + f(lo);
+      const hit = el('rect', {class: 'hit', x: L, y: 0, width: W - L - R, height: H - 20}, svg);
+      hit.addEventListener('mousemove', e => { const rc = svg.getBoundingClientRect(), tt = t0 + (e.clientX - rc.left - L) / (W - L - R) * (t1 - t0); const r = pts.reduce((a, c) => Math.abs(c[0] - tt) < Math.abs(a[0] - tt) ? c : a); tipShow(e, `<h4>${esc(hhmm(r[0], true))}</h4><div class="tr">${esc(name)}<b>${esc(f(r[col]))}</b></div>`); });
+      hit.addEventListener('mouseleave', tipHide);
+    });
+  }
+
+  /* live values table: formatted */
+  const MONEY = /premium|coverage|deductible|income|amount/i, DATEC = /date|_at$/i, BOOL = /^(is_|has_|customer_compliant|orphan|governance_match)/;
+  function fv(c, v) {
+    if (v == null) return '<span class="muted">–</span>';
+    if (typeof v === 'boolean' || (BOOL.test(c) && (v === 'true' || v === 'false'))) return String(v) === 'true' ? 'yes' : 'no';
+    if (c === 'changed_at' || (/_at$/.test(c) && typeof v === 'number' && v > 1e11)) return esc(new Date(v).toLocaleString([], {hour12: false}));
+    if (typeof v === 'number' && MONEY.test(c)) return money(v);
+    if (typeof v === 'string' && /^\d{4}-\d\d-\d\d/.test(v) && DATEC.test(c)) return esc(v.slice(0, 10));
+    return esc(typeof v === 'object' ? JSON.stringify(v) : v);
+  }
+  async function vLoadTable() {
+    const key = $('vTopic').value;
+    try {
+      const t = await j(`/api/analytics/topic/${encodeURIComponent(key)}?limit=50`);
+      if (key !== $('vTopic').value) return;
+      const box = $('vTable');
+      if (!t.available || !t.rows.length) { box.innerHTML = `<div class="empty">${esc(t.reason || 'No records.')}</div>`; return; }
+      const rows = t.rows.slice().sort((a, b) => (b.row.changed_at || b.ts || 0) - (a.row.changed_at || a.ts || 0)).slice(0, 20);
+      const ids = vseen[key] || (vseen[key] = new Set()), first = ids.size === 0, fresh = new Set(rows.filter(r => !first && !ids.has(r.id)).map(r => r.id));
+      rows.forEach(r => ids.add(r.id)); if (ids.size > SEEN_MAX) vseen[key] = new Set(rows.map(r => r.id));
+      const cols = t.columns;
+      box.innerHTML = '<div class="tablewrap"><table class="data"><tr>' + cols.map(c => `<th class="${MONEY.test(c) ? 'n' : ''}">${esc(c)}</th>`).join('') + '</tr>' +
+        rows.map(r => `<tr class="${fresh.has(r.id) ? 'an-new' : ''}">${cols.map(c => `<td class="an-cell${MONEY.test(c) ? ' n' : ''}">${fv(c, r.row[c])}</td>`).join('')}</tr>`).join('') + '</table></div>';
+    } catch (e) { $('vTable').innerHTML = `<div class="empty">${esc(e.message)}</div>`; }
+  }
+  async function vRefresh() {
+    try {
+      const d = await j('/api/analytics/values?minutes=' + minutes);
+      if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vAge', 'vIncome', 'vSource', 'vClaims', 'vTrend'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
+      vNote(d.notes && d.notes.length ? esc(d.notes.join(' ')) : '');
+      vdata = d; $('vStatus').className = 'vc';
+      $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} customers read${d.partial ? ' (partly: reading took too long)' : ''}. The arrow shows the change since the last refresh.`;
+      vKpis(d); vType(d); vStatus(d); vAge(d); vIncome(d); vSource(d); vClaims(d); vTrend(d);
+      vLoadTable();
+    } catch (e) { vNote(esc(e.message), 'note-bad'); }
+  }
+  $('vTopic').addEventListener('change', () => { $('vTable').innerHTML = '<div class="empty">Reading the topic.</div>'; vLoadTable(); });
+  document.addEventListener('bublex:analytics-refresh', vRefresh);
 
   $('anWindow').addEventListener('click', e => {
     const b = e.target.closest('button[data-min]'); if (!b) return;
