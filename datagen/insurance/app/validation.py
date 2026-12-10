@@ -234,7 +234,8 @@ def check_kafka(kafka: KafkaSink | None = None, canary: bool = True) -> list[Che
     topics = {settings.KAFKA_CUSTOMER_TOPIC: "", settings.KAFKA_POLICY_TOPIC: "",
               settings.CDC_CUSTOMER_TOPIC: by_debezium, settings.CDC_POLICY_TOPIC: by_debezium,
               settings.CURATED_CUSTOMER_TOPIC: by_flink, settings.CURATED_POLICY_TOPIC: by_flink,
-              settings.GOVERNANCE_TOPIC: by_flink, settings.AGGREGATE_TOPIC: by_flink}
+              settings.GOVERNANCE_TOPIC: by_flink, settings.AGGREGATE_TOPIC: by_flink,
+              settings.GOLD_SEGMENT_TOPIC: by_flink, settings.GOLD_MINUTE_TOPIC: by_flink}
     for t, d in kafka.describe_topics(list(topics)).items():
         if not d["exists"]:
             who = topics.get(t, "")
@@ -326,7 +327,9 @@ RECENT_HOURS = 24
 JUST_WRITTEN = 120          # s: the oldest recent change is younger than this, so Debezium may still be catching up
 STATEMENT_GRACE = 180       # s: a Flink statement created less than this ago may still be starting
 LAG_WARN, LAG_FAIL = 30, 300  # s: how far the change topic may be behind PostgreSQL
-CURATED_SHARE = 0.9
+# Silver keeps only the customers that pass all four rules, so it holds fewer rows than the change topic has events. With the default
+# generator settings (about 25 % without e-mail, 15 % without marital status ...) roughly 60 to 80 % pass; 0.3 only asks for "clearly filled".
+CURATED_SHARE = 0.3
 _LOOKUP = object()          # "ask for it yourself": a caller that has the result of the Connect or Flink check passes it in
 # The rules of the Flink statements and of the generator, on the real columns. NULL (no date of birth) is not judged, as in Flink.
 EMAIL_RE = r"^[^@ ]+@[^@ ]+\.[^@ ]+$"

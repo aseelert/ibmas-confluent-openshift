@@ -2,6 +2,7 @@
 # Create the insurance Flink SQL pipeline in CMF: sink tables, then the streaming statements.
 #   scripts/flink-setup.sh            apply what does not exist yet
 #   scripts/flink-setup.sh --recreate stop and delete the insurance-* statements first (needed after changing the SQL)
+#   scripts/flink-setup.sh --reset-outputs   with --recreate: also delete the output topics (silver, gold) and their schemas, so a changed table layout is created fresh
 #   scripts/flink-setup.sh --kafka    also merge the direct Kafka feed (insurance.bronze.customers_direct) - only when the generator sends to Kafka as Avro
 #   scripts/flink-setup.sh --infrastructure-only   create the CMF environment, catalog, database and pool
 set -euo pipefail
@@ -13,12 +14,13 @@ ENV=$FLINK_ENVIRONMENT
 POOL_FILE="$SQL/compute-pool.json"
 POOL=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["metadata"]["name"])' "$POOL_FILE")
 api() { bash "$ROOT/scripts/cmf-api.sh" "$@"; }
-RECREATE=0; KAFKA=0; INFRA_ONLY=0
+RECREATE=0; KAFKA=0; INFRA_ONLY=0; RESET=0
 for a in "$@"; do
   case $a in
     --recreate) RECREATE=1;;
     --kafka) KAFKA=1;;
     --infrastructure-only) INFRA_ONLY=1;;
+    --reset-outputs) RESET=1;;
     *) echo "unknown option $a"; exit 2;;
   esac
 done
@@ -76,8 +78,8 @@ submit() { # submit <name> <sql-file> : create the statement if missing, then wa
 }
 
 if [ $RECREATE = 1 ]; then
-  for n in insurance-aggregate insurance-policies insurance-violations-postgres insurance-violations-kafka insurance-customers-postgres insurance-customers-kafka \
-           insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations insurance-create-aggregate; do
+  for n in insurance-gold-minute insurance-gold-segments insurance-gold-kpis insurance-aggregate insurance-policies insurance-violations-postgres insurance-violations-kafka insurance-customers-postgres insurance-customers-kafka \
+           insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations insurance-create-aggregate insurance-create-gold-kpis insurance-create-gold-segments insurance-create-gold-minute; do
     api DELETE "/environments/$ENV/statements/$n" | tail -1
     for _ in $(seq 1 30); do
       status=$(CMF_ALLOW_NOT_FOUND=1 api GET "/environments/$ENV/statements/$n" | tail -1)
@@ -86,6 +88,31 @@ if [ $RECREATE = 1 ]; then
     done
     [ "$status" = 'HTTP 404' ] || { echo "STOP: $n is still present" >&2; exit 1; }
   done
+fi
+
+if [ $RESET = 1 ]; then
+  # The output tables (silver, gold) are created with CREATE TABLE IF NOT EXISTS: a changed layout needs the old topic and its schemas gone.
+  bash "$ROOT/scripts/kafka-admin.sh" >/dev/null
+  for t in insurance.silver.customers insurance.silver.policies_enriched insurance.silver.violations insurance.gold.quality_by_source \
+           insurance.gold.customer_kpis insurance.gold.income_by_segment insurance.gold.customers_per_minute; do
+    oc exec -n confluent kafka-0 -c kafka -- kafka-topics --bootstrap-server kafka-0.kafka.confluent.svc.cluster.local:9092 \
+      --command-config /tmp/admin.properties --delete --topic "$t" --if-exists 2>&1 | tail -1 || true
+  done
+  oc exec -i -n confluent schemaregistry-0 -c schemaregistry -- python3 - <<'PY'
+import json, ssl, urllib.request
+base = "https://schemaregistry-0.schemaregistry.confluent.svc.cluster.local:8081"
+ctx = ssl._create_unverified_context()
+with urllib.request.urlopen(base + "/subjects", context=ctx, timeout=10) as r:
+    subjects = json.load(r)
+for s in subjects:
+    if s.startswith(("insurance.silver.", "insurance.gold.")):
+        for permanent in ("", "?permanent=true"):
+            try:
+                urllib.request.urlopen(urllib.request.Request(f"{base}/subjects/{s}{permanent}", method="DELETE"), context=ctx, timeout=10)
+            except Exception as e:
+                print("skip", s, e)
+        print("deleted schema", s)
+PY
 fi
 
 oc apply -f "$D/openshift/flink-topics.yaml"
@@ -108,7 +135,9 @@ PY
 submit insurance-create-curated-customers "$SQL/10-create-curated-customers.sql"
 submit insurance-create-curated-policies "$SQL/11-create-curated-policies.sql"
 submit insurance-create-violations "$SQL/12-create-governance-violations.sql"
-submit insurance-create-aggregate "$SQL/13-create-quality-agg.sql"
+submit insurance-create-gold-kpis "$SQL/13-create-gold-kpis.sql"
+submit insurance-create-gold-segments "$SQL/14-create-gold-segments.sql"
+submit insurance-create-gold-minute "$SQL/15-create-gold-minute.sql"
 # Confirm the DDL registered typed outputs and Debezium has published both input schemas.
 oc exec -i -n confluent schemaregistry-0 -c schemaregistry -- python3 - "$KAFKA" <<'PY'
 import json
@@ -117,7 +146,8 @@ import sys
 import time
 import urllib.request
 
-required = {"insurance.silver.customers", "insurance.silver.policies_enriched", "insurance.gold.quality_by_source"}
+required = {"insurance.silver.customers", "insurance.silver.policies_enriched", "insurance.gold.customer_kpis",
+            "insurance.gold.income_by_segment", "insurance.gold.customers_per_minute"}
 outputs = {f"{topic}-{part}" for topic in required for part in ("key", "value")}
 outputs.add("insurance.silver.violations-value")
 inputs = {"insurance.bronze.customers-value", "insurance.bronze.policies-value"}
@@ -146,5 +176,7 @@ if [ $KAFKA = 1 ]; then
   render "$SQL/21-violations.sql.tpl" kafka "$work/v-k.sql";         submit insurance-violations-kafka "$work/v-k.sql"
 fi
 submit insurance-policies "$SQL/22-policies-enriched.sql"
-submit insurance-aggregate "$SQL/23-quality-aggregate.sql"
+submit insurance-gold-kpis "$SQL/23-gold-kpis.sql"
+submit insurance-gold-segments "$SQL/24-gold-segments.sql"
+submit insurance-gold-minute "$SQL/25-gold-minute.sql"
 echo "=== INSURANCE-FLINK-SETUP-DONE"

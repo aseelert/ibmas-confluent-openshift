@@ -122,8 +122,8 @@
       ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26, null, 'bronze_customers')}
       ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2', 'direct_customers')}
       ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22, null, 'flink')}
-      ${box('bin good', P.ok, 176, 112, 'Curated, compliant', 'rows that pass every rule', true, 20, null, 'silver_customers')}
-      ${box('bin gold', P.gold, 150, 112, 'Gold', 'one row per source', true, 20, null, 'gold_quality')}
+      ${box('bin good', P.ok, 176, 112, 'Silver, correct', 'only rows that pass every rule', true, 20, null, 'silver_customers')}
+      ${box('bin gold', P.gold, 150, 112, 'Gold', 'one row per source', true, 20, null, 'gold_kpis')}
       <text class="fsub fgl" x="1201" y="68">aggregate</text>
       ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20, null, 'silver_violations')}
  ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('gold', 56)}${mark('bad', 56)}
@@ -144,7 +144,7 @@
       (not.length ? `<b>Drawn dashed, shown as it would work:</b> ${not.join(', ')}. ` : '') +
       `<b>Measured</b> (green): customers in PostgreSQL and events in the Kafka topics. ${mnote} A topic holds events, not customers: every insert and update is one event, so the totals grow faster than the number of customers. ` +
       '<b>Calculated here:</b> everything else, counted in this page from the rows of the rounds with the four rules of <code>flink-sql/21-violations</code> on the real fields; the two big numbers at the bins are of this kind. ' +
-      'In the real statements a defective customer stays in the curated topic with <code>is_compliant = false</code> and also produces one violation event per broken rule for every change event; the picture separates the two bins so you can see them.';
+      'In the real statements a customer that breaks a rule is kept out of silver and produces one violation event per broken rule; only correct customers reach silver and gold.';
     counters();
   }
   function counters() {
@@ -277,7 +277,7 @@
   }
 
   /* ---- click a topic: its newest records as a table ---- */
-  const MONEYC = /premium|coverage|deductible|income|amount/i, BOOLC = /^(is_|has_|customer_compliant|orphan|governance_match)/;
+  const MONEYC = /premium|coverage|deductible|income|amount/i, BOOLC = /^(is_|has_|customer_clean)/;
   function cellText(c, v) {
     if (v == null) return '<span class="muted">\u2013</span>';
     if (typeof v === 'boolean' || (BOOLC.test(c) && (v === 'true' || v === 'false'))) return String(v) === 'true' ? 'yes' : 'no';
@@ -306,8 +306,8 @@
     } catch (e) { if (topicOpen === key) body.innerHTML = `<div class="note note-bad">${esc(e.message)}</div>`; }
   }
   function openTopic(key) {
-    const title = {bronze_customers: 'Change topic: customers', direct_customers: 'Direct topic: customers', silver_customers: 'Curated customers',
-      gold_quality: 'Gold: quality by source', silver_violations: 'Violations'}[key] || key;
+    const title = {bronze_customers: 'Change topic: customers', direct_customers: 'Direct topic: customers', silver_customers: 'Silver, correct customers',
+      gold_kpis: 'Gold: customer KPIs', gold_segments: 'Gold: income by segment', gold_minute: 'Gold: customers per minute', silver_violations: 'Failed: violations'}[key] || key;
     topicOpen = key; topicSeen = new Set(); clearInterval(topicTimer);
     openDlg({title, sub: 'The data in the topic, as a table', size: 'xl', body: '<div class="empty">Reading the topic \u2026</div>'});
     loadTopic(key, true);
@@ -316,23 +316,21 @@
 
   /* ---- click Flink SQL: what each statement does, per output topic ---- */
   const FLINK = [
-    {topic: 'insurance.silver.customers', title: 'Curated customers', rules: ['missingmail', 'wrongmail', 'missingmarital', 'outofrangeage'],
-     logic: 'One statement per source (PostgreSQL change stream, direct topic). It reads the raw customer, drops name and e-mail (only <code>has_email</code>, <code>email_domain</code> and <code>age</code> stay) and checks the four rules itself, independent of the generator. The result is compared with the flag the generator wrote (<code>governance_match</code>). An update replaces the row with the same key.',
+    {topic: 'insurance.silver.customers', title: 'Silver: correct customers', rules: ['missingmail', 'wrongmail', 'missingmarital', 'outofrangeage'],
+     logic: 'One statement per source (PostgreSQL change stream, direct topic). It reads the raw customer, drops name and e-mail (only <code>email_domain</code> and <code>age</code> stay) and checks the four rules itself. <b>Only rows that pass all four rules are written</b>; a row with a broken rule never reaches silver (it goes to the violations topic). An update replaces the row with the same key.',
      sql: `INSERT INTO \`insurance.silver.customers\`
 SELECT '<source>', cust_id,
-       email IS NOT NULL AS has_email,
        SUBSTRING(email FROM POSITION('@' IN email) + 1) AS email_domain,
-       marital, dob, age, income, gov_gen, gov_calc,
-       gov_calc = COALESCE(gov_gen, '') AS governance_match,
-       gov_calc = ''                   AS is_compliant,
-       change_type, ts
+       marital AS marital_status, dob AS date_of_birth, age, income AS annual_income,
+       change_type, ts AS changed_at
 FROM (SELECT *, CONCAT_WS(',',
         CASE WHEN email IS NULL THEN 'missingmail'
              WHEN NOT REGEXP(email, '^[^@ ]+@[^@ ]+\\.[^@ ]+$') THEN 'wrongmail' END,
         CASE WHEN marital IS NULL THEN 'missingmarital' END,
         CASE WHEN age NOT BETWEEN 18 AND 90 THEN 'outofrangeage' END) AS gov_calc
-      FROM (SELECT *, TIMESTAMPDIFF(YEAR, dob, CURRENT_DATE) AS age FROM events))`},
-    {topic: 'insurance.silver.violations', title: 'Violations', rules: ['missingmail', 'wrongmail', 'missingmarital', 'outofrangeage'],
+      FROM (SELECT *, TIMESTAMPDIFF(YEAR, dob, CURRENT_DATE) AS age FROM events))
+WHERE gov_calc = ''`},
+    {topic: 'insurance.silver.violations', title: 'Failed: violations', rules: ['missingmail', 'wrongmail', 'missingmarital', 'outofrangeage'],
      logic: 'Reads the same change events and writes <b>one row per broken rule</b>, so a customer with two problems gives two rows. Append only: it is the audit trail of what was wrong and when.',
      sql: `INSERT INTO \`insurance.silver.violations\`
 SELECT 'customer', '<source>', cust_id, rule, detail, ts FROM (
@@ -348,37 +346,60 @@ SELECT 'customer', '<source>', cust_id, rule, detail, ts FROM (
   SELECT cust_id, ts, 'outofrangeage', CONCAT('age ', ..., ' outside 18..90') FROM changes
     WHERE TIMESTAMPDIFF(YEAR, dob, CURRENT_DATE) NOT BETWEEN 18 AND 90)`},
     {topic: 'insurance.silver.policies_enriched', title: 'Policies with their customer (the join)', rules: [],
-     logic: 'Turns the Debezium events (before / after / op) into a changelog with <code>FROM_CHANGELOG</code>, converts the day numbers to dates, then <b>left joins</b> the latest customer row. A policy without a customer is kept and flagged as orphan.',
+     logic: 'Turns the Debezium events (before / after / op) into a changelog with <code>FROM_CHANGELOG</code>, converts the day numbers to dates, then <b>left joins</b> the silver customer. A policy stays in either way; <code>customer_clean</code> says whether its customer is in silver (true) or was rejected or not seen yet (false).',
      sql: `INSERT INTO \`insurance.silver.policies_enriched\`
 WITH policies AS (
   SELECT * FROM FROM_CHANGELOG(input => TABLE changes, op => DESCRIPTOR(event_kind)))
 SELECT p.contract_id, p.cust_id, p.policy_type, p.policy_status,
        p.premium_amount, p.coverage_amount, p.claim_count,
        p.policy_start_date, p.policy_end_date,
-       c.age, c.is_compliant, c.cust_id IS NULL AS orphan, p.change_type, p.ts
+       c.age AS customer_age, c.cust_id IS NOT NULL AS customer_clean,
+       p.change_type, p.ts AS changed_at
 FROM policies AS p
 LEFT JOIN (SELECT * FROM \`insurance.silver.customers\`
            WHERE source_system = 'postgres') AS c
        ON p.cust_id = c.cust_id`},
-    {topic: 'insurance.gold.quality_by_source', title: 'Gold: quality by source', rules: [],
-     logic: 'A running <code>GROUP BY source_system</code> over the curated customers. Every change moves the counters, so the topic gets an updated row (an upsert, key = source). This is what a dashboard reads.',
-     sql: `INSERT INTO \`insurance.gold.quality_by_source\`
-SELECT source_system, COUNT(*) AS customers,
-       SUM(CASE WHEN is_compliant THEN 1 ELSE 0 END) AS compliant,
-       SUM(CASE WHEN governance_computed LIKE '%missingmail%' THEN 1 ELSE 0 END) AS missing_email,
-       SUM(CASE WHEN governance_computed LIKE '%wrongmail%' THEN 1 ELSE 0 END) AS malformed_email,
-       SUM(CASE WHEN governance_computed LIKE '%missingmarital%' THEN 1 ELSE 0 END) AS missing_marital,
-       SUM(CASE WHEN governance_computed LIKE '%outofrangeage%' THEN 1 ELSE 0 END) AS out_of_range_age,
-       SUM(CASE WHEN governance_match THEN 0 ELSE 1 END) AS flag_mismatch,
-       AVG(CAST(age AS DOUBLE)) AS avg_age
+    {topic: 'insurance.gold.customer_kpis', title: 'Gold: customer KPIs', rules: [],
+     logic: 'A running <code>GROUP BY source_system</code> over <b>silver</b>, so it only counts what silver kept. Every new clean customer moves the numbers and the topic gets an updated row (upsert, key = source). Rejected rows are not counted here; they live in the Failed topic.',
+     sql: `INSERT INTO \`insurance.gold.customer_kpis\`
+SELECT source_system,
+       COUNT(*)                       AS customers,
+       AVG(CAST(age AS DOUBLE))       AS avg_age,
+       AVG(annual_income)             AS avg_income,
+       SUM(annual_income)             AS total_income,
+       UNIX_TIMESTAMP() * 1000        AS updated_at
 FROM \`insurance.silver.customers\`
 GROUP BY source_system`},
+    {topic: 'insurance.gold.income_by_segment', title: 'Gold: income by segment', rules: [],
+     logic: 'Two groupings of silver in one topic: by marital status and by age group (18-29, 30-39, ... 70+). <code>segment_type</code> tells which one a row is. Upsert, key = segment_type + segment.',
+     sql: `INSERT INTO \`insurance.gold.income_by_segment\`
+SELECT segment_type, segment, COUNT(*) AS customers, AVG(annual_income) AS avg_income
+FROM (
+  SELECT 'marital_status' AS segment_type, marital_status AS segment, annual_income
+    FROM \`insurance.silver.customers\`
+  UNION ALL
+  SELECT 'age_group', CASE WHEN age < 30 THEN '18-29' WHEN age < 40 THEN '30-39'
+           WHEN age < 50 THEN '40-49' WHEN age < 60 THEN '50-59'
+           WHEN age < 70 THEN '60-69' ELSE '70+' END, annual_income
+    FROM \`insurance.silver.customers\`)
+GROUP BY segment_type, segment`},
+    {topic: 'insurance.gold.customers_per_minute', title: 'Gold: customers per minute', rules: [],
+     logic: 'Groups silver by source and by the minute in which the customer changed, so you can draw a curve of new clean customers. Upsert, key = source + window start (epoch milliseconds).',
+     sql: `INSERT INTO \`insurance.gold.customers_per_minute\`
+SELECT CAST(FLOOR(changed_at / 60000) AS BIGINT) * 60000 AS window_start,
+       source_system,
+       COUNT(*)                 AS new_customers,
+       AVG(CAST(age AS DOUBLE)) AS avg_age,
+       AVG(annual_income)       AS avg_income,
+       SUM(annual_income)       AS total_income
+FROM \`insurance.silver.customers\`
+GROUP BY source_system, CAST(FLOOR(changed_at / 60000) AS BIGINT) * 60000`},
   ];
   const RULETXT = {missingmail: 'E-mail is missing', wrongmail: 'E-mail has no valid domain (needs name@domain.tld)', missingmarital: 'Marital status is missing', outofrangeage: 'Age outside 18 to 90'};
   function openFlink() {
     if (typeof openDlg !== 'function') return;
     const rules = '<div class="flink-rules">' + Object.keys(RULETXT).map(k => `<span class="pill pill-rule r-${k}">${esc(RULETXT[k])}</span>`).join('') + '</div>';
-    const body = `<p class="flink-lead">Flink SQL reads the raw topics and writes four result topics. The <b>four checks</b> (one colour each) run in the customer and violation statements; a row that passes all four is <b>compliant</b> and goes on to Gold.</p>${rules}` +
+    const body = `<p class="flink-lead">Flink SQL reads the raw topics and writes six result topics. The <b>four checks</b> (one colour each) run in the customer and violation statements. A row that passes all four goes to <b>silver</b>; a row that breaks one goes to <b>violations</b> only. <b>Gold only counts what silver kept</b>: it is computed from silver, never from the rejected rows.</p>${rules}` +
       FLINK.map(f => `<section class="flink-st"><h4>${esc(f.title)} <code>${esc(f.topic)}</code></h4><p>${f.logic}</p><details><summary>Show the SQL</summary><pre class="code">${esc(f.sql)}</pre></details></section>`).join('');
     openDlg({title: 'Flink SQL: what happens to a row', sub: 'The statements per output topic, in words and in SQL', size: 'xl', body});
   }

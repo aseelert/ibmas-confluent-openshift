@@ -1,13 +1,11 @@
-CREATE TABLE IF NOT EXISTS `insurance.gold.quality_by_source` (
+-- Gold: customer KPIs per source system, aggregated from silver (so only correct customers count).
+CREATE TABLE IF NOT EXISTS `insurance.gold.customer_kpis` (
   `source_system` STRING,
   `customers` BIGINT,
-  `compliant` BIGINT,
-  `missing_email` BIGINT,
-  `malformed_email` BIGINT,
-  `missing_marital` BIGINT,
-  `out_of_range_age` BIGINT,
-  `flag_mismatch` BIGINT,
   `avg_age` DOUBLE,
+  `avg_income` DOUBLE,
+  `total_income` DOUBLE,
+  `updated_at` BIGINT,
   PRIMARY KEY (`source_system`) NOT ENFORCED
 ) DISTRIBUTED INTO 3 BUCKETS
 WITH ('changelog.mode' = 'upsert', 'kafka.replication-factor' = '3', 'kafka.cleanup-policy' = 'compact')

@@ -78,3 +78,28 @@ table.data tr.an-new{animation:anin .35s ease-out}
 .vk .an-dx{display:block}
 
 .an-gv{display:grid;grid-template-columns:150px 1fr 70px;align-items:center;gap:8px;margin:3px 0;font-size:12.5px;color:var(--ink-2)}.an-gv .an-bar{height:100%;border-radius:4px;transition:width .6s ease}.an-gv .an-track{height:10px}.an-gv b{text-align:right}
+
+/* silver / failed / gold dashboards */
+.an-cols2{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px;margin-bottom:16px;align-items:start}
+@media(max-width:1180px){.an-cols2{grid-template-columns:minmax(0,1fr)}}
+.an-cols3{margin-bottom:16px}
+.section-title h2 .an-tag{display:inline-block;margin-left:10px;padding:3px 10px;border-radius:9px;font-size:12px;font-weight:700;vertical-align:middle;letter-spacing:0}
+.an-tag.silver{background:#e9f0ff;color:#2f4f9c}.an-tag.failed{background:#fbe5df;color:#96432e}.an-tag.gold{background:#fff3cf;color:#7a5200}
+.vk b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-size:clamp(20px,2vw,26px)}
+.vk .vs{display:block;font-size:12px;color:var(--ink-3);margin-top:2px;min-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vk.k-bad{background:var(--p-peach)}
+.hb{display:grid;grid-template-columns:var(--w,130px) 1fr 62px;gap:8px;align-items:center;margin:7px 0;font-size:12.5px;color:var(--ink-2)}
+.hb span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hb i{display:block;height:12px;border-radius:6px;background:var(--surface-3);overflow:hidden}
+.hb u{display:block;height:100%;border-radius:6px;transition:width .6s ease}
+.hb b{text-align:right;color:var(--ink);font-variant-numeric:tabular-nums}
+.an-tbl{width:100%;border-collapse:collapse;font-size:13px}
+.an-tbl th{text-align:left;color:var(--ink-3);font-weight:600;padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap}
+.an-tbl td{padding:7px 10px;border-bottom:1px solid var(--line);white-space:nowrap;max-width:210px;overflow:hidden;text-overflow:ellipsis}
+.an-tbl th.n,.an-tbl td.n{text-align:right;font-variant-numeric:tabular-nums}
+.an-tbl tr:last-child td{border-bottom:0}
+.an-tbl tr.an-new td{animation:annew 2.4s ease-out}
+.an-tbl .pill{height:22px}
+.an-wait{padding:30px 12px;text-align:center;color:var(--ink-3);font-size:13px;line-height:1.5}
+.an-wait b{display:block;color:var(--ink-2);margin-bottom:2px}
+.an-ln{fill:none;stroke-width:2.4;stroke-linejoin:round;stroke-linecap:round}

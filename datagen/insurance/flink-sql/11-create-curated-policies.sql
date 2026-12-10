@@ -1,4 +1,4 @@
--- Policies enriched with the governance state of their customer. Left join: a policy whose customer is unknown stays visible (orphan).
+-- Policies enriched with their customer from silver. Left join: a policy whose customer is not in silver (unknown or rejected) stays visible with customer_clean = false.
 CREATE TABLE IF NOT EXISTS `insurance.silver.policies_enriched` (
   `contract_id` BIGINT,
   `cust_id` BIGINT,
@@ -10,8 +10,7 @@ CREATE TABLE IF NOT EXISTS `insurance.silver.policies_enriched` (
   `policy_start_date` DATE,
   `policy_end_date` DATE,
   `customer_age` INT,
-  `customer_compliant` BOOLEAN,
-  `orphan` BOOLEAN,
+  `customer_clean` BOOLEAN,
   `change_type` STRING,
   `changed_at` BIGINT,
   PRIMARY KEY (`contract_id`) NOT ENFORCED

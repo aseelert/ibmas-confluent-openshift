@@ -114,7 +114,7 @@ def flow_counts() -> dict[str, Any]:
               "curated": settings.CURATED_CUSTOMER_TOPIC, "violations": settings.GOVERNANCE_TOPIC, "gold": settings.AGGREGATE_TOPIC}
     counts = kafka_counts(list(topics.values()))
     labels = {"direct": "Direct customer topic", "cdc": "Change topic, customers",
-              "curated": "Curated customer topic", "violations": "Violations topic", "gold": "Gold topic, quality by source"}
+              "curated": "Silver customer topic (correct rows only)", "violations": "Violations topic (the rejected rows)", "gold": "Gold topic, customer KPIs"}
     absent = {"cdc": (not settings.CONNECT_URL, "Debezium is not part of this setup, so nothing writes this topic"),
               "curated": (not settings.CMF_URL, "Flink is not part of this setup, so nothing writes this topic"),
               "violations": (not settings.CMF_URL, "Flink is not part of this setup, so nothing writes this topic"),

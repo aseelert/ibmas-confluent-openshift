@@ -4,7 +4,7 @@
   'use strict';
   const NS = 'http://www.w3.org/2000/svg', STORE = 'bublex.analytics.v1', EVERY = 4000, SEEN_MAX = 400;
   const COLORS = {bronze_customers: '#d98a5f', bronze_policies: '#eea58d', direct_customers: '#4a82d4', direct_policies: '#92bbec',
-    silver_customers: '#5b53f0', silver_policies: '#b6a6f2', silver_violations: '#c0392b', gold_quality: '#d9a21b'};
+    silver_customers: '#5b53f0', silver_policies: '#b6a6f2', silver_violations: '#c0392b', gold_kpis: '#d9a21b', gold_segments: '#e8c466', gold_minute: '#b8860b'};
   const ML = 46, MR = 8, H = 230;
   let minutes = 15, timer = null, busy = false, data = null, seen = {}, tableKey = null, hover = null;
 
@@ -43,8 +43,8 @@
 
   /* ---- KPI cards ---- */
   function kpis(d) {
-    const k = d.kpis, items = [['k1', 'Customers merged', k.merged, 'silver.customers'], ['k-bad', 'Violations', k.violations, 'silver.violations'],
-      ['k2', 'Policies enriched', k.enriched, 'silver.policies_enriched'], ['k3', 'Gold total', k.gold_total, 'customers in gold']];
+    const k = d.kpis, items = [['k1', 'Silver customers', k.merged, 'silver.customers'], ['k-bad', 'Violations', k.violations, 'silver.violations'],
+      ['k2', 'Policies enriched', k.enriched, 'silver.policies_enriched'], ['k3', 'Gold total', k.gold_total, 'customers counted in gold']];
     const old = [...$('anKpis').children].map(n => n.dataset.v);
     $('anKpis').innerHTML = items.map(([c, label, v, sub], i) => `<div class="kpi ${c}${changed(v) && old[i] !== String(v.value) ? ' an-flash' : ''}" data-v="${esc(v.value)}"><b class="num">${v.value == null ? '–' : fmt(v.value)}</b><span>${esc(label)}</span>${arrow(v) || '<span class="an-d"></span>'}<span class="muted small" style="display:block">${esc(sub)}</span></div>`).join('');
   }
@@ -91,34 +91,6 @@
     $('anRateSub').textContent = `New records per second per topic. Sampled every ${d.interval} s in pod ${d.pod}, kept in its memory since ${hhmm(d.sampled_since, true)}.`;
   }
 
-  /* ---- silver and gold ---- */
-  function gold(d) {
-    const g = d.gold, box = $('anGold');
-    if (!g.available || !g.sources.length) { box.innerHTML = `<div class="an-msg">${esc(g.reason || 'No data.')}</div>`; $('anGoldSub').textContent = ''; return; }
-    const max = Math.max(...g.sources.map(s => s.customers), 1);
-    $('anGoldSub').textContent = g.topic;
-    const sig = g.sources.map(s => s.source_system).join('|');
-    if (box.dataset.sig === sig) {                       // same sources: only move the bars, the CSS transition animates them
-      g.sources.forEach((s, i) => { const row = box.querySelectorAll('.an-row')[i]; row.querySelector('.an-top span').innerHTML = `${fmt(s.customers)} customers${arrow(s.customers_d)} · ${fmt(s.defective)} defective${arrow(s.defective_d)}`;
-        const bars = row.querySelectorAll('.an-bar'); bars[0].style.width = (100 * s.customers / max).toFixed(1) + '%'; bars[1].style.width = (100 * s.defective / max).toFixed(1) + '%'; });
-      return;
-    }
-    box.dataset.sig = sig;
-    box.innerHTML = '<div class="an-bars">' + g.sources.map(s => `<div class="an-row"><div class="an-top"><b>${esc(s.source_system)}</b><span class="num">${fmt(s.customers)} customers${arrow(s.customers_d)} · ${fmt(s.defective)} defective${arrow(s.defective_d)}</span></div>
-      <div class="an-track" title="customers"><div class="an-bar c${changed(s.customers_d) ? ' an-flash' : ''}" style="width:${(100 * s.customers / max).toFixed(1)}%"></div></div>
-      <div class="an-track" title="defective"><div class="an-bar d${changed(s.defective_d) ? ' an-flash' : ''}" style="width:${(100 * s.defective / max).toFixed(1)}%"></div></div></div>`).join('') +
-      '</div><div class="chx-ptitle"><span class="chx-key"><i class="chx-sw" style="--rc:#92bbec"></i>Customers</span><span class="chx-key"><i class="chx-sw" style="--rc:#eea58d"></i>Defective (not compliant)</span></div>';
-  }
-  function violations(d) {
-    const v = d.violations, box = $('anVio');
-    if (!v.available) { box.innerHTML = `<div class="an-msg">${esc(v.reason)}</div>`; $('anVioSub').textContent = ''; return; }
-    const total = v.rules.reduce((a, r) => a + r.count, 0);
-    $('anVioSub').textContent = `newest ${fmt(v.sample)} records of ${v.topic}`;
-    if (!total) { box.innerHTML = `<div class="an-msg">${esc(v.reason || 'No violations in the newest records.')}</div>`; return; }
-    box.innerHTML = '<div class="an-stack">' + v.rules.map(r => `<span class="r-${esc(r.rule)}" style="flex-grow:${r.count}" title="${esc(r.label)}: ${fmt(r.count)}"></span>`).join('') + '</div>' +
-      '<div class="an-rules">' + v.rules.map(r => `<div class="r-${esc(r.rule)}"><i class="chx-sw"></i>${esc(r.label)}<b>${fmt(r.count)}${arrow(r.d)}</b></div>`).join('') + '</div>';
-  }
-
   /* ---- the table of newest records ---- */
   const cell = v => v == null ? '<span class="muted">null</span>' : esc(typeof v === 'object' ? JSON.stringify(v) : v);
   function table(t) {
@@ -142,12 +114,12 @@
   function renderOverview(d) {
     if (!d.available) {
       note(esc(d.reason || 'No data from Kafka.'));
-      ['anKpis', 'anRate', 'anLegend', 'anGold', 'anVio'].forEach(id => { $(id).innerHTML = ''; });
+      ['anKpis', 'anRate', 'anLegend'].forEach(id => { $(id).innerHTML = ''; });
       setPod(d); return;
     }
     note('');
     if (!live) { const c = load().byMin[minutes]; d.points = merge(c, d); keep(minutes, d); }
-    data = d; setPod(d); kpis(d); rateChart(d); legend(d); gold(d); violations(d);
+    data = d; setPod(d); kpis(d); rateChart(d); legend(d); failed(d.violations);
     $('anStamp').textContent = 'Updated ' + clock();
   }
   async function refresh() {                       // the polling path: used until the stream delivers, and when the stream does not work
@@ -157,6 +129,7 @@
       renderOverview(d);
       if (d.available) await loadTable();
       await vRefresh();
+      await loadSections();
     } catch (e) { note(esc(e.message), 'note-bad'); }
     finally { busy = false; }
   }
@@ -173,8 +146,7 @@
   let vprev = {}, vseen = {};
   const money = v => v == null ? '–' : Number(v).toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
   const short = v => v == null ? '–' : Math.abs(v) >= 1e9 ? (v / 1e9).toFixed(2) + ' B' : Math.abs(v) >= 1e6 ? (v / 1e6).toFixed(2) + ' M' : Math.abs(v) >= 1e4 ? (v / 1e3).toFixed(1) + ' k' : fmt(Math.round(v));
-  const VK = [['active', 'Active policies', 'k1', fmt], ['premium', 'Total premium', 'k2', money], ['coverage', 'Total coverage', 'k3', money], ['avg_premium', 'Average premium', 'k4', money],
-    ['avg_age', 'Average customer age', 'k1', v => v == null ? '–' : v.toFixed(1)], ['compliant_pct', 'Share compliant', 'k3', v => v == null ? '–' : v.toFixed(1) + ' %'], ['claims', 'Total claims', 'k-bad', fmt]];
+  const VK = [['active', 'Active policies', 'k1', fmt], ['premium', 'Total premium', 'k2', short], ['coverage', 'Total coverage', 'k3', short], ['avg_premium', 'Average premium', 'k4', money], ['claims', 'Total claims', 'k-bad', fmt]];
   const tipShow = (e, html) => { const t = $('chxTip'); t.innerHTML = html; t.hidden = false; t.style.left = Math.min(e.clientX + 14, innerWidth - 300) + 'px'; t.style.top = (e.clientY + 14) + 'px'; };
   const tipHide = () => { $('chxTip').hidden = true; };
   const vNote = (t, cls) => { $('vNote').innerHTML = t ? `<div class="note ${cls || 'note-info'}" style="margin-bottom:14px">${t}</div>` : ''; };
@@ -248,30 +220,101 @@
     box.innerHTML = `<svg viewBox="0 0 180 180">${paths}<text x="90" y="88" text-anchor="middle" class="val" style="font-size:20px">${fmt(tot)}</text><text x="90" y="105" text-anchor="middle">policies</text></svg><ul>${d.status.map((s, i) => `<li><i class="chx-sw" style="--rc:${PAL[i % PAL.length]}"></i>${esc(s.status)}<b>${fmt(s.n)} · ${(100 * s.n / tot).toFixed(0)} %</b></li>`).join('')}</ul>`;
     box.querySelectorAll('path').forEach(p => { const s = d.status[+p.dataset.i]; p.addEventListener('mousemove', e => tipShow(e, `<h4>${esc(s.status)}</h4><div class="tr">Policies<b>${fmt(s.n)}</b></div><div class="tr">Share<b>${(100 * s.n / tot).toFixed(1)} %</b></div>`)); p.addEventListener('mouseleave', tipHide); });
   }
-  function vAge(d) {
-    const h = d.age_hist; $('vAge').className = 'vc';
-    barChart('vAge', h.map(b => ({label: b.lo >= 100 ? '100+' : `${b.lo}-${b.lo + 9}`, bars: [{v: b.n, color: b.lo + 9 < 18 || b.lo > 90 ? '#eea58d' : '#86cdaa', name: 'Customers'}]})), fmt, {band: [1.8, 9.1], bandLabel: 'valid 18 to 90'});
+  /* ---- the three dashboards: silver, failed, gold ---- */
+  const tm = ms => ms ? new Date(ms).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '–';
+  const hm = ms => ms ? new Date(ms).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}) : '–';
+  const num1 = v => v == null ? '–' : Number(v).toLocaleString('en-US', {maximumFractionDigits: 1});
+  const wait = (title, text) => `<div class="an-wait"><b>${esc(title)}</b>${esc(text)}</div>`;
+  function tiles(id, items) {
+    $(id).innerHTML = items.map(t => `<div class="vk ${t.c || 'k1'}"><b class="num" title="${esc(t.title || t.v)}">${esc(t.v)}</b><span>${esc(t.l)}</span><span class="vs">${esc(t.sub || '')}</span></div>`).join('');
   }
-  function vIncome(d) {
-    const h = d.income_hist; $('vIncome').className = 'vc';
-    barChart('vIncome', h.buckets.map(b => ({label: short(b.lo), bars: [{v: b.n, color: '#b6a6f2', name: `Income ${money(b.lo)} to ${money(b.lo + h.width)}`}]})), fmt);
+  function hbars(id, items, f, w, emptyText) {
+    const box = $(id);
+    if (!items.length || items.every(x => !x.v)) { box.innerHTML = wait('Waiting for data', emptyText || 'The topic is filling up.'); return; }
+    const m = Math.max(...items.map(x => x.v), 1);
+    box.innerHTML = items.map(x => `<div class="hb" style="--w:${w || 130}px"><span title="${esc(x.label)}">${esc(x.label)}</span><i><u style="width:${(100 * x.v / m).toFixed(1)}%;background:${x.color || '#86cdaa'}"></u></i><b>${esc((f || fmt)(x.v))}</b></div>`).join('');
   }
-  function vSource(d) {
-    const s = d.by_source; $('vSource').className = 'vc';
-    if (!s.length) { $('vSource').innerHTML = '<div class="an-msg">The gold topic holds no rows yet.</div>'; return; }
-    $('vSource').innerHTML = '<div class="an-bars">' + s.map(x => `<div class="an-row"><div class="an-top"><b>${esc(x.source_system)}</b><span class="num">${fmt(x.compliant)} compliant · ${fmt(x.defective)} not · avg age ${x.avg_age == null ? '–' : x.avg_age}</span></div>
-      <div class="an-stack" style="margin-top:0" title="${esc(x.source_system)}"><span style="flex-grow:${x.compliant};--rc:#86cdaa" title="compliant ${fmt(x.compliant)}"></span><span style="flex-grow:${x.defective};--rc:#eea58d" title="not compliant ${fmt(x.defective)}"></span></div></div>`).join('') +
-      '</div><div class="chx-ptitle"><span class="chx-key"><i class="chx-sw" style="--rc:#86cdaa"></i>Compliant</span><span class="chx-key"><i class="chx-sw" style="--rc:#eea58d"></i>Not compliant</span></div>';
+  function area(id, pts, color, f) {                   // pts: [[seconds, value]]
+    const box = $(id), p = pts.filter(x => x[1] != null).sort((a, b) => a[0] - b[0]);
+    if (p.length < 2) { box.innerHTML = wait('Needs two points', 'The curve starts after a few seconds.'); return; }
+    box.className = 'vc';
+    const W = Math.max(240, box.clientWidth || 300), H = 112, L = 4, R = 4, t0 = p[0][0], t1 = p[p.length - 1][0], lo = Math.min(...p.map(x => x[1])), hi = Math.max(...p.map(x => x[1])), rg = hi - lo || 1;
+    const X = x => L + (W - L - R) * (x[0] - t0) / Math.max(t1 - t0, 1), Y = x => 18 + (H - 42) * (1 - (x[1] - lo) / rg), ff = f || fmt;
+    const line = p.map((x, i) => (i ? 'L' : 'M') + X(x).toFixed(1) + ',' + Y(x).toFixed(1)).join('');
+    const svg = svgBox(box, W, H), yb = H - 22;
+    el('path', {d: `${line}L${X(p[p.length - 1]).toFixed(1)},${yb}L${X(p[0]).toFixed(1)},${yb}Z`, fill: color, opacity: 0.15}, svg);
+    el('path', {class: 'an-ln', d: line, stroke: color}, svg); el('line', {class: 'base', x1: L, x2: W - R, y1: yb, y2: yb}, svg);
+    el('text', {x: L, y: H - 6}, svg).textContent = hhmm(t0); el('text', {x: W - R, y: H - 6, 'text-anchor': 'end'}, svg).textContent = hhmm(t1);
+    el('text', {class: 'val', x: L, y: 11}, svg).textContent = 'high ' + ff(hi); if (hi !== lo) el('text', {x: W - R, y: 11, 'text-anchor': 'end'}, svg).textContent = 'low ' + ff(lo);
+    const hit = el('rect', {class: 'hit', x: L, y: 0, width: W - L - R, height: yb}, svg);
+    hit.addEventListener('mousemove', e => { const rc = svg.getBoundingClientRect(), tt = t0 + (e.clientX - rc.left - L) / (W - L - R) * (t1 - t0), r = p.reduce((a, c) => Math.abs(c[0] - tt) < Math.abs(a[0] - tt) ? c : a); tipShow(e, `<h4>${esc(hhmm(r[0], true))}</h4><div class="tr">Value<b>${esc(ff(r[1]))}</b></div>`); });
+    hit.addEventListener('mouseleave', tipHide);
   }
-  /* every value of the gold topic, per source: updates in real time with the stream */
-  const GOLDV = [['customers', 'Customers', '#92bbec'], ['compliant', 'Compliant', '#86cdaa'], ['missing_email', 'E-mail missing', '#eea58d'], ['malformed_email', 'E-mail malformed', '#e8c466'],
-    ['missing_marital', 'Marital status missing', '#b6a6f2'], ['out_of_range_age', 'Age out of range', '#7fb0e6'], ['flag_mismatch', 'Flag mismatch', '#c0392b']];
-  function vGold(d) {
-    const s = d.by_source, box = $('vGold'); box.className = 'vc';
-    if (!s.length) { box.innerHTML = '<div class="an-msg">The gold topic holds no rows yet.</div>'; return; }
-    box.innerHTML = s.map(x => { const max = Math.max(x.customers, 1);
-      return `<div class="an-row"><div class="an-top"><b>${esc(x.source_system)}</b><span class="num">avg age ${x.avg_age == null ? '\u2013' : x.avg_age} \u00b7 ${x.customers ? (100 * x.compliant / x.customers).toFixed(1) : '0'} % compliant</span></div>` +
-        GOLDV.map(([k, label, c]) => `<div class="an-gv"><span>${esc(label)}</span><div class="an-track"><div class="an-bar" style="width:${(100 * (x[k] || 0) / max).toFixed(1)}%;background:${c}"></div></div><b class="num">${fmt(x[k] || 0)}</b></div>`).join('') + '</div>'; }).join('');
+  const trim = b => { let i = 0, j = b.length; while (i < j && !b[i].n) i++; while (j > i && !b[j - 1].n) j--; return b.slice(i, j); };
+
+  /* the 10 newest records of a topic, as a table */
+  const TBL = {
+    silver_customers: {box: 'sTable', sort: 'changed_at', cols: [['source_system', 'source'], ['cust_id', 'cust_id', 'n'], ['email_domain', 'email_domain'], ['marital_status', 'marital_status'], ['age', 'age', 'n'], ['annual_income', 'annual_income', 'n', money], ['changed_at', 'changed', '', tm]],
+      wait: ['Waiting for the first clean customers', 'Flink is filling silver.customers. It starts with the next generated rows.']},
+    silver_violations: {box: 'fTable', sort: 'detected_at', cols: [['source_system', 'source'], ['entity_id', 'entity_id', 'n'], ['rule', 'rule', '', 'pill'], ['detail', 'detail'], ['detected_at', 'detected', '', tm]],
+      wait: ['No rejected rows yet', 'Rows that break a rule appear here with the reason, as soon as they are generated.']},
+    gold_minute: {box: 'gTable', sort: 'window_start', cols: [['window_start', 'window', '', hm], ['source_system', 'source'], ['new_customers', 'new_customers', 'n'], ['avg_age', 'avg_age', 'n', num1], ['avg_income', 'avg_income', 'n', v => fmt(Math.round(v))], ['total_income', 'total_income', 'n', v => fmt(Math.round(v))]],
+      wait: ['Waiting for the first minute', 'gold.customers_per_minute gets one record per source and minute once silver has rows.']}};
+  const tseen = {};
+  function secTable(key, t) {
+    const T = TBL[key], box = $(T.box);
+    if (!t || !t.available) { box.innerHTML = wait('Not available yet', (t && t.reason) || 'No answer from Kafka.'); return; }
+    if (!t.rows.length) { box.innerHTML = wait(T.wait[0], T.wait[1]); return; }
+    const rows = t.rows.slice().sort((a, b) => (b.row[T.sort] || b.ts || 0) - (a.row[T.sort] || a.ts || 0)).slice(0, 10);
+    const ids = tseen[key] || (tseen[key] = new Set()), first = ids.size === 0, fresh = new Set(rows.filter(r => !first && !ids.has(r.id)).map(r => r.id));
+    rows.forEach(r => ids.add(r.id)); if (ids.size > SEEN_MAX) tseen[key] = new Set(rows.map(r => r.id));
+    const cell = (c, r) => { const v = r.row[c[0]]; if (v == null) return '<span class="muted">–</span>'; if (c[3] === 'pill') return `<span class="pill pill-rule r-${esc(v)}">${esc(v)}</span>`; return esc(c[3] ? c[3](v) : typeof v === 'number' && c[2] === 'n' ? fmt(v) : v); };
+    box.innerHTML = `<div class="tablewrap"><table class="an-tbl"><thead><tr>${T.cols.map(c => `<th class="${c[2] || ''}">${esc(c[1])}</th>`).join('')}</tr></thead><tbody>` +
+      rows.map(r => `<tr class="${fresh.has(r.id) ? 'an-new' : ''}">${T.cols.map(c => `<td class="${c[2] || ''}">${cell(c, r)}</td>`).join('')}</tr>`).join('') + '</tbody></table></div>';
+  }
+  function secTables(m) { Object.keys(TBL).forEach(k => { if (m && m[k]) secTable(k, m[k]); }); }
+  async function loadSections() {
+    if (live) return;
+    await Promise.all(Object.keys(TBL).map(async k => { try { secTable(k, await j(`/api/analytics/topic/${k}?limit=10`)); } catch (e) { $(TBL[k].box).innerHTML = wait('Not available', e.message); } }));
+  }
+
+  /* 1 Silver */
+  function silver(d) {
+    const k = d.kpis, srcs = d.silver_sources || [];
+    tiles('sKpis', [{l: 'Clean customers', v: fmt(k.customers.value), sub: 'silver.customers', c: 'k1'}, {l: 'Average age', v: k.avg_age.value == null ? '–' : num1(k.avg_age.value), sub: 'years', c: 'k2'},
+      {l: 'Average income', v: k.avg_income.value == null ? '–' : short(k.avg_income.value), title: money(k.avg_income.value), sub: 'per year', c: 'k3'}, {l: 'Sources', v: fmt(srcs.length), sub: srcs.map(x => x.label).join(' · ') || 'none yet', c: 'k4'}]);
+    hbars('sAge', trim(d.age_hist).map(b => ({label: b.lo >= 100 ? '100+' : `${b.lo}-${b.lo + 9}`, v: b.n, color: '#86cdaa'})), fmt, 80, 'Silver has no customers yet.');
+    const h = d.income_hist; hbars('sIncome', trim(h.buckets).map(b => ({label: `${short(b.lo)}+`, v: b.n, color: '#b6a6f2'})), fmt, 80, 'Silver has no customers yet.');
+    hbars('sMarital', (d.marital || []).map((x, i) => ({label: x.label, v: x.n, color: PAL[i % PAL.length]})), fmt, 100, 'Silver has no customers yet.');
+    hbars('sDomains', (d.domains || []).map(x => ({label: x.label, v: x.n, color: '#92bbec'})), fmt, 170, 'Silver has no customers yet.');
+    area('sTrend', (d.per_minute || []).map(x => [x[0] / 1000, x[1]]), '#5b53f0', fmt);
+  }
+  /* 2 Failed */
+  function failed(v) {
+    if (!v || !v.available) { ['fKpis', 'fRules', 'fTrend', 'fSource'].forEach(i => { $(i).innerHTML = i === 'fKpis' ? '' : wait('Not available yet', (v && v.reason) || 'No answer from Kafka.'); }); return; }
+    const rules = v.rules || [], total = rules.reduce((a, r) => a + r.count, 0), top = rules.slice().sort((a, b) => b.count - a.count)[0], win = v.window ? ` in the last ${v.window < 60 ? v.window + ' min' : (v.window / 60) + ' h'}` : '';
+    tiles('fKpis', [{l: 'Rejected customers', v: v.customers == null ? '–' : fmt(v.customers), sub: 'distinct' + win, c: 'k-bad'}, {l: 'Broken rules', v: fmt(total), sub: 'a customer can break several', c: 'k1'},
+      {l: 'Most common', v: top && top.count ? top.label : '–', sub: top && top.count ? fmt(top.count) + ' times' : '', c: 'k3'}, {l: 'Newest', v: v.newest ? tm(v.newest * 1000) : '–', sub: 'last violation', c: 'k2'}]);
+    const col = {missingmail: '#eea58d', wrongmail: '#e8c466', missingmarital: '#b6a6f2', outofrangeage: '#7fb0e6'};
+    hbars('fRules', rules.map(r => ({label: r.label, v: r.count, color: col[r.rule] || '#eea58d'})), fmt, 170, 'No rule was broken in this window.');
+    area('fTrend', (v.per_minute || []).map(x => [x[0], x[1]]), '#c0392b', fmt);
+    hbars('fSource', (v.by_source || []).map(x => ({label: x.source_system, v: x.n, color: '#eea58d'})), fmt, 110, 'No rule was broken in this window.');
+  }
+  /* 3 Gold */
+  let gseries = (() => { try { const s = JSON.parse(localStorage.getItem('bublex.analytics.gold.v1') || 'null'); if (Array.isArray(s)) return s; } catch { /* ignore */ } return []; })();
+  function gold(d) {
+    const g = d.gold_total || {}, src = d.by_source || [];
+    tiles('gKpis', [{l: 'Customers', v: fmt(g.customers || 0), sub: 'counted in gold', c: 'k1'}, {l: 'Average age', v: num1(g.avg_age), sub: 'years', c: 'k2'},
+      {l: 'Average income', v: g.avg_income == null ? '–' : short(g.avg_income), title: money(g.avg_income), sub: 'per year', c: 'k3'}, {l: 'Total yearly income', v: g.total_income == null ? '–' : short(g.total_income), title: money(g.total_income), sub: 'all clean customers', c: 'k4'}]);
+    const box = $('gSource');
+    box.innerHTML = src.length ? `<div class="tablewrap"><table class="an-tbl"><thead><tr><th>source_system</th><th class="n">customers</th><th class="n">avg_age</th><th class="n">avg_income</th><th class="n">total_income</th></tr></thead><tbody>` +
+      src.map(s => `<tr><td>${esc(s.source_system)}</td><td class="n">${fmt(s.customers)}</td><td class="n">${num1(s.avg_age)}</td><td class="n">${s.avg_income == null ? '–' : fmt(Math.round(s.avg_income))}</td><td class="n">${s.total_income == null ? '–' : short(s.total_income)}</td></tr>`).join('') + '</tbody></table></div>'
+      : wait('Waiting for gold', 'gold.customer_kpis gets its first row when silver has customers.');
+    if (g.customers != null) { const now = Math.floor(Date.now() / 1000); if (!gseries.length || now - gseries[gseries.length - 1][0] >= 5) { gseries.push([now, g.customers]); if (gseries.length > 240) gseries.splice(0, gseries.length - 240); try { localStorage.setItem('bublex.analytics.gold.v1', JSON.stringify(gseries)); } catch { /* full */ } } }
+    area('gTrend', gseries.filter(x => x[0] >= Date.now() / 1000 - minutes * 60), '#d9a21b', fmt);
+    const seg = d.segments || [], pick = t => seg.filter(x => x.segment_type === t);
+    hbars('gMarital', pick('marital_status').map((x, i) => ({label: x.segment, v: x.avg_income || 0, color: PAL[i % PAL.length]})), v => fmt(Math.round(v)), 90, 'gold.income_by_segment is filling up.');
+    hbars('gAge', pick('age_group').map(x => ({label: x.segment, v: x.avg_income || 0, color: '#d9a21b'})), v => fmt(Math.round(v)), 90, 'gold.income_by_segment is filling up.');
   }
   function vClaims(d) {
     $('vClaims').className = 'vc';
@@ -279,7 +322,7 @@
   }
   function vTrend(d) {
     const h = d.history || [], box = $('vTrend');
-    const defs = [['Active policies', 1, fmt], ['Total premium', 2, short], ['Share compliant', 3, v => v == null ? '–' : v.toFixed(1) + ' %']];
+    const defs = [['Active policies', 1, fmt], ['Total premium', 2, short], ['Clean customers', 3, fmt]];
     box.innerHTML = defs.map((x, i) => `<div class="card vt-card"><h4>${x[0]}<span>${h.length ? x[2](h[h.length - 1][x[1]]) : ''}</span></h4><div id="vT${i}" class="vc"></div></div>`).join('');
     defs.forEach(([name, col, f], i) => {
       const b = $('vT' + i), pts = h.filter(r => r[col] != null);
@@ -298,7 +341,7 @@
   }
 
   /* live values table: formatted */
-  const MONEY = /premium|coverage|deductible|income|amount/i, DATEC = /date|_at$/i, BOOL = /^(is_|has_|customer_compliant|orphan|governance_match)/;
+  const MONEY = /premium|coverage|deductible|income|amount/i, DATEC = /date|_at$/i, BOOL = /^(is_|has_|customer_clean)/;
   function fv(c, v) {
     if (v == null) return '<span class="muted">–</span>';
     if (typeof v === 'boolean' || (BOOL.test(c) && (v === 'true' || v === 'false'))) return String(v) === 'true' ? 'yes' : 'no';
@@ -328,11 +371,11 @@
     }
   }
   function renderValues(d) {
-    if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vAge', 'vIncome', 'vSource', 'vGold', 'vClaims', 'vTrend'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
+    if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vClaims', 'vTrend', 'sKpis', 'sAge', 'sIncome', 'sMarital', 'sDomains', 'sTrend', 'gKpis', 'gSource', 'gTrend', 'gMarital', 'gAge'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
     vNote(d.notes && d.notes.length ? esc(d.notes.join(' ')) : '');
     vdata = d; $('vStatus').className = 'vc';
-    $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} customers read${d.partial ? ' (catching up, the numbers are not complete yet)' : ''}. The arrow shows the change since the last refresh.`;
-    vKpis(d); vType(d); vStatus(d); vAge(d); vIncome(d); vSource(d); vGold(d); vClaims(d); vTrend(d);
+    $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} clean customers read${d.partial ? ' (catching up, the numbers are not complete yet)' : ''}. The arrow shows the change since the last refresh.`;
+    vKpis(d); vType(d); vStatus(d); vClaims(d); vTrend(d); silver(d); gold(d);
   }
   async function vRefresh() {
     try { const d = await j('/api/analytics/values?minutes=' + minutes); renderValues(d); if (d.available) await vLoadTable(); }
@@ -358,6 +401,7 @@
     renderValues(m.values || {available: false});
     if (m.table && m.table.key === $('anTopic').value) table(m.table);
     if (m.vtable && m.vtable.key === $('vTopic').value) vTable(m.vtable);
+    secTables(m.sections);
     const c = m.consumer || {};
     $('anConsumer').textContent = c.state === 'catching_up' ? `Catching up with the topics: ${c.progress_text || ''}` :
       c.state === 'error' ? `Consumer problem: ${c.error || ''}` : `Consumer on pod ${m.pod}: ${fmt(c.assigned || 0)} partitions, lag ${m.lag == null ? '–' : fmt(m.lag)}, ${fmt(c.messages || 0)} records read`;

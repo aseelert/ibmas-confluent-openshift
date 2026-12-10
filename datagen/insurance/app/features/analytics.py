@@ -54,10 +54,12 @@ TOPICS: dict[str, tuple[str, str, str]] = {
     "bronze_policies": ("CDC_POLICY_TOPIC", "Bronze policies (CDC)", "Debezium, from PostgreSQL"),
     "direct_customers": ("KAFKA_CUSTOMER_TOPIC", "Direct customers", "the generator, straight to Kafka"),
     "direct_policies": ("KAFKA_POLICY_TOPIC", "Direct policies", "the generator, straight to Kafka"),
-    "silver_customers": ("CURATED_CUSTOMER_TOPIC", "Silver customers", "Flink SQL, merge of CDC and direct"),
+    "silver_customers": ("CURATED_CUSTOMER_TOPIC", "Silver customers", "Flink SQL, only the rows that pass every rule"),
     "silver_policies": ("CURATED_POLICY_TOPIC", "Silver policies enriched", "Flink SQL, policy joined with customer"),
     "silver_violations": ("GOVERNANCE_TOPIC", "Silver violations", "Flink SQL, one record per broken rule"),
-    "gold_quality": ("AGGREGATE_TOPIC", "Gold quality by source", "Flink SQL, one row per source system"),
+    "gold_kpis": ("AGGREGATE_TOPIC", "Gold customer KPIs", "Flink SQL, one row per source system, from silver"),
+    "gold_segments": ("GOLD_SEGMENT_TOPIC", "Gold income by segment", "Flink SQL, one row per marital status and age group, from silver"),
+    "gold_minute": ("GOLD_MINUTE_TOPIC", "Gold customers per minute", "Flink SQL, one row per source and minute, from silver"),
 }
 _SECRET_FIELDS = ("password", "passwd", "secret", "token", "apikey", "api_key", "credential")
 
@@ -352,27 +354,24 @@ def cached(name: str, fn: Callable[[], Any], ttl: float = CACHE_SECONDS) -> Any:
     return value
 
 
-GOLD_FIELDS = ("missing_email","malformed_email","missing_marital","out_of_range_age","flag_mismatch")
+def gold_row(v: dict) -> dict:
+    """One gold_kpis row as the page reads it."""
+    return {"source_system": str(v["source_system"]), "customers": int(_num(v.get("customers")) or 0),
+            "avg_age": None if _num(v.get("avg_age")) is None else round(_num(v.get("avg_age")), 1),
+            "avg_income": None if _num(v.get("avg_income")) is None else round(_num(v.get("avg_income")), 2),
+            "total_income": None if _num(v.get("total_income")) is None else round(_num(v.get("total_income")), 2),
+            "updated_at": _num(v.get("updated_at"))}
 
 
 def gold_section() -> dict:
-    topic = topic_name("gold_quality")
+    topic = topic_name("gold_kpis")
     try:
-        values, complete = live.view("gold_quality") if live.serving() else read_latest_by_key(topic)
+        values, complete = live.view("gold_kpis") if live.serving() else read_latest_by_key(topic)
     except Unavailable as e:
         return {"available": False, "reason": str(e)}
     except Exception as e:
         return {"available": False, "reason": f"Cannot read {topic}: {_short(e)}"}
-    sources = []
-    for v in values.values():
-        if not isinstance(v, dict) or not v.get("source_system"):
-            continue
-        n, ok = int(v.get("customers") or 0), int(v.get("compliant") or 0)
-        row = {"source_system": str(v["source_system"]), "customers": n, "compliant": ok, "defective": max(n - ok, 0),
-               "avg_age": None if _num(v.get("avg_age")) is None else round(_num(v.get("avg_age")), 1)}
-        for f in GOLD_FIELDS:
-            row[f] = int(_num(v.get(f)) or 0)
-        sources.append(row)
+    sources = [gold_row(v) for v in values.values() if isinstance(v, dict) and v.get("source_system")]
     sources.sort(key=lambda s: s["source_system"])
     return {"available": True, "topic": topic, "sources": sources, "complete": complete,
             "reason": "" if sources else f"{topic} holds no rows yet."}
@@ -381,11 +380,13 @@ def gold_section() -> dict:
 def violations_section(minutes: int = 15) -> dict:
     topic = topic_name("silver_violations")
     window = None
+    detail: dict = {}
     try:
         if live.serving():
             counts, n = live.violation_counts(minutes, time.time())
             rows, window = [None] * n, minutes
             live.view_exists("silver_violations")
+            detail = live.violation_detail(minutes, time.time())
         else:
             rows = read_tail(topic, TAIL_VIOLATIONS)
             counts = {}
@@ -399,7 +400,7 @@ def violations_section(minutes: int = 15) -> dict:
     except Exception as e:
         return {"available": False, "reason": f"Cannot read {topic}: {_short(e)}"}
     counts = {**{r: 0 for r in RULES}, **counts}
-    return {"available": True, "topic": topic, "sample": len(rows), "window": window, "rules": [{"rule": k, "label": RULE_LABELS.get(k, k), "count": n} for k, n in counts.items()],
+    return {"available": True, "topic": topic, "sample": len(rows), "window": window, **detail, "rules": [{"rule": k, "label": RULE_LABELS.get(k, k), "count": n} for k, n in counts.items()],
             "reason": "" if rows else f"{topic} holds no records yet."}
 
 
@@ -419,7 +420,7 @@ def build_overview(minutes: int, now: float | None = None) -> dict:
     flat = {"merged": last.get("silver_customers"), "violations": last.get("silver_violations"),
             "enriched": last.get("silver_policies"),
             "gold_total": sum(s["customers"] for s in gold["sources"]) if gold.get("available") and gold["sources"] else None,
-            "gold": {s["source_system"]: {"customers": s["customers"], "defective": s["defective"]} for s in gold.get("sources", [])},
+            "gold": {s["source_system"]: {"customers": s["customers"]} for s in gold.get("sources", [])},
             "rules": {r["rule"]: r["count"] for r in viol.get("rules", [])}}
     with _cache_lock:
         prev = next((snap for ts, snap in reversed(_snaps) if ts <= now - SNAP_GAP), {})
@@ -429,7 +430,7 @@ def build_overview(minutes: int, now: float | None = None) -> dict:
     kpis = {k: delta(flat[k], prev.get(k)) for k in ("merged", "violations", "enriched", "gold_total")}
     for s in gold.get("sources", []):
         p = prev.get("gold", {}).get(s["source_system"], {})
-        s["customers_d"], s["defective_d"] = delta(s["customers"], p.get("customers")), delta(s["defective"], p.get("defective"))
+        s["customers_d"] = delta(s["customers"], p.get("customers"))
     for r in viol.get("rules", []):
         r["d"] = delta(r["count"], prev.get("rules", {}).get(r["rule"]))
     series, step = build_series(samples, minutes, now), step_for(minutes)
@@ -455,11 +456,12 @@ VALUE_SAMPLE_SECONDS = 15
 VALUES_ACTIVE_SECONDS = 600
 VALUES_TTL = 4.0
 VALUE_POINTS = 60
-value_history: deque = deque(maxlen=MAX_MINUTES * 60 // VALUE_SAMPLE_SECONDS + 16)    # (ts, active, premium, coverage, compliant_pct)
-value_ring: deque = deque(maxlen=300)                      # one sample per second for the last 5 minutes: (ts, active, premium, compliant_pct)
+value_history: deque = deque(maxlen=MAX_MINUTES * 60 // VALUE_SAMPLE_SECONDS + 16)    # (ts, active, premium, coverage, customers)
+value_ring: deque = deque(maxlen=300)                      # one sample per second for the last 5 minutes: (ts, active, premium, customers)
 _vsnaps: list[tuple[float, dict]] = []
 _vlock = threading.Lock()
 AGE_BUCKET = 10
+AGE_GROUPS = ("18-29", "30-39", "40-49", "50-59", "60-69", "70+")
 INCOME_WIDTHS = (5000, 10000, 20000, 25000, 50000, 100000, 250000, 500000, 1000000)
 
 
@@ -501,17 +503,26 @@ def income_width(values: list[float]) -> float:
     return next((w for w in INCOME_WIDTHS if top // w + 1 <= 12), INCOME_WIDTHS[-1])
 
 
-def compute_values(policies: list[dict], customers: list[dict], gold: list[dict]) -> dict:
-    """Pure part: every aggregate of the dashboard from the current rows. Money counts policies with status Active."""
+def _top(counter: dict, n: int | None = None) -> list[dict]:
+    items = sorted(counter.items(), key=lambda kv: (-kv[1], str(kv[0])))
+    return [{"label": str(k), "n": v} for k, v in (items[:n] if n else items)]
+
+
+def compute_values(policies: list[dict], customers: list[dict], gold: list[dict], segments: list[dict] | None = None,
+                   minute_rows: list[dict] | None = None) -> dict:
+    """Pure part: every aggregate of the dashboard from the current rows. Money counts policies with status Active.
+    `customers` are the silver customers (only rows that pass every rule), `gold` the gold_kpis rows, `segments` the gold_segments rows,
+    `minute_rows` the gold_minute rows."""
     active = [p for p in policies if str(p.get("policy_status") or "").lower() == "active"]
     prem = [_num(p.get("premium_amount")) or 0.0 for p in active]
     cov = [_num(p.get("coverage_amount")) or 0.0 for p in active]
     ages = [a for a in (_num(c.get("age")) for c in customers) if a is not None]
-    comp = [c for c in customers if c.get("is_compliant") is not None]
+    incomes = [v for v in (_num(c.get("annual_income")) for c in customers) if v is not None]
     kpis = {"active": len(active), "premium": round(sum(prem), 2), "coverage": round(sum(cov), 2),
             "avg_premium": round(sum(prem) / len(prem), 2) if prem else None,
             "avg_age": round(sum(ages) / len(ages), 1) if ages else None,
-            "compliant_pct": round(100 * sum(1 for c in comp if c.get("is_compliant")) / len(comp), 1) if comp else None,
+            "avg_income": round(sum(incomes) / len(incomes), 2) if incomes else None,
+            "customers": len(customers),
             "claims": int(sum(_num(p.get("claim_count")) or 0 for p in policies))}
     types: dict[str, dict] = {}
     for p in policies:
@@ -526,35 +537,55 @@ def compute_values(policies: list[dict], customers: list[dict], gold: list[dict]
     for p in policies:
         k = str(p.get("policy_status") or "unknown")
         status[k] = status.get(k, 0) + 1
-    incomes = [v for v in (_num(c.get("annual_income")) for c in customers) if v is not None]
     w = income_width(incomes)
     claim_counts = [min(int(_num(p.get("claim_count")) or 0), 5) for p in policies]
-    sources = []
-    for g in gold:
-        n, ok = int(_num(g.get("customers")) or 0), int(_num(g.get("compliant")) or 0)
-        sources.append({"source_system": str(g.get("source_system")), "customers": n, "compliant": ok, "defective": max(n - ok, 0),
-                        "avg_age": None if _num(g.get("avg_age")) is None else round(_num(g.get("avg_age")), 1),
-                        **{f: int(_num(g.get(f)) or 0) for f in GOLD_FIELDS}})
-    sources.sort(key=lambda s: s["source_system"])
+    marital: dict[str, int] = {}
+    domains: dict[str, int] = {}
+    silver_src: dict[str, int] = {}
+    for c in customers:
+        m = c.get("marital_status")
+        if m:
+            marital[str(m)] = marital.get(str(m), 0) + 1
+        d = c.get("email_domain")
+        if d:
+            domains[str(d)] = domains.get(str(d), 0) + 1
+        silver_src[str(c.get("source_system") or "unknown")] = silver_src.get(str(c.get("source_system") or "unknown"), 0) + 1
+    sources = sorted((gold_row(g) for g in gold if g.get("source_system")), key=lambda s: s["source_system"])
+    n_all = sum(s["customers"] for s in sources)
+    gold_tot = {"customers": n_all,
+                "avg_age": round(sum((s["avg_age"] or 0) * s["customers"] for s in sources) / n_all, 1) if n_all and any(s["avg_age"] is not None for s in sources) else None,
+                "avg_income": round(sum((s["avg_income"] or 0) * s["customers"] for s in sources) / n_all, 2) if n_all and any(s["avg_income"] is not None for s in sources) else None,
+                "total_income": round(sum(s["total_income"] or 0 for s in sources), 2) if sources else None}
+    segs = [{"segment_type": str(g.get("segment_type")), "segment": str(g.get("segment")), "customers": int(_num(g.get("customers")) or 0),
+             "avg_income": None if _num(g.get("avg_income")) is None else round(_num(g.get("avg_income")), 2)}
+            for g in (segments or []) if g.get("segment_type") and g.get("segment") is not None]
+    segs.sort(key=lambda g: (g["segment_type"], AGE_GROUPS.index(g["segment"]) if g["segment"] in AGE_GROUPS else 0, g["segment"]))
+    per_min: dict[int, int] = {}
+    for r in minute_rows or []:
+        ws = _num(r.get("window_start"))
+        if ws is not None:
+            per_min[int(ws)] = per_min.get(int(ws), 0) + int(_num(r.get("new_customers")) or 0)
+    per_minute = [[t, per_min[t]] for t in sorted(per_min)][-60:]
     return {"kpis": kpis, "by_type": by_type, "status": [{"status": k, "n": n} for k, n in sorted(status.items(), key=lambda kv: -kv[1])],
             "age_hist": histogram(ages, AGE_BUCKET, 0, 100), "income_hist": {"width": w, "buckets": histogram(incomes, w)},
-            "claims_hist": histogram([float(c) for c in claim_counts], 1, 0, 5), "by_source": sources,
+            "claims_hist": histogram([float(c) for c in claim_counts], 1, 0, 5), "by_source": sources, "gold_total": gold_tot,
+            "marital": _top(marital), "domains": _top(domains, 5), "silver_sources": _top(silver_src), "segments": segs, "per_minute": per_minute,
             "policies_n": len(policies), "customers_n": len(customers)}
 
 
 def value_series(minutes: int, now: float) -> list[list]:
-    """The KPI history of the window, at most about VALUE_POINTS points (the last sample of every bucket): [t, active, premium, compliant_pct]."""
+    """The KPI history of the window, at most about VALUE_POINTS points (the last sample of every bucket): [t, active, premium, customers]."""
     with _vlock:
-        fine = [[int(ts), a, p, pct] for ts, a, p, pct in value_ring if ts >= now - minutes * 60]
+        fine = [[int(ts), a, p, n] for ts, a, p, n in value_ring if ts >= now - minutes * 60]
     if minutes <= 5 and len(fine) >= 2:
         return fine
     step = max(VALUE_SAMPLE_SECONDS, -(-minutes * 60 // VALUE_POINTS // VALUE_SAMPLE_SECONDS) * VALUE_SAMPLE_SECONDS)
     last: dict[int, list] = {}
     with _vlock:
         rows = list(value_history)
-    for ts, active, premium, _cov, pct in rows:
+    for ts, active, premium, _cov, n in rows:
         if ts >= now - minutes * 60:
-            last[int(ts // step)] = [int(ts), active, premium, pct]
+            last[int(ts // step)] = [int(ts), active, premium, n]
     return [last[b] for b in sorted(last)]
 
 
@@ -562,13 +593,13 @@ def record_value_sample(kp: dict, now: float) -> None:
     with _vlock:
         if value_history and now - value_history[-1][0] < VALUE_SAMPLE_SECONDS - 1:
             return
-        value_history.append((now, kp["active"], kp["premium"], kp["coverage"], kp["compliant_pct"]))
+        value_history.append((now, kp["active"], kp["premium"], kp["coverage"], kp["customers"]))
 
 
 def record_ring_sample(kp: dict, now: float) -> None:
     with _vlock:
         if not value_ring or now - value_ring[-1][0] >= 1.0:
-            value_ring.append((now, kp["active"], kp["premium"], kp["compliant_pct"]))
+            value_ring.append((now, kp["active"], kp["premium"], kp["customers"]))
 
 
 def build_values(minutes: int, now: float | None = None) -> dict:
@@ -580,15 +611,15 @@ def build_values(minutes: int, now: float | None = None) -> dict:
             return {"available": False, "minutes": minutes, **pod_info(), "reason": notes[0]}
         d = dict(d)
     else:
-        with ThreadPoolExecutor(max_workers=3) as pool:
-            fp, fc, fg = pool.submit(latest_rows, "silver_policies"), pool.submit(latest_rows, "silver_customers"), pool.submit(latest_rows, "gold_quality")
-            (pol, pc, pr), (cus, cc, cr), (gld, gc, gr) = fp.result(), fc.result(), fg.result()
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            fs = [pool.submit(latest_rows, k) for k in ("silver_policies", "silver_customers", "gold_kpis", "gold_segments", "gold_minute")]
+            (pol, pc, pr), (cus, cc, cr), (gld, gc, gr), (seg, sc, _), (mrows, mc, _) = [f.result() for f in fs]
         if not pol and not cus:
             return {"available": False, "minutes": minutes, **pod_info(),
                     "reason": "The silver topics hold no rows yet. They are filled by the Flink SQL statements; if Flink is not running, nothing shows here. "
                               + " ".join(x for x in (pr, cr) if x)}
-        d = compute_values(pol, cus, [g for g in gld if g.get("source_system")])
-        notes, partial = [x for x in (pr, cr) if x], not (pc and cc and gc)
+        d = compute_values(pol, cus, [g for g in gld if g.get("source_system")], seg, mrows)
+        notes, partial = [x for x in (pr, cr) if x], not (pc and cc and gc and sc and mc)
     kp = d["kpis"]
     record_value_sample(kp, now)
     if live.serving():
@@ -650,7 +681,7 @@ def build_topic(key: str, limit: int) -> dict:
 # =============================================================================================================================
 # The live consumer: one long-lived consumer per pod keeps the topics as a materialised view in memory
 # =============================================================================================================================
-COMPACTED = ("silver_customers", "silver_policies", "gold_quality")      # read from the beginning, one row per key
+COMPACTED = ("silver_customers", "silver_policies", "gold_kpis", "gold_segments", "gold_minute")      # read from the beginning, one row per key
 TAIL_START = {"silver_violations": 2000}                                  # every other topic: this many records before the end (default 200)
 MAX_ROWS = 200_000                                                        # rows per compacted topic; the least recently updated go first
 RECENT = 200                                                              # newest records per topic for the live table
@@ -858,7 +889,7 @@ class Live:
             if val is not None:
                 st.recent.append({"id": f"{partition}:{offset}", "ts": ts_ms, "key": key, "row": flatten(val)})
                 if tkey == "silver_violations" and isinstance(val, dict) and val.get("rule"):
-                    self._count_violation(str(val["rule"]), (ts_ms / 1000) if ts_ms else now)
+                    self._count_violation(str(val["rule"]), (ts_ms / 1000) if ts_ms else now, val.get("entity_id"), val.get("source_system"))
             if partition in st.end and offset >= st.end[partition] - 1:
                 del st.end[partition]
                 st.caught_up = not st.end
@@ -871,20 +902,25 @@ class Live:
             self.data_version += 1
             self.bump()
 
-    def _count_violation(self, rule: str, ts: float) -> None:
+    def _count_violation(self, rule: str, ts: float, entity: Any = None, source: Any = None) -> None:
         b = int(ts // VIOLATION_BUCKET) * VIOLATION_BUCKET
         if self.viol and self.viol[-1][0] == b:
-            d = self.viol[-1][1]
+            slot = self.viol[-1]
         elif self.viol and self.viol[-1][0] > b:                      # an older message: find its bucket or put it in front of a newer one
-            d = next((x[1] for x in reversed(self.viol) if x[0] == b), None)
-            if d is None:
-                d = {}
-                self.viol.append([b, d])
+            slot = next((x for x in reversed(self.viol) if x[0] == b), None)
+            if slot is None:
+                slot = [b, {}, set(), {}]
+                self.viol.append(slot)
                 self.viol = deque(sorted(self.viol, key=lambda x: x[0]))
         else:
-            d = {}
-            self.viol.append([b, d])
+            slot = [b, {}, set(), {}]
+            self.viol.append(slot)
+        d = slot[1]
         d[rule] = d.get(rule, 0) + 1
+        if entity is not None:
+            slot[2].add((str(source), str(entity)))
+        if source is not None:
+            slot[3][str(source)] = slot[3].get(str(source), 0) + 1
         while self.viol and self.viol[0][0] < time.time() - MAX_MINUTES * 60 - VIOLATION_BUCKET:
             self.viol.popleft()
 
@@ -905,11 +941,32 @@ class Live:
         with self.lock:
             return list(reversed(self.topics[key].recent))[:limit]
 
+    def violation_detail(self, minutes: int, now: float) -> dict:
+        """For the failed dashboard: rejected customers (distinct), per source, newest time and broken rules per minute in the window."""
+        since = now - minutes * 60
+        ents: set = set()
+        by_src: dict[str, int] = {}
+        per_min: dict[int, int] = {}
+        newest = 0
+        with self.lock:
+            for slot in self.viol:
+                b = slot[0]
+                if b + VIOLATION_BUCKET <= since:
+                    continue
+                ents |= slot[2]
+                for k, n in slot[3].items():
+                    by_src[k] = by_src.get(k, 0) + n
+                m = int(b // 60) * 60
+                per_min[m] = per_min.get(m, 0) + sum(slot[1].values())
+                newest = max(newest, b)
+        return {"customers": len(ents), "by_source": [{"source_system": k, "n": n} for k, n in sorted(by_src.items())],
+                "per_minute": [[t, per_min[t]] for t in sorted(per_min)], "newest": newest or None}
+
     def violation_counts(self, minutes: int, now: float) -> tuple[dict[str, int], int]:
         since = now - minutes * 60
         out: dict[str, int] = {}
         with self.lock:
-            for b, d in self.viol:
+            for b, d, *_ in self.viol:
                 if b + VIOLATION_BUCKET > since:
                     for r, n in d.items():
                         out[r] = out.get(r, 0) + n
@@ -943,10 +1000,12 @@ class Live:
             if cached_ and (cached_[0] == self.data_version or now - cached_[1] < 1.0):
                 return cached_[2]
             version = self.data_version
-            sts = {k: self.topics[k] for k in ("silver_policies", "silver_customers", "gold_quality")}
+            sts = {k: self.topics[k] for k in ("silver_policies", "silver_customers", "gold_kpis", "gold_segments", "gold_minute")}
             pol = [v for v in sts["silver_policies"].rows.values() if isinstance(v, dict) and not _is_delete(v)]
             cus = [v for v in sts["silver_customers"].rows.values() if isinstance(v, dict) and not _is_delete(v)]
-            gld = [v for v in sts["gold_quality"].rows.values() if isinstance(v, dict) and v.get("source_system")]
+            gld = [v for v in sts["gold_kpis"].rows.values() if isinstance(v, dict) and v.get("source_system")]
+            seg = [v for v in sts["gold_segments"].rows.values() if isinstance(v, dict)]
+            mrows = [v for v in sts["gold_minute"].rows.values() if isinstance(v, dict)]
             partial = not all(st.caught_up for st in sts.values())
             notes = [f"{topic_name(k)} does not exist yet." for k, st in sts.items() if not st.exists]
             progress = self._progress_text()
@@ -955,7 +1014,7 @@ class Live:
                    "The silver topics hold no rows yet. They are filled by the Flink SQL statements; if Flink is not running, nothing shows here. " + " ".join(notes))
             result: tuple = (None, [why.strip()], partial)
         else:
-            result = (compute_values(pol, cus, gld), notes, partial)
+            result = (compute_values(pol, cus, gld, seg, mrows), notes, partial)
         with self.lock:
             self._agg = (version, now, result)
         return result
@@ -986,6 +1045,7 @@ live = Live()
 
 # ---- Server-Sent Events ---------------------------------------------------------------------------------------------------------
 STREAM_TICK = 1.0
+SECTION_TOPICS = ("silver_customers", "silver_violations", "gold_minute")      # the three 10-row tables of the dashboard
 KEEPALIVE_SECONDS = 15.0
 
 
@@ -1003,7 +1063,8 @@ def build_stream_payload(minutes: int, topic: str, vtopic: str, now: float | Non
     now = now if now is not None else time.time()
     sampler.touch()
     return {"pod": settings.POD_NAME, "pod_url": kube.pod_url(settings.POD_NAME), "ts": now, "minutes": minutes, "consumer": live.info(), "lag": live.lag,
-            "overview": build_overview(minutes, now), "values": build_values(minutes, now), "table": build_topic(topic, 15), "vtable": build_topic(vtopic, 50)}
+            "overview": build_overview(minutes, now), "values": build_values(minutes, now), "table": build_topic(topic, 15), "vtable": build_topic(vtopic, 50),
+            "sections": {k: build_topic(k, 10) for k in SECTION_TOPICS}}
 
 
 async def stream_events(is_gone: Callable[[], Any], minutes: int, topic: str, vtopic: str, tick: float = STREAM_TICK, keepalive: float = KEEPALIVE_SECONDS):

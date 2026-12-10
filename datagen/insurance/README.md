@@ -14,7 +14,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
                                                                        ├──► Kafka (insurance.bronze.customers_direct/policies)   Flink SQL
                                                                        └──► Oracle (optional)                  │
                                    insurance.silver.* ◄── merge/enrich ◄─────────────────────────────────────┘
-                                   insurance.silver.violations, insurance.gold.quality_by_source
+                                   insurance.silver.violations, insurance.gold.customer_kpis, insurance.gold.income_by_segment, insurance.gold.customers_per_minute
 ```
 
 ## Layout
@@ -144,7 +144,7 @@ STEP=flink bash datagen/insurance/scripts/deploy.sh
 ```
 
 Rules: `missingmail`, `wrongmail`, `missingmarital`, `outofrangeage` (18..90). The generator flags records itself;
-Flink recomputes the flags from the CDC data (`21-violations`) and the validation compares both (`governance_match`).
+Flink recomputes the rules from the CDC data (`21-violations`); only rows that pass all four rules reach silver.
 `flink-sql/20-customers-merge` keeps the latest state per customer (upsert, curated topic), `22-policies-enriched`
 joins policies with customers, and `23-quality-aggregate` counts violations per source and rule. The current-state streams process PostgreSQL deletes; the violations topic remains an append-only history.
 The PostgreSQL current-state statements use Flink 2.3 changelog conversion and Debezium's full before and after rows. Curated records use the source row's `updated_at` as `changed_at`.
@@ -178,7 +178,7 @@ directly, into Kafka and on to Flink. Every bubble is a real row and opens it wh
 checked against the real Avro schema and stopped at the Schema Registry wall. That row is never sent.
 
 Stations that this setup does not have are drawn dashed and labelled. In the real Flink statements a defective customer also
-stays in the curated topic, marked `is_compliant = false`; the picture separates the two so that they can be told apart.
+does not reach the silver topic; it only produces violation events.
 
 ### Schema Registry: why, and which versions
 
@@ -268,7 +268,7 @@ topics does not say which language it is; in PostgreSQL the column `locale` does
 
 A green chip in "Watch the rows travel" is a measured number: customers in PostgreSQL and events in the direct, change, curated
 and violations topics, with the change since the last round and since the page was opened. A topic holds events, not customers.
-A defective customer stays in the curated topic with `is_compliant = false` and also produces one violation event per broken
+A defective customer is kept out of the silver topic and produces one violation event per broken
 rule for every change event. Parts that are not in the setup keep the calculated picture, labelled "calculated here".
 
 "Repair defects" counts defective customers per rule from the real columns (never from the Governance column). "Repair 10" and

@@ -233,35 +233,59 @@
         <button class="btn" type="button" id="anRefresh">Refresh</button><span class="an-live wait" id="anLive" title="Server-Sent Events from this pod"><i></i><span>connecting</span></span><span class="muted small" id="anStamp"></span></div></header>
     <p class="muted small" id="anConsumer" style="margin:-8px 6px 12px"></p>
     <div id="anNote"></div>
-    <div class="section-title"><h2>Business values</h2><p id="vCaption">What the silver and gold topics say now. The arrow shows the change since the last refresh.</p></div>
     <div id="vNote"></div>
+
+    <div class="section-title"><h2>1 · Silver: correct customers <span class="an-tag silver">only rows that pass every rule</span></h2><p id="vCaption">Who the clean customers are. No names, no e-mail addresses, no governance flags.</p></div>
+    <div class="vk-grid" id="sKpis"></div>
+    <div class="an-cols3">
+      <div class="card chx an-card"><div class="chx-head"><h3>Customers by age</h3><span>10-year groups</span></div><div id="sAge"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Annual income</h3><span>customers per income group</span></div><div id="sIncome"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Marital status</h3><span>customers</span></div><div id="sMarital"></div></div>
+    </div>
+    <div class="an-cols2">
+      <div class="card chx an-card"><div class="chx-head"><h3>The 10 newest silver records</h3><span>silver.customers</span></div><div id="sTable"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Top e-mail providers</h3><span>domain only</span></div><div id="sDomains"></div>
+        <div class="chx-head" style="margin-top:20px"><h3>New clean customers per minute</h3><span>from gold</span></div><div id="sTrend"></div></div>
+    </div>
+
+    <div class="section-title"><h2>2 · Failed: wrong customers and the reason <span class="an-tag failed">audit trail</span></h2><p id="fCaption">What was rejected, from which source, and why. One record per broken rule.</p></div>
+    <div class="vk-grid" id="fKpis"></div>
+    <div class="an-cols2">
+      <div class="card chx an-card"><div class="chx-head"><h3>Broken rules</h3><span id="fRulesSub">a customer can break several</span></div><div id="fRules"></div>
+        <div class="chx-head" style="margin-top:20px"><h3>Broken rules per minute</h3><span>silver.violations</span></div><div id="fTrend"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Broken rules per source</h3><span>in the window</span></div><div id="fSource"></div></div>
+    </div>
+    <div class="card chx an-card"><div class="chx-head"><h3>The 10 newest failed records</h3><span>silver.violations</span></div><div id="fTable"></div></div>
+
+    <div class="section-title"><h2>3 · Gold: aggregated from silver <span class="an-tag gold">KPIs</span></h2><p>Numbers, not rows. Every gold value is computed from silver, so it only counts correct customers. Rejections stay in section 2.</p></div>
+    <div class="vk-grid" id="gKpis"></div>
+    <div class="an-cols2">
+      <div class="card chx an-card"><div class="chx-head"><h3>Per source</h3><span>gold.customer_kpis, one row per source</span></div><div id="gSource"></div>
+        <div class="chx-head" style="margin-top:20px"><h3>Customers over time</h3><span>gold total, kept in this browser</span></div><div id="gTrend"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Average income per marital status</h3><span>gold.income_by_segment</span></div><div id="gMarital"></div>
+        <div class="chx-head" style="margin-top:20px"><h3>Average income per age group</h3><span>gold.income_by_segment</span></div><div id="gAge"></div></div>
+    </div>
+    <div class="card chx an-card"><div class="chx-head"><h3>The 10 newest gold records</h3><span>gold.customers_per_minute</span></div><div id="gTable"></div></div>
+
+    <div class="section-title"><h2>Policies <span class="an-tag silver">silver.policies_enriched</span></h2><p>Active policies in money terms. The arrow shows the change since the last refresh.</p></div>
     <div class="vk-grid" id="vKpis"></div>
     <div class="an-cols">
       <div class="card chx an-card"><div class="chx-head"><h3>Premium and coverage per policy type</h3><span>active policies</span></div><div id="vType"></div></div>
       <div class="card chx an-card"><div class="chx-head"><h3>Policies by status</h3><span>all policies</span></div><div id="vStatus"></div></div>
-      <div class="card chx an-card"><div class="chx-head"><h3>Customer age</h3><span>10-year groups, valid 18 to 90</span></div><div id="vAge"></div></div>
-      <div class="card chx an-card"><div class="chx-head"><h3>Annual income</h3><span>customers per income group</span></div><div id="vIncome"></div></div>
-      <div class="card chx an-card"><div class="chx-head"><h3>Compliant customers per source</h3><span>gold, with average age</span></div><div id="vSource"></div></div>
-      <div class="card chx an-card"><div class="chx-head"><h3>Gold, all values</h3><span>live, per source system</span></div><div id="vGold"></div></div>
       <div class="card chx an-card"><div class="chx-head"><h3>Claims</h3><span>policies by number of claims</span></div><div id="vClaims"></div></div>
     </div>
-    <div class="section-title"><h2>Values over time</h2><p>Active policies, total premium and share compliant in the chosen window. One sample every 15 s while this page is open, kept in the pod's memory.</p></div>
+    <div class="section-title"><h2>Values over time</h2><p>Active policies, total premium and clean customers in the chosen window. One sample every 15 s while this page is open, kept in the pod's memory.</p></div>
     <div class="an-cols3" id="vTrend"></div>
-    <div class="section-title"><h2>Live values</h2><p>The newest changes, newest first.</p>
-      <select id="vTopic" aria-label="Topic"><option value="silver_policies">silver.policies_enriched</option><option value="silver_customers">silver.customers</option></select></div>
+    <div class="section-title"><h2>Live values</h2><p>The newest changes of any topic, newest first.</p>
+      <select id="vTopic" aria-label="Topic"><option value="silver_policies">silver.policies_enriched</option><option value="silver_customers">silver.customers</option><option value="silver_violations">silver.violations</option><option value="gold_kpis">gold.customer_kpis</option><option value="gold_segments">gold.income_by_segment</option><option value="gold_minute">gold.customers_per_minute</option></select></div>
     <div class="card"><div id="vTable"></div></div>
 
     <div class="section-title"><h2>Pipeline activity</h2><p>How many records the topics receive. This is about events, not about values.</p></div>
     <div class="kpis" id="anKpis"></div>
     <div class="section-title"><h2>Events per second</h2><p id="anRateSub">New records per topic over time. The pod samples the topic offsets every few seconds and keeps them in memory.</p></div>
     <div class="card chx an-card"><div id="anRate"></div><div class="an-legend" id="anLegend"></div></div>
-    <div class="section-title"><h2>Row counts</h2><p>The latest numbers in the topics. The arrow shows the change since the last refresh.</p></div>
-    <div class="an-cols">
-      <div class="card chx an-card"><div class="chx-head"><h3>Customers per source system</h3><span id="anGoldSub"></span></div><div id="anGold"></div></div>
-      <div class="card chx an-card"><div class="chx-head"><h3>Violations per rule</h3><span id="anVioSub"></span></div><div id="anVio"></div></div>
-    </div>
     <div class="section-title"><h2>Newest records</h2><p>Newest first. New rows are highlighted for a moment.</p>
-      <select id="anTopic" aria-label="Topic"><option value="silver_customers">silver.customers</option><option value="silver_policies">silver.policies_enriched</option><option value="silver_violations">silver.violations</option><option value="bronze_customers">bronze customers (CDC)</option><option value="bronze_policies">bronze policies (CDC)</option><option value="direct_customers">direct customers</option><option value="direct_policies">direct policies</option><option value="gold_quality">gold.quality_by_source</option></select></div>
+      <select id="anTopic" aria-label="Topic"><option value="silver_customers">silver.customers</option><option value="silver_policies">silver.policies_enriched</option><option value="silver_violations">silver.violations</option><option value="bronze_customers">bronze customers (CDC)</option><option value="bronze_policies">bronze policies (CDC)</option><option value="direct_customers">direct customers</option><option value="direct_policies">direct policies</option><option value="gold_kpis">gold.customer_kpis</option><option value="gold_segments">gold.income_by_segment</option><option value="gold_minute">gold.customers_per_minute</option></select></div>
     <div class="card"><div id="anTable"></div></div>
   </section>
 

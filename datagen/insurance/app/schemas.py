@@ -89,7 +89,7 @@ def versions(cfg: Optional[Settings] = None) -> dict[str, Any]:
 
     mine = [f"{t}-value" for t in (cfg.KAFKA_CUSTOMER_TOPIC, cfg.KAFKA_POLICY_TOPIC)]
     pipeline = [f"{t}-value" for t in (cfg.CDC_CUSTOMER_TOPIC, cfg.CDC_POLICY_TOPIC, cfg.CURATED_CUSTOMER_TOPIC, cfg.CURATED_POLICY_TOPIC,
-                                       cfg.GOVERNANCE_TOPIC, cfg.AGGREGATE_TOPIC)]
+                                       cfg.GOVERNANCE_TOPIC, cfg.AGGREGATE_TOPIC, cfg.GOLD_SEGMENT_TOPIC, cfg.GOLD_MINUTE_TOPIC)]
     rank = {n: i for i, n in enumerate(mine + pipeline)}
     order = sorted(names, key=lambda n: (rank.get(n, 99), n))
     out["total"] = len(order)

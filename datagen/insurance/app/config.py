@@ -111,7 +111,9 @@ class Settings(BaseSettings):
     CURATED_CUSTOMER_TOPIC: str = "insurance.silver.customers"
     CURATED_POLICY_TOPIC: str = "insurance.silver.policies_enriched"
     GOVERNANCE_TOPIC: str = "insurance.silver.violations"
-    AGGREGATE_TOPIC: str = "insurance.gold.quality_by_source"
+    AGGREGATE_TOPIC: str = "insurance.gold.customer_kpis"          # gold, one row per source system
+    GOLD_SEGMENT_TOPIC: str = "insurance.gold.income_by_segment"    # gold, average income per marital status and age group
+    GOLD_MINUTE_TOPIC: str = "insurance.gold.customers_per_minute"  # gold, one row per source and minute
 
     # --- streaming (CronJob) ---
     STREAM_SINKS: str = "postgres"           # comma separated: postgres,kafka,oracle
@@ -151,7 +153,7 @@ class Settings(BaseSettings):
         return v
 
     @field_validator("KAFKA_CUSTOMER_TOPIC", "KAFKA_POLICY_TOPIC", "KAFKA_CANARY_TOPIC", "CDC_CUSTOMER_TOPIC", "CDC_POLICY_TOPIC",
-                     "CURATED_CUSTOMER_TOPIC", "CURATED_POLICY_TOPIC", "GOVERNANCE_TOPIC", "AGGREGATE_TOPIC")
+                     "CURATED_CUSTOMER_TOPIC", "CURATED_POLICY_TOPIC", "GOVERNANCE_TOPIC", "AGGREGATE_TOPIC", "GOLD_SEGMENT_TOPIC", "GOLD_MINUTE_TOPIC")
     @classmethod
     def _topic(cls, v):
         # The original check rejected dots and hyphens, which are valid Kafka topic characters (and used by this platform).

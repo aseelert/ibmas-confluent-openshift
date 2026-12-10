@@ -165,8 +165,8 @@ def test_curated_empty_but_the_statement_is_new_down_or_unknown():
 
 def test_curated_nothing_to_merge_when_the_change_topic_is_empty_and_partial_is_a_warning():
     assert run(db(9), db(0), {CDC_C: topic(0), CUR_C: topic(0)})["reconcile.curated.customers"]["status"] == "skip"
-    assert run(db(100), db(0), {CDC_C: topic(150), CUR_C: topic(50)})["reconcile.curated.customers"]["status"] == "warn"
-    assert run(db(100), db(0), {CDC_C: topic(150), CUR_C: topic(90)})["reconcile.curated.customers"]["status"] == "pass"
+    assert run(db(100), db(0), {CDC_C: topic(150), CUR_C: topic(10)})["reconcile.curated.customers"]["status"] == "warn"
+    assert run(db(100), db(0), {CDC_C: topic(150), CUR_C: topic(60)})["reconcile.curated.customers"]["status"] == "pass"
 
 
 # ---- violation events ----------------------------------------------------------------------------------------------------------

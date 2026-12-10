@@ -548,8 +548,8 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
               <span class="k">THEN</span> <span class="s">'outofrangeage'</span> <span class="k">END</span>) <span class="k">AS</span> governance_computed
 <span class="k">FROM</span>   customers_from_bronze;
 
-<span class="c">-- a consumer that must never see a defective customer reads the silver topic through this filter</span>
-<span class="k">SELECT</span> * <span class="k">FROM</span> `insurance.silver.customers` <span class="k">WHERE</span> `is_compliant`;</pre>
+<span class="c">-- silver already contains only correct customers; the rejected ones are in the violations topic</span>
+<span class="k">SELECT</span> * <span class="k">FROM</span> `insurance.silver.customers`;   <span class="c">-- WHERE gov_calc = '' is already applied</span></pre>
             <div class="g-example">
               <p class="g-example-cap">Example rows</p>
               <div class="g-row">
@@ -562,10 +562,8 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
               <p class="g-via">Flink statements 20 and 21 judge every row</p>
               <div class="g-row g-top">
                 <figure class="g-tbl"><figcaption>silver.customers</figcaption><table>
-                  <tr><th>cust_id</th><th>is_compliant</th></tr>
-                  <tr><td>1041</td><td class="new">true</td></tr>
-                  <tr><td>1042</td><td class="bad">false</td></tr>
-                  <tr><td>1130</td><td class="bad">false</td></tr></table></figure>
+                  <tr><th>cust_id</th><th>age</th></tr>
+                  <tr><td>1041</td><td class="new">42</td></tr></table></figure>
                 <span class="g-op">+</span>
                 <figure class="g-tbl"><figcaption>silver.violations</figcaption><table>
                   <tr><th>entity_id</th><th>rule</th><th>detail</th></tr>
@@ -600,7 +598,7 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
         <path class="d-line" d="M422 96V170" marker-end="url(#ar4)"/><text class="d-lbl" x="434" y="138">customer state</text>
         <rect class="d-box d-src" x="12" y="36" width="156" height="60" rx="14"/><text class="d-t" x="28" y="61">bronze.customers</text><text class="d-s" x="28" y="80">CDC events c, u, d</text>
         <rect class="d-box d-ok" x="318" y="36" width="208" height="60" rx="14"/><text class="d-t" x="334" y="61">silver.customers</text><text class="d-s" x="334" y="80">upsert, key cust_id</text>
-        <rect class="d-box d-gold" x="676" y="36" width="192" height="60" rx="14"/><text class="d-t" x="692" y="61">gold.quality_by_source</text><text class="d-s" x="692" y="80">counts per rule</text>
+        <rect class="d-box d-gold" x="676" y="36" width="192" height="60" rx="14"/><text class="d-t" x="692" y="61">gold.customer_kpis</text><text class="d-s" x="692" y="80">from silver only</text>
         <rect class="d-box d-src" x="12" y="176" width="156" height="60" rx="14"/><text class="d-t" x="28" y="201">bronze.policies</text><text class="d-s" x="28" y="220">CDC events c, u, d</text>
         <rect class="d-box d-ok" x="318" y="176" width="208" height="60" rx="14"/><text class="d-t" x="334" y="201">silver.policies_enriched</text><text class="d-s" x="334" y="220">policy + age + is_compliant</text>
       </svg></div><figcaption>The numbers are the file prefixes in <code>flink-sql/</code>. The join reads silver customers, not bronze, so a policy is always enriched with the customer's current, already judged state.</figcaption></figure>
@@ -609,8 +607,8 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
       <pre class="code" data-lang="Flink SQL"><span class="k">INSERT INTO</span> `insurance.silver.policies_enriched`
 <span class="k">SELECT</span> p.contract_id, p.cust_id, p.policy_type, p.policy_status,
        p.premium_amount, p.coverage_amount, p.claim_count,
-       c.`age`, c.`is_compliant`,
-       c.`cust_id` <span class="k">IS NULL AS</span> customer_missing
+       c.`age` <span class="k">AS</span> customer_age,
+       c.`cust_id` <span class="k">IS NOT NULL AS</span> customer_clean
 <span class="k">FROM</span>   policies <span class="k">AS</span> p   <span class="c">-- current policy rows, built from the CDC events</span>
 <span class="k">LEFT JOIN</span> `insurance.silver.customers` <span class="k">AS</span> c <span class="k">ON</span> p.cust_id = c.`cust_id`;</pre>
       <div class="g-example">
@@ -622,49 +620,48 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
             <tr><td>9002</td><td class="key">1042</td><td>Senior Health</td></tr></table></figure>
           <span class="g-op">+</span>
           <figure class="g-tbl"><figcaption>silver.customers</figcaption><table>
-            <tr><th>cust_id</th><th>age</th><th>is_compliant</th></tr>
-            <tr><td class="key">1041</td><td>42</td><td>true</td></tr>
-            <tr><td class="key">1042</td><td>69</td><td class="bad">false</td></tr></table></figure>
+            <tr><th>cust_id</th><th>age</th></tr>
+            <tr><td class="key">1041</td><td>42</td></tr></table></figure>
         </div>
         <p class="g-via">Statement 22: LEFT JOIN on cust_id</p>
         <div class="g-row">
           <figure class="g-tbl"><figcaption>silver.policies_enriched</figcaption><table>
-            <tr><th>contract_id</th><th>cust_id</th><th>age</th><th>is_compliant</th></tr>
+            <tr><th>contract_id</th><th>cust_id</th><th>customer_age</th><th>customer_clean</th></tr>
             <tr><td>9001</td><td class="key">1041</td><td class="new">42</td><td class="new">true</td></tr>
-            <tr><td>9002</td><td class="key">1042</td><td class="new">69</td><td class="bad">false</td></tr></table></figure>
+            <tr><td>9002</td><td class="key">1042</td><td>–</td><td class="bad">false</td></tr></table></figure>
         </div>
       </div>
       <ul class="g-points">
-        <li><b>LEFT JOIN</b>, because a policy event can arrive before its customer. The policy is emitted with <code>customer_missing = true</code> and corrected as soon as the customer appears.</li>
+        <li><b>LEFT JOIN</b>, because a policy event can arrive before its customer. The policy is emitted with <code>customer_clean = false</code> (also when the customer was rejected) and corrected as soon as the customer appears.</li>
         <li><b>It is a continuous join.</b> When the customer changes, for example a repaired e-mail, Flink re-emits the enriched policy with the new verdict. In a batch job you would have to run the load again.</li>
         <li><b>Both tables are keyed.</b> The output is an upsert topic with <code>contract_id</code> as key: a consumer sees the latest version per policy, and compaction keeps the topic small.</li>
       </ul>
 
-      <h3>Gold: one row per source with the quality numbers</h3>
-      <pre class="code" data-lang="Flink SQL"><span class="k">INSERT INTO</span> `insurance.gold.quality_by_source`
+      <h3>Gold: aggregated from silver</h3>
+      <pre class="code" data-lang="Flink SQL"><span class="k">INSERT INTO</span> `insurance.gold.customer_kpis`
 <span class="k">SELECT</span> `source_system`,
-       <span class="k">COUNT</span>(*)                                                                      <span class="k">AS</span> customers,
-       <span class="k">SUM</span>(<span class="k">CASE WHEN</span> `is_compliant` <span class="k">THEN</span> 1 <span class="k">ELSE</span> 0 <span class="k">END</span>)                               <span class="k">AS</span> compliant,
-       <span class="k">SUM</span>(<span class="k">CASE WHEN</span> `governance_computed` <span class="k">LIKE</span> <span class="s">'%missingmail%'</span> <span class="k">THEN</span> 1 <span class="k">ELSE</span> 0 <span class="k">END</span>)   <span class="k">AS</span> missing_mail,
-       <span class="k">SUM</span>(<span class="k">CASE WHEN</span> `governance_computed` <span class="k">LIKE</span> <span class="s">'%outofrangeage%'</span> <span class="k">THEN</span> 1 <span class="k">ELSE</span> 0 <span class="k">END</span>) <span class="k">AS</span> out_of_range_age,
-       <span class="k">AVG</span>(<span class="k">CAST</span>(`age` <span class="k">AS DOUBLE</span>))                                                    <span class="k">AS</span> avg_age
+       <span class="k">COUNT</span>(*)                         <span class="k">AS</span> customers,
+       <span class="k">AVG</span>(<span class="k">CAST</span>(`age` <span class="k">AS DOUBLE</span>))     <span class="k">AS</span> avg_age,
+       <span class="k">AVG</span>(`annual_income`)             <span class="k">AS</span> avg_income,
+       <span class="k">SUM</span>(`annual_income`)             <span class="k">AS</span> total_income,
+       <span class="k">UNIX_TIMESTAMP</span>() * 1000          <span class="k">AS</span> updated_at
 <span class="k">FROM</span>   `insurance.silver.customers`
 <span class="k">GROUP BY</span> `source_system`;</pre>
       <div class="g-example">
         <p class="g-example-cap">Example result</p>
         <div class="g-row">
-          <figure class="g-tbl"><figcaption>gold.quality_by_source</figcaption><table>
-            <tr><th>source_system</th><th>customers</th><th>compliant</th><th>missing_mail</th><th>out_of_range_age</th></tr>
-            <tr><td>postgres</td><td class="new">20,000</td><td class="new">17,902</td><td class="new">981</td><td class="new">203</td></tr>
-            <tr><td>kafka</td><td class="new">2,000</td><td class="new">1,788</td><td class="new">104</td><td class="new">19</td></tr></table></figure>
+          <figure class="g-tbl"><figcaption>gold.customer_kpis</figcaption><table>
+            <tr><th>source_system</th><th>customers</th><th>avg_age</th><th>avg_income</th></tr>
+            <tr><td>postgres</td><td class="new">17,902</td><td class="new">48.3</td><td class="new">84,120</td></tr>
+            <tr><td>kafka</td><td class="new">1,788</td><td class="new">47.9</td><td class="new">83,540</td></tr></table></figure>
         </div>
-        <p class="g-example-note"><code>governance_computed</code> is the list of rules the Flink statement itself found broken, built from e-mail, marital status and date of birth. The counts move with every insert and update, so the topic is a live quality dashboard per source.</p>
+        <p class="g-example-note">Gold only counts what silver kept, so rejected customers are not in these numbers. Two more gold topics, <code>gold.income_by_segment</code> (marital status and age group) and <code>gold.customers_per_minute</code>, are computed the same way.</p>
       </div>
 
       <div class="g-note g-green">
         <span class="g-note-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 5.500v13l10.500-6.500L8 5.500z"/></svg></span>
         <h4>Try it</h4>
-        <p>Raise "Missing e-mail" to 20 % on the Generate page and send to PostgreSQL or Kafka. <code>missing_mail</code> in the gold topic climbs within seconds, while <code>silver.violations</code> receives one row per affected customer.</p>
+        <p>Raise "Missing e-mail" to 20 % on the Generate page and send to PostgreSQL or Kafka. <code>silver.violations</code> receives one row per affected customer, while silver and gold only grow with the correct ones.</p>
       </div>
     
       <p class="g-note-text"><b>Streaming Analytics</b> (left menu) shows these topics live while data is generated: events per second per topic, the latest silver and gold numbers with the change since the last refresh, and the newest records of a topic. It reads Kafka only, so it works with PostgreSQL switched off. The rates come from the end offsets of the topics, sampled every 5 seconds in the memory of the pod that serves the page (a restart empties it, the browser keeps a copy of the curve).</p>

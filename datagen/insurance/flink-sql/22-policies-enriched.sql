@@ -1,4 +1,4 @@
--- Enrich the latest live policy with its customer's current governance state.
+-- Enrich the latest live policy with its customer from silver (customer_clean = false when the customer is not in silver).
 INSERT INTO `insurance.silver.policies_enriched`
 WITH images AS (
   SELECT CASE WHEN image_number = 0 THEN `before` ELSE `after` END AS row_data,
@@ -26,6 +26,6 @@ WITH images AS (
   SELECT * FROM FROM_CHANGELOG(input => TABLE changes, op => DESCRIPTOR(event_kind))
 )
 SELECT p.contract_id, p.cust_id, p.policy_type, p.policy_status, p.premium_amount, p.coverage_amount, p.claim_count,
-       p.policy_start_date, p.policy_end_date, c.`age`, c.`is_compliant`, c.`cust_id` IS NULL, p.change_type, p.ts
+       p.policy_start_date, p.policy_end_date, c.`age`, c.`cust_id` IS NOT NULL, p.change_type, p.ts
 FROM policies AS p
 LEFT JOIN (SELECT * FROM `insurance.silver.customers` WHERE `source_system` = 'postgres') AS c ON p.cust_id = c.`cust_id`

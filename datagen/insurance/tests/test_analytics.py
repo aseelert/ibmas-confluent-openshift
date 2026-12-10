@@ -54,8 +54,8 @@ def test_rates_from_offsets_and_window_slicing():
 
 def test_topic_reset_and_missing_topic_and_gap():
     now = 5000.0
-    samples = [(now - 30, {**row(100), "gold_quality": None}), (now - 25, {**row(5), "gold_quality": None}), (now - 20, {**row(15), "gold_quality": 3}),
-               (now - 10, {**row(25), "gold_quality": 4})]
+    samples = [(now - 30, {**row(100), "gold_kpis": None}), (now - 25, {**row(5), "gold_kpis": None}), (now - 20, {**row(15), "gold_kpis": 3}),
+               (now - 10, {**row(25), "gold_kpis": 4})]
     pts = an.build_series(samples, 5, now)
     vals = {}
     for p in pts:
@@ -80,19 +80,19 @@ def test_delta():
 
 def test_overview_with_mocked_kafka(monkeypatch):
     monkeypatch.setattr(an, "read_end_offsets", lambda topics: {t: 10 for t in topics})
-    monkeypatch.setattr(an, "read_latest_by_key", lambda t: ({"a": {"source_system": "a", "customers": 10, "compliant": 7}}, True))
+    monkeypatch.setattr(an, "read_latest_by_key", lambda t: ({"a": {"source_system": "a", "customers": 10, "avg_age": 40.0}}, True))
     monkeypatch.setattr(an, "read_tail", lambda t, n, timeout=3: [{"partition": 0, "offset": 1, "ts": 1, "key": None, "value": {"rule": "wrongmail"}}] * 3)
     c = TestClient(app)
     d = c.get("/api/analytics/overview?minutes=5").json()
-    assert d["available"] and d["gold"]["sources"][0]["defective"] == 3
+    assert d["available"] and d["gold"]["sources"][0]["customers"] == 10
     assert {r["rule"]: r["count"] for r in d["violations"]["rules"]}["wrongmail"] == 3
     assert d["kpis"]["gold_total"]["value"] == 10 and d["kpis"]["gold_total"]["dir"] is None
     an._snaps[:] = [(t - 100, s) for t, s in an._snaps]                       # the next look compares with this one
-    monkeypatch.setattr(an, "read_latest_by_key", lambda t: ({"a": {"source_system": "a", "customers": 14, "compliant": 7}}, True))
+    monkeypatch.setattr(an, "read_latest_by_key", lambda t: ({"a": {"source_system": "a", "customers": 14, "avg_age": 40.0}}, True))
     an._cache.clear()
     d2 = c.get("/api/analytics/overview?minutes=5").json()
     assert d2["kpis"]["gold_total"]["delta"] == 4 and d2["kpis"]["gold_total"]["dir"] == "up"
-    assert d2["gold"]["sources"][0]["defective_d"]["dir"] == "up"
+    assert d2["gold"]["sources"][0]["customers_d"]["dir"] == "up"
 
 
 def test_unavailable_paths(monkeypatch):
@@ -159,13 +159,13 @@ CUS = [{"cust_id": 1, "age": 25, "annual_income": 30000, "is_compliant": True}, 
 
 
 def test_value_aggregation_math():
-    d = an.compute_values(POL, CUS, [{"source_system": "pg", "customers": 10, "compliant": 7, "avg_age": 41.234}])
+    d = an.compute_values(POL, CUS, [{"source_system": "pg", "customers": 10, "avg_age": 41.234, "avg_income": 50000.0, "total_income": 500000.0}])
     k = d["kpis"]
     assert (k["active"], k["premium"], k["coverage"], k["avg_premium"], k["claims"]) == (2, 400.0, 4000.0, 200.0, 8)
-    assert k["avg_age"] == 45.7 and k["compliant_pct"] == 66.7
+    assert k["avg_age"] == 45.7 and k["customers"] == 3
     assert [t["type"] for t in d["by_type"]] == ["Auto", "Life"] and d["by_type"][1]["premium"] == 0 and d["by_type"][0]["claims"] == 1
     assert {s["status"]: s["n"] for s in d["status"]} == {"Active": 2, "Expired": 1}
-    assert d["by_source"][0]["source_system"] == "pg" and d["by_source"][0]["customers"] == 10 and d["by_source"][0]["defective"] == 3 and d["by_source"][0]["avg_age"] == 41.2
+    assert d["by_source"][0]["source_system"] == "pg" and d["by_source"][0]["customers"] == 10 and d["by_source"][0]["avg_age"] == 41.2 and d["gold_total"]["customers"] == 10
     assert d["claims_hist"][-1] == {"lo": 5, "n": 1} and d["claims_hist"][0]["n"] == 1
     assert d["policies_n"] == 3 and d["customers_n"] == 3
 
@@ -179,7 +179,7 @@ def test_histogram_buckets():
 
 def test_empty_aggregates():
     d = an.compute_values([], [], [])
-    assert d["kpis"]["avg_premium"] is None and d["kpis"]["compliant_pct"] is None and d["age_hist"] == [] and d["by_source"] == []
+    assert d["kpis"]["avg_premium"] is None and d["kpis"]["customers"] == 0 and d["age_hist"] == [] and d["by_source"] == []
 
 
 def _reset_values():
@@ -196,7 +196,7 @@ def test_latest_rows_drops_deletes_and_values_delta(monkeypatch):
             return {"1": POL[0], "2": {**POL[1], "change_type": "delete"}, "3": POL[2]}, True
         if topic == settings.CURATED_CUSTOMER_TOPIC:
             return {str(i): c for i, c in enumerate(CUS)}, True
-        return store.get("gold", {"pg": {"source_system": "pg", "customers": 3, "compliant": 2}}), True
+        return store.get("gold", {"pg": {"source_system": "pg", "customers": 3}}), True
     monkeypatch.setattr(an, "read_latest_by_key", latest)
     d = an.build_values(5, now=1000.0)
     assert d["available"] and d["kpis"]["active"]["value"] == 1 and d["kpis"]["active"]["dir"] is None
@@ -255,13 +255,13 @@ def feed(lv, key, k, v, off=0, ts=1000):
 
 def test_view_upsert_tombstone_delete_and_key_fields():
     lv = fresh_live()
-    feed(lv, "gold_quality", {"source_system": "postgres"}, {"customers": 10, "compliant": 7}, 0)
-    feed(lv, "gold_quality", {"source_system": "postgres"}, {"customers": 12, "compliant": 8}, 1)
-    feed(lv, "gold_quality", {"source_system": "kafka"}, {"customers": 5, "compliant": 5}, 2)
-    rows, _ = lv.view("gold_quality")
-    assert len(rows) == 2 and rows['{"source_system": "postgres"}'] == {"source_system": "postgres", "customers": 12, "compliant": 8}
-    feed(lv, "gold_quality", {"source_system": "kafka"}, None, 3)                                    # tombstone removes the key
-    assert len(lv.view("gold_quality")[0]) == 1
+    feed(lv, "gold_kpis", {"source_system": "postgres"}, {"customers": 10, "avg_age": 40}, 0)
+    feed(lv, "gold_kpis", {"source_system": "postgres"}, {"customers": 12, "avg_age": 41}, 1)
+    feed(lv, "gold_kpis", {"source_system": "kafka"}, {"customers": 5, "avg_age": 30}, 2)
+    rows, _ = lv.view("gold_kpis")
+    assert len(rows) == 2 and rows['{"source_system": "postgres"}'] == {"source_system": "postgres", "customers": 12, "avg_age": 41}
+    feed(lv, "gold_kpis", {"source_system": "kafka"}, None, 3)                                    # tombstone removes the key
+    assert len(lv.view("gold_kpis")[0]) == 1
     feed(lv, "silver_policies", {"contract_id": 1}, {"policy_status": "Active", "premium_amount": 10.0}, 0)
     feed(lv, "silver_policies", {"contract_id": 1}, {"policy_status": "Active", "change_type": "delete"}, 1)
     assert lv.view("silver_policies")[0] == {}
@@ -277,11 +277,11 @@ def test_gold_without_source_system_in_value_still_appears_per_source(monkeypatc
     monkeypatch.setattr(lv, "serving", lambda: True)
     for st in lv.topics.values():
         st.caught_up = True
-    feed(lv, "gold_quality", {"source_system": "postgres"}, {"customers": 7176, "compliant": 5315, "avg_age": 55.39})
+    feed(lv, "gold_kpis", {"source_system": "postgres"}, {"customers": 7176, "avg_age": 55.39})
     feed(lv, "silver_customers", {"source_system": "postgres", "cust_id": 1}, {"age": 30, "annual_income": 1000, "is_compliant": True})
     feed(lv, "silver_policies", {"contract_id": 9}, {"policy_status": "Active", "premium_amount": 5.0, "coverage_amount": 50.0, "policy_type": "Auto"})
     g = an.gold_section()
-    assert g["available"] and g["sources"][0]["source_system"] == "postgres" and g["sources"][0]["defective"] == 1861
+    assert g["available"] and g["sources"][0]["source_system"] == "postgres" and g["sources"][0]["customers"] == 7176
     v = an.build_values(5)
     assert v["available"] and v["by_source"][0]["source_system"] == "postgres" and v["kpis"]["active"]["value"] == 1
 

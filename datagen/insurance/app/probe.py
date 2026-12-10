@@ -379,7 +379,8 @@ def probe_kafka(cfg: Settings, force: bool = False) -> dict[str, Any]:
     pipeline = [(cfg.KAFKA_CUSTOMER_TOPIC, "written by the generator"), (cfg.KAFKA_POLICY_TOPIC, "written by the generator"),
                 (cfg.CDC_CUSTOMER_TOPIC, "filled by Debezium"), (cfg.CDC_POLICY_TOPIC, "filled by Debezium"),
                 (cfg.CURATED_CUSTOMER_TOPIC, "filled by Flink"), (cfg.CURATED_POLICY_TOPIC, "filled by Flink"),
-                (cfg.GOVERNANCE_TOPIC, "filled by Flink"), (cfg.AGGREGATE_TOPIC, "filled by Flink")]
+                (cfg.GOVERNANCE_TOPIC, "filled by Flink"), (cfg.AGGREGATE_TOPIC, "filled by Flink"),
+                (cfg.GOLD_SEGMENT_TOPIC, "filled by Flink"), (cfg.GOLD_MINUTE_TOPIC, "filled by Flink")]
     items = []
     for name, who in pipeline:
         tm = md.topics.get(name)

@@ -265,7 +265,7 @@ def demo_subject(cfg: Optional[Settings] = None) -> str:
 
 def real_subjects(cfg: Settings) -> set[str]:
     topics = (cfg.KAFKA_CUSTOMER_TOPIC, cfg.KAFKA_POLICY_TOPIC, cfg.CDC_CUSTOMER_TOPIC, cfg.CDC_POLICY_TOPIC, cfg.CURATED_CUSTOMER_TOPIC,
-              cfg.CURATED_POLICY_TOPIC, cfg.GOVERNANCE_TOPIC, cfg.AGGREGATE_TOPIC)
+              cfg.CURATED_POLICY_TOPIC, cfg.GOVERNANCE_TOPIC, cfg.AGGREGATE_TOPIC, cfg.GOLD_SEGMENT_TOPIC, cfg.GOLD_MINUTE_TOPIC)
     return {f"{t}-value" for t in topics if t}
 
 
