@@ -75,7 +75,7 @@
   }
 
   /* ---- the picture behind the bubbles ---- */
-  function box(cls, [x, y], w, h, title, sub, on, rx = 16, key) {
+  function box(cls, [x, y], w, h, title, sub, on, rx = 16, key, topic) {
     const f = key && fail[key];
     if (f) {                                   // a target that refused: red, the first error in up to three short lines, the whole text on hover and click
       const words = (f.message.length > 80 ? f.message.slice(0, 79) + '\u2026' : f.message).split(/\s+/), lines = [''];
@@ -83,7 +83,8 @@
       return `<g class="fs ${cls} err" data-fail="${key}" tabindex="0" role="button"><title>${esc(f.label + ': ' + f.message)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
         <text class="ft" x="${x}" y="${y - h / 2 - 11}">${esc(title)}</text>${lines.slice(0, 4).map((l, i) => `<text class="fsub ferr" x="${x}" y="${y + h / 2 + 19 + i * 14}">${esc(l)}</text>`).join('')}</g>`;
     }
-    return `<g class="fs ${cls} ${on ? '' : 'ghost'}"><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
+    const tp = topic ? ` data-topic="${topic}" tabindex="0" role="button"` : '';
+    return `<g class="fs ${cls} ${on ? '' : 'ghost'}${topic ? ' clickable' : ''}"${tp}><title>${topic ? 'Click to see the data in this topic' : ''}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
       <text class="ft" x="${x}" y="${y - h / 2 - 11}">${esc(title)}</text><text class="fsub" x="${x}" y="${y + h / 2 + 19}">${esc(on ? sub : 'not in this setup')}</text></g>`;
   }
   /* Under a station: the measured total in a green chip with the change, or the note that the number drawn there is calculated here. */
@@ -115,13 +116,13 @@
       <text class="fsub" x="${P.d1[0]}" y="${P.d1[1] + 30}">direct, without the database</text>
       <g class="wall ${avro ? '' : 'ghost'}"><rect x="551" y="30" width="30" height="46" rx="4"/><rect x="551" y="124" width="30" height="142" rx="4"/><rect x="551" y="314" width="30" height="40" rx="4"/>
         <text class="ft" x="566" y="18">Schema Registry</text><text class="fsub" x="604" y="373" style="text-anchor:end">${avro ? 'checks the shape of every message' : 'the wall for Avro, not used for JSON here'}</text></g>
-      ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26)}
-      ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2')}
+      ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26, null, 'bronze_customers')}
+      ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2', 'direct_customers')}
       ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22)}
-      ${box('bin good', P.ok, 176, 112, 'Curated, compliant', 'rows that pass every rule', true, 20)}
-      ${box('bin gold', P.gold, 150, 112, 'Gold', 'one row per source', true, 20)}
+      ${box('bin good', P.ok, 176, 112, 'Curated, compliant', 'rows that pass every rule', true, 20, null, 'silver_customers')}
+      ${box('bin gold', P.gold, 150, 112, 'Gold', 'one row per source', true, 20, null, 'gold_quality')}
       <text class="fsub fgl" x="1201" y="68">aggregate</text>
-      ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20)}
+      ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20, null, 'silver_violations')}
  ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('gold', 56)}${mark('bad', 56)}
       <text class="fc" id="fcPg" x="342" y="${P.pg[1] + 5}"></text><text class="fc" id="fcK1" x="752" y="${P.k1[1] + 5}"></text><text class="fc" id="fcK2" x="752" y="${P.k2[1] + 5}"></text>
       <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text><text class="fc big gold" id="fcGold" x="1380" y="48"></text>
@@ -266,6 +267,46 @@
     openDlg({title: p.label + ' refused the rows', sub: 'The first answer of the target, and what else it reported.', size: '',
       body: `<div class="rec-note r-missingmail"><b>${esc(p.message)}</b></div>` + (p.errors.length ? '<ul>' + p.errors.map(e => `<li>${esc(e)}</li>`).join('') + '</ul>' : '')});
   }
+
+  /* ---- click a topic: its newest records as a table ---- */
+  const MONEYC = /premium|coverage|deductible|income|amount/i, BOOLC = /^(is_|has_|customer_compliant|orphan|governance_match)/;
+  function cellText(c, v) {
+    if (v == null) return '<span class="muted">\u2013</span>';
+    if (typeof v === 'boolean' || (BOOLC.test(c) && (v === 'true' || v === 'false'))) return String(v) === 'true' ? 'yes' : 'no';
+    if (/_at$|_ms$|^ts/.test(c) && typeof v === 'number' && v > 1e11) return esc(new Date(v).toLocaleString([], {hour12: false}));
+    if (typeof v === 'number' && MONEYC.test(c)) return v.toLocaleString('en-US', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+    if (typeof v === 'number') return v.toLocaleString('en-US', {maximumFractionDigits: 3});
+    if (typeof v === 'string' && /^\d{4}-\d\d-\d\d/.test(v) && /date|_at$/i.test(c)) return esc(v.slice(0, 10));
+    return esc(typeof v === 'object' ? JSON.stringify(v) : v);
+  }
+  let topicTimer = null, topicOpen = null, topicSeen = new Set();
+  async function loadTopic(key, keepOpen) {
+    const body = document.getElementById('dlgBody'); if (!body) return;
+    try {
+      const d = await j(`/api/analytics/topic/${encodeURIComponent(key)}?limit=25`);
+      if (topicOpen !== key) return;
+      if (!d.available) { body.innerHTML = `<div class="note note-bad">${esc(d.reason || 'The topic cannot be read.')}</div>`; return; }
+      const cols = d.columns || [], first = !topicSeen.size;
+      const rows = (d.rows || []).map(r => {
+        const fresh = !first && !topicSeen.has(r.id); topicSeen.add(r.id);
+        return `<tr class="${fresh ? 'new' : ''}">${cols.map(c => `<td${typeof r.row[c] === 'number' ? ' class="num"' : ''}>${cellText(c, r.row[c])}</td>`).join('')}</tr>`;
+      }).join('');
+      body.innerHTML = `<p class="hint">Topic <code>${esc(d.topic)}</code>. The newest ${(d.rows || []).length} records, newest first${keepOpen ? '; the table updates every 3 seconds while this window is open' : ''}.
+        Delete markers are left out. Read by the pod ${esc(d.pod || '')}.</p>` +
+        ((d.rows || []).length ? `<div class="tablewrap"><table class="data topic-table"><thead><tr>${cols.map(c => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`
+          : `<div class="empty">${esc(d.reason || 'This topic holds no records yet.')}</div>`);
+    } catch (e) { if (topicOpen === key) body.innerHTML = `<div class="note note-bad">${esc(e.message)}</div>`; }
+  }
+  function openTopic(key) {
+    const title = {bronze_customers: 'Change topic: customers', direct_customers: 'Direct topic: customers', silver_customers: 'Curated customers',
+      gold_quality: 'Gold: quality by source', silver_violations: 'Violations'}[key] || key;
+    topicOpen = key; topicSeen = new Set(); clearInterval(topicTimer);
+    openDlg({title, sub: 'The data in the topic, as a table', size: 'xl', body: '<div class="empty">Reading the topic \u2026</div>'});
+    loadTopic(key, true);
+    topicTimer = setInterval(() => { if ($('dlg').hidden) { clearInterval(topicTimer); topicOpen = null; } else loadTopic(key, true); }, 3000);
+  }
+  stage.addEventListener('click', e => { const t = e.target.closest('[data-topic]'); if (t) openTopic(t.dataset.topic); });
+  stage.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-topic]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openTopic(t.dataset.topic); } });
 
   const Flow = window.Flow = {
     /* r: the answer of POST /api/stream/run with `sample`; sinks: the targets of the round */

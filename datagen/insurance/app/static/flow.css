@@ -110,3 +110,10 @@
 .bub.tiny{width:16px;height:16px;margin:-8px 0 0 -8px;font-size:0;line-height:16px}
 .bub.small .sat,.bub.tiny .sat,.bub.small em,.bub.tiny em{display:none}
 .fc.big.gold{fill:#a8780f}
+
+/* topic boxes can be clicked */
+.fs.clickable{cursor:pointer}.fs.clickable:hover rect{stroke:var(--accent);stroke-width:2}.fs.clickable:focus-visible{outline:none}.fs.clickable:focus-visible rect{stroke:var(--accent);stroke-width:3}
+table.data.topic-table td{white-space:nowrap;max-width:260px;overflow:hidden;text-overflow:ellipsis}
+table.data.topic-table td.num{text-align:right;font-variant-numeric:tabular-nums}
+table.data.topic-table tr.new td{animation:newrow 1.6s ease-out}
+@keyframes newrow{0%{background:var(--accent-soft)}100%{background:transparent}}
