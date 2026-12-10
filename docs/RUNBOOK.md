@@ -40,3 +40,40 @@ A full build takes about 30 to 40 minutes. Connect downloads its plugins from Co
 ## Proof it works end to end
 
 `cfctl health` must show: 3 controllers and 3 brokers Ready, no under-replicated partitions, 2 Schema Registry, 2 Connect with all connector tasks RUNNING, Flink statements RUNNING, Control Center route answering 200.
+
+## Measured: full reset with `cfctl recreate all --yes` (10 December 2026)
+
+Run on the lab cluster (4 workers) with the images already cached on the nodes, except for the new Flink SQL image on one node. Result of `cfctl health` afterwards: **41 PASS, 6 WARN, 0 FAIL**. Nothing hung; the longest waits were Connect plugins and Flink pods.
+
+| Step | What | Time (min:sec) |
+|---|---|---|
+| delete all | Flink statements, Flink, connectors, platform, namespace | 7:16 |
+| 1 | namespace and CFK operator | 0:19 |
+| 2 | 3 KRaft, 3 brokers, 2 Schema Registry, Control Center | 3:09 |
+| 2a | PostgreSQL, setup job, generator | 0:18 |
+| 2b | Connect (2 workers), plugins from Confluent Hub at pod start | 8:39 |
+| 2c | Debezium CDC connector and topics | 0:12 |
+| 2d | Kafbat UI | 1:27 |
+| 3 | Flink Kubernetes Operator | 0:14 |
+| 4 | CMF | 1:02 |
+| 4b, 5 | alerts, routes | 0:00 |
+| 6 | Flink SQL (silver and gold, wait for RUNNING) | 11:39 |
+| **Total** | | **34:16** |
+
+Notes:
+- Step 6 included a 2:54 image pull of `cp-flink-sql:2.3-cmf2.5-cp2` on one node. With the image cached it is shorter.
+- A first run on a cluster without cached images takes longer: add the pull time of every image on every node that gets a pod.
+- The 6 warnings are old events (probe failures while pods started, one image pull secret that does not exist) and the Flink REST check for checkpoints, which is not reachable from outside the pod.
+
+### Image sizes (as reported by the nodes, compressed layers unpacked)
+
+| Image | Size |
+|---|---|
+| cp-cmf 2.5.1 | 1.89 GB |
+| cp-server-connect 8.4.1 | 1.54 GB |
+| cp-server 8.4.1 (KRaft and brokers) | 1.29 GB |
+| cp-flink-sql 2.3-cmf2.5-cp2 | 1.18 GB |
+| cp-schema-registry 8.4.1 | 0.90 GB |
+| **Subtotal of the five measured** | **6.8 GB** |
+
+Not measured (the node status did not list them): confluent-operator, confluent-init-container, Control Center next-gen, cp-enterprise-prometheus, cp-enterprise-alertmanager, cp-flink-kubernetes-operator, PostgreSQL 18, Kafbat UI. Expect roughly 3 to 5 GB more, so plan for about 10 GB per node that runs a pod of each kind (unverified estimate; measure with `crictl images` on a node).
