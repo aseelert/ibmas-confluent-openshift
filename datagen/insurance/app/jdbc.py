@@ -5,11 +5,16 @@ that is the form people copy out of DataStage, DBeaver or a connector config."""
 from typing import Any, Optional
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 
-SSLMODES = {"disable", "allow", "prefer", "require", "verify-ca", "verify-full"}
+SSLMODES = ("disable", "allow", "prefer", "require", "verify-ca", "verify-full")    # weakest first; the UI select uses this list too
+PG_PARAMETERS = {"sslmode", "ssl", "currentSchema", "user", "password"}                # what parse_postgres understands
 
 
 def parse_postgres(url: str) -> dict[str, Any]:
-    """jdbc:postgresql://host[:port]/db[?sslmode=..&currentSchema=..&user=..&password=..] (postgresql:// and postgres:// too)."""
+    """jdbc:postgresql://host[:port]/db[?sslmode=..&currentSchema=..&user=..&password=..] (postgresql:// and postgres:// too).
+    Other parameters (sslrootcert, connectTimeout, ...) are not used. When there are any, their names are returned as "ignored",
+    so the caller can say so instead of dropping them silently."""
+    if not isinstance(url, str):
+        raise ValueError("PostgreSQL JDBC URL must be text like jdbc:postgresql://host:5432/database")
     raw = url.strip()
     if raw.lower().startswith("jdbc:"):
         raw = raw[5:]
@@ -22,19 +27,26 @@ def parse_postgres(url: str) -> dict[str, Any]:
     if not db:
         raise ValueError("PostgreSQL JDBC URL has no database (jdbc:postgresql://host:5432/database)")
     try:
-        port = parts.port or 5432
+        port = parts.port
     except ValueError:
-        raise ValueError("PostgreSQL JDBC URL has an invalid port") from None
+        raise ValueError("PostgreSQL JDBC URL has an invalid port (1 to 65535)") from None
+    if port == 0:                            # must not quietly become 5432
+        raise ValueError("PostgreSQL JDBC URL has an invalid port (1 to 65535)")
+    port = port or 5432
     q = {k: v[-1] for k, v in parse_qs(parts.query).items()}
     sslmode = q.get("sslmode")
     if sslmode is None and q.get("ssl", "").lower() == "true":
         sslmode = "require"
     if sslmode is not None and sslmode not in SSLMODES:
-        raise ValueError(f"sslmode must be one of {', '.join(sorted(SSLMODES))}")
-    return {"host": parts.hostname, "port": port, "db": db, "sslmode": sslmode,
-            "schema": q.get("currentSchema") or None,
-            "user": unquote(parts.username) if parts.username else q.get("user"),
-            "password": unquote(parts.password) if parts.password else q.get("password")}
+        raise ValueError(f"sslmode must be one of {', '.join(SSLMODES)}")
+    out = {"host": parts.hostname, "port": port, "db": db, "sslmode": sslmode,
+           "schema": q.get("currentSchema") or None,
+           "user": unquote(parts.username) if parts.username else q.get("user"),
+           "password": unquote(parts.password) if parts.password else q.get("password")}
+    ignored = sorted(k for k in parse_qs(parts.query, keep_blank_values=True) if k not in PG_PARAMETERS)
+    if ignored:
+        out["ignored"] = ignored
+    return out
 
 
 def postgres_url(host: str, port: int, db: str, sslmode: Optional[str] = None, schema: Optional[str] = None) -> str:
@@ -47,6 +59,8 @@ def postgres_url(host: str, port: int, db: str, sslmode: Optional[str] = None, s
 def parse_oracle(url: str) -> dict[str, Any]:
     """jdbc:oracle:thin:[user/password]@//host[:port]/service  (the // is optional). The old host:port:SID form is rejected:
     python-oracledb's easy connect string addresses a service name, a SID would silently mean something else."""
+    if not isinstance(url, str):
+        raise ValueError("Oracle JDBC URL must be text like jdbc:oracle:thin:@//host:1521/service")
     raw = url.strip()
     low = raw.lower()
     if not low.startswith("jdbc:oracle:thin:"):
@@ -54,10 +68,13 @@ def parse_oracle(url: str) -> dict[str, Any]:
     rest = raw[len("jdbc:oracle:thin:"):]
     if "@" not in rest:
         raise ValueError("Oracle JDBC URL must look like jdbc:oracle:thin:@//host:1521/service")
-    cred, target = rest.split("@", 1)
+    # host:port/service never contains an "@", a password may: the address starts after the last one
+    cred, _, target = rest.rpartition("@")
     user = password = None
     if cred:
         user, _, password = cred.partition("/")
+        if len(password) > 1 and password[0] == password[-1] == '"':       # Oracle's own way to write a password with special characters
+            password = password[1:-1]
     target = target[2:] if target.startswith("//") else target
     if target.startswith("("):
         raise ValueError("Oracle descriptor URLs are not supported here, use jdbc:oracle:thin:@//host:1521/service")

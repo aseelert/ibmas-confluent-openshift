@@ -20,7 +20,8 @@ from typing import Any, Callable, Optional
 import structlog
 
 from . import jdbc, tls
-from .config import Settings, settings
+from .redact import mask_url
+from .config import Settings, server_host_port, settings
 
 log = structlog.get_logger()
 
@@ -32,7 +33,7 @@ class Probe:
     """Collects the stages of one service."""
 
     def __init__(self, service: str, label: str, target: str = ""):
-        self.service, self.label, self.target = service, label, target
+        self.service, self.label, self.target = service, label, mask_url(target)   # a password inside a URL is never shown
         self.stages: list[dict[str, Any]] = []
         self.facts: dict[str, Any] = {}
         self.actions: list[str] = []
@@ -79,8 +80,37 @@ CLOUD_NOTE = {
 
 
 def _first_line(e: Any) -> str:
-    text = str(e).strip()
+    text = mask_url(str(e).strip())
     return text.splitlines()[0][:300] if text else type(e).__name__
+
+
+def flink_statement(sql: str, phase: str) -> tuple[str, str]:
+    """How one Flink statement stands: ("ok" | "warn" | "fail", why). Used by the connection check and by the validation, so both
+    say the same. A statement that keeps running (INSERT, SELECT) must be RUNNING; a definition (CREATE, ALTER, ...) is done once
+    it is COMPLETED."""
+    word = (sql or "").lstrip(" (\n\t").split(None, 1)[0].upper() if (sql or "").strip() else ""
+    streaming = word in ("INSERT", "SELECT", "EXECUTE", "WITH")
+    if phase in ("FAILED", "FAILING"):
+        return "fail", "failed"
+    if phase == "RUNNING":
+        return "ok", "running"
+    if phase == "COMPLETED":
+        return ("fail", "ended, but a streaming statement has to keep running") if streaming else ("ok", "completed")
+    if phase in ("STOPPED", "SUSPENDED", "CANCELLED", "CANCELED"):
+        return ("fail" if streaming else "warn"), f"{phase.lower()}, it does not process data"
+    return "warn", f"{phase.lower()}, not running yet"
+
+
+def _address(p: "Probe", url: str, default_port: int) -> Optional[tuple[str, int]]:
+    """Host and port of a URL, or None after reporting an address that cannot be read (a port that is not a number, ...)."""
+    try:
+        host, port = jdbc.host_port(url, default_port)
+        if not host or not 0 < int(port) < 65536:
+            raise ValueError("no host" if not host else f"port {port} is outside 1 to 65535")
+        return host, int(port)
+    except Exception as e:
+        p.add("config", "fail", f"The address {mask_url(url)[:120]!r} cannot be read: {_first_line(e)}")
+        return None
 
 
 def tcp(host: str, port: int, timeout: float = TCP_TIMEOUT) -> tuple[bool, str]:
@@ -91,6 +121,8 @@ def tcp(host: str, port: int, timeout: float = TCP_TIMEOUT) -> tuple[bool, str]:
         infos = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except socket.gaierror:
         return False, f"{host} does not resolve (DNS)"
+    except (UnicodeError, OverflowError, ValueError) as e:        # a label over 63 characters, a port outside the range
+        return False, f"{host[:80]}:{port} is not a valid address ({_first_line(e)[:80]})"
     error = "no address"
     for family, kind, proto, _, addr in infos[:3]:
         try:
@@ -176,10 +208,23 @@ def probe_postgres(cfg: Settings, force: bool = False) -> dict[str, Any]:
                 has_schema = conn.execute("SELECT 1 FROM pg_namespace WHERE nspname = %s", (s,)).fetchone()
                 return "fail", (f"PostgreSQL {ver}: database exists, " +
                                 (f"table(s) {', '.join(absent)} missing in schema {s}" if has_schema else f"schema {s} does not exist"))
-            can_write = conn.execute("SELECT has_table_privilege(current_user, %s, 'INSERT')", (f"{s}.customers",)).fetchone()[0]
-            if not can_write:
+            # The tables are there. Are they the tables this version writes? A table from an older version lacks columns.
+            from .sinks.postgres import CUSTOMER_COLUMNS, POLICY_COLUMNS
+            have: dict[str, set[str]] = {"customers": set(), "policies": set()}
+            for t, c in conn.execute("SELECT table_name, column_name FROM information_schema.columns WHERE table_schema = %s "
+                                     "AND table_name IN ('customers', 'policies')", (s,)).fetchall():
+                have[t].add(c)
+            lacking = [f"{t}.{c}" for t, cols in (("customers", CUSTOMER_COLUMNS), ("policies", POLICY_COLUMNS)) for c in cols if c not in have[t]]
+            if lacking:
+                return "fail", (f"PostgreSQL {ver}: the tables exist but lack column(s) {', '.join(lacking[:8])}"
+                                f"{' and more' if len(lacking) > 8 else ''}. They were not created by this version; "
+                                f"use an empty schema or add the columns.")
+            no_right = [t for t in ("customers", "policies") if not conn.execute(
+                "SELECT has_table_privilege(current_user, %s, 'INSERT') AND has_table_privilege(current_user, %s, 'UPDATE')",
+                (f"{s}.{t}", f"{s}.{t}")).fetchone()[0]]
+            if no_right:
                 p.actions.append("provision")
-                return "fail", f"PostgreSQL {ver}: user {cfg.POSTGRES_USER} may not INSERT into {s}.customers"
+                return "fail", f"PostgreSQL {ver}: user {cfg.POSTGRES_USER} may not INSERT and UPDATE in {s}.{' and '.join(no_right)}"
             counts = conn.execute(f"SELECT (SELECT count(*) FROM {s}.customers), (SELECT count(*) FROM {s}.policies)").fetchone()
             p.facts.update(customers=counts[0], policies=counts[1],
                            publication=bool(conn.execute("SELECT 1 FROM pg_publication WHERE pubname = %s",
@@ -227,9 +272,11 @@ def kafka_config_problems(cfg: Settings) -> tuple[Optional[str], list[str]]:
     for srv in servers:
         if "://" in srv:
             return f"Bootstrap server {srv!r} must be host:port without a scheme (remove {srv.split('://')[0]}://)", hints
-        host, _, port = srv.rpartition(":")
-        if not host or not port.isdigit():
-            return f"Bootstrap server {srv!r} must look like host:port", hints
+        try:                                         # the same rule as the settings: host or host:port (9092 without a port)
+            if not server_host_port(srv)[0]:
+                raise ValueError("no host")
+        except ValueError as e:
+            return f"Bootstrap server {srv!r} must look like host:port ({_first_line(e)})", hints
     if proto not in ("PLAINTEXT", "SSL", "SASL_PLAINTEXT", "SASL_SSL"):
         return f"KAFKA_SECURITY_PROTOCOL {proto!r} is not one of PLAINTEXT, SSL, SASL_PLAINTEXT, SASL_SSL", hints
     if "SASL" in proto and not (cfg.KAFKA_SASL_USERNAME and cfg.KAFKA_SASL_PASSWORD):
@@ -237,7 +284,7 @@ def kafka_config_problems(cfg: Settings) -> tuple[Optional[str], list[str]]:
         return f"{proto} needs {what}", hints
     if cfg.KAFKA_SSL_CA_LOCATION and not os.path.exists(cfg.KAFKA_SSL_CA_LOCATION):
         return f"CA file {cfg.KAFKA_SSL_CA_LOCATION} does not exist in this container", hints
-    if cfg.KAFKA_MESSAGE_FORMAT == "avro" and not cfg.KAFKA_SCHEMA_REGISTRY_URL:
+    if cfg.kafka_message_format == "avro" and not cfg.KAFKA_SCHEMA_REGISTRY_URL:
         return "Message format avro needs a Schema Registry URL (KAFKA_SCHEMA_REGISTRY_URL)", hints
 
     if flavor == "confluent_cloud":
@@ -245,7 +292,7 @@ def kafka_config_problems(cfg: Settings) -> tuple[Optional[str], list[str]]:
             return f"Confluent Cloud only accepts SASL_SSL, KAFKA_SECURITY_PROTOCOL is {proto}", hints
         if (cfg.KAFKA_SASL_MECHANISM or "PLAIN").upper() != "PLAIN":
             return f"Confluent Cloud API keys use SASL mechanism PLAIN, not {cfg.KAFKA_SASL_MECHANISM}", hints
-        if len(servers) != 1 or not servers[0].lower().split(":")[0].endswith(".confluent.cloud"):
+        if len(servers) != 1 or not server_host_port(servers[0])[0].lower().endswith(".confluent.cloud"):
             hints.append("Confluent Cloud has one bootstrap endpoint that ends in .confluent.cloud:9092.")
         elif not servers[0].endswith(":9092"):
             hints.append("The Confluent Cloud bootstrap port is 9092.")
@@ -253,7 +300,7 @@ def kafka_config_problems(cfg: Settings) -> tuple[Optional[str], list[str]]:
             hints.append("A CA file is set: Confluent Cloud certificates come from a public CA, a private CA file makes the handshake fail.")
         if cfg.KAFKA_REPLICATION_FACTOR != 3:
             hints.append(f"Topics on Confluent Cloud need replication factor 3 (KAFKA_REPLICATION_FACTOR={cfg.KAFKA_REPLICATION_FACTOR}).")
-    elif any(s.lower().split(":")[0].endswith(".confluent.cloud") for s in servers):
+    elif any(server_host_port(s)[0].lower().endswith(".confluent.cloud") for s in servers):
         hints.append(f"The address is a Confluent Cloud endpoint but the kind of cluster is set to {FLAVOR_LABELS[flavor]}.")
     elif flavor == "confluent_platform":
         if "SSL" in proto and not cfg.KAFKA_SSL_CA_LOCATION:
@@ -268,7 +315,7 @@ def probe_kafka(cfg: Settings, force: bool = False) -> dict[str, Any]:
     from .sinks.kafka import client_config
 
     p = Probe("kafka", "Kafka", cfg.KAFKA_BOOTSTRAP_SERVERS)
-    p.facts.update(protocol=cfg.KAFKA_SECURITY_PROTOCOL, message_format=cfg.KAFKA_MESSAGE_FORMAT,
+    p.facts.update(protocol=cfg.KAFKA_SECURITY_PROTOCOL, message_format=cfg.kafka_message_format,
                    customer_topic=cfg.KAFKA_CUSTOMER_TOPIC, policy_topic=cfg.KAFKA_POLICY_TOPIC)
     if not cfg.KAFKA_ENABLED and not force:
         return _disabled(p, "KAFKA_ENABLED")
@@ -283,7 +330,7 @@ def probe_kafka(cfg: Settings, force: bool = False) -> dict[str, Any]:
         return p.result()
     text = (f"{FLAVOR_LABELS[flavor]}: {len(servers)} bootstrap server(s), {proto}" +
             (f" as {_mask(cfg.KAFKA_SASL_USERNAME) if flavor == 'confluent_cloud' else cfg.KAFKA_SASL_USERNAME}" if "SASL" in proto else "") +
-            f", messages as {cfg.KAFKA_MESSAGE_FORMAT.upper()}.{note}")
+            f", messages as {cfg.kafka_message_format.upper()}.{note}")
     p.add("config", "warn" if hints else "ok", text + (" " + " ".join(hints) if hints else ""))
 
     def network() -> tuple[str, str]:
@@ -302,9 +349,16 @@ def probe_kafka(cfg: Settings, force: bool = False) -> dict[str, Any]:
     conf = client_config("datagen-probe", cfg)
     conf.update({"error_cb": lambda err: errors.append(err.str()), "socket.timeout.ms": 6000})
     t0 = time.perf_counter()
+    admin = None
     try:
-        md = AdminClient(conf).list_topics(timeout=6)
+        admin = AdminClient(conf)
+        md = admin.list_topics(timeout=6)
     except Exception as e:
+        try:                                         # the error callback is only served by poll(): without it `errors` stays empty
+            if admin is not None:
+                admin.poll(0.5)
+        except Exception:
+            pass
         # librdkafka reports the real reason (SASL, TLS handshake, wrong listener) through the error callback, not the exception
         why = next((m for m in errors if any(k in m.lower() for k in ("sasl", "ssl", "authenticat", "handshake", "certificate"))),
                    errors[-1] if errors else _first_line(e))
@@ -338,22 +392,68 @@ def probe_kafka(cfg: Settings, force: bool = False) -> dict[str, Any]:
             items.append({"name": name, "state": f"{len(tm.partitions)} partitions", "status": "ok",
                           "detail": f"{who} · replication factor {rf_}", "mine": name in wanted})
     p.facts.update(items=items, items_total=len(items), items_label="topics")
+    # Two different things are called "auto-create". This application creates its topics itself before the first send
+    # (KAFKA_AUTO_CREATE_TOPICS, with the configured partitions and replication). The broker setting auto.create.topics.enable
+    # creates a topic on the first write with the broker's defaults. The second one is read here only to be shown.
+    broker_auto = _broker_auto_create(admin, md)
+    p.facts.update(app_creates_topics=cfg.KAFKA_AUTO_CREATE_TOPICS, broker_auto_create=broker_auto)
     if not missing:
         parts = len(md.topics[wanted[0]].partitions)
         rf = min((len(x.replicas) for x in md.topics[wanted[0]].partitions.values()), default=0)
         p.add("ready", "ok", f"Topics {wanted[0]} and {wanted[1]} exist ({parts} partitions, replication factor {rf})")
     elif cfg.KAFKA_AUTO_CREATE_TOPICS:
         rf = max(1, min(cfg.KAFKA_REPLICATION_FACTOR, len(md.brokers)))
-        p.add("ready", "ok", f"{', '.join(missing)} will be created on the first send ({cfg.KAFKA_PARTITIONS} partitions, replication factor {rf})")
+        refused = _trial_create(admin, missing, cfg.KAFKA_PARTITIONS, rf, max(1, min(cfg.KAFKA_MIN_ISR, rf)))
+        if refused:
+            p.add("ready", "fail", f"{', '.join(missing)} missing, and the brokers refuse to create them with this login: {refused}"[:420])
+        else:
+            p.add("ready", "ok", f"{', '.join(missing)} will be created on the first send ({cfg.KAFKA_PARTITIONS} partitions, "
+                                 f"replication factor {rf}). The brokers accepted a trial run, nothing was created yet.")
+    elif broker_auto:
+        p.add("ready", "warn", f"{', '.join(missing)} missing and KAFKA_AUTO_CREATE_TOPICS=false. The broker creates them on the first "
+                               f"write (auto.create.topics.enable=true), with its own defaults for partitions and replication.")
     else:
-        p.add("ready", "fail", f"Topic(s) {', '.join(missing)} missing and KAFKA_AUTO_CREATE_TOPICS=false")
+        p.add("ready", "fail", f"Topic(s) {', '.join(missing)} missing and KAFKA_AUTO_CREATE_TOPICS=false"
+                               + ("" if broker_auto is None else "; the brokers do not create topics on their own either")
+                               + ". Create them, or switch topic creation on.")
     return p.result()
 
 
+def _broker_auto_create(admin, md) -> Optional[bool]:
+    """auto.create.topics.enable of one broker: True, False, or None when it cannot be read (no permission, Confluent Cloud)."""
+    try:
+        from confluent_kafka.admin import ConfigResource
+        broker = next(iter(md.brokers))
+        res = ConfigResource(ConfigResource.Type.BROKER, str(broker))
+        entry = admin.describe_configs([res], request_timeout=5)[res].result(timeout=6).get("auto.create.topics.enable")
+        return None if entry is None else str(entry.value).lower() == "true"
+    except Exception:
+        return None
+
+
+def _trial_create(admin, topics: list[str], partitions: int, rf: int, min_isr: int) -> str:
+    """Ask the brokers whether these topics could be created (validate_only: permission, replication factor, name), without
+    creating them. Returns the reason for a refusal, or "" when the request would be accepted."""
+    from confluent_kafka.admin import NewTopic
+    try:
+        futures = admin.create_topics([NewTopic(t, partitions, rf, config={"min.insync.replicas": str(min_isr)}) for t in topics],
+                                      validate_only=True, request_timeout=6)
+        for t, f in futures.items():
+            try:
+                f.result(timeout=8)
+            except Exception as e:
+                if "TOPIC_ALREADY_EXISTS" not in str(e):
+                    return f"{t}: {_first_line(e)}"
+    except Exception as e:
+        return _first_line(e)
+    return ""
+
+
 # ---- HTTP services: Schema Registry, Connect, CMF --------------------------------------------------------------------------------
-def _http(cfg: Settings, url: str, auth: Optional[tuple] = None, verify: bool = True):
+def _http(cfg: Settings, url: str, auth: Optional[tuple] = None):
+    # Certificates are always checked (system CAs, REQUESTS_CA_BUNDLE and the CA file of the Kafka settings).
     return tls.session(cfg.KAFKA_SSL_CA_LOCATION if cfg.KAFKA_SSL_CA_LOCATION and os.path.exists(cfg.KAFKA_SSL_CA_LOCATION) else None) \
-        .get(url, timeout=6, auth=auth, verify=verify)
+        .get(url, timeout=6, auth=auth)
 
 
 def _http_error(e: Exception) -> str:
@@ -368,7 +468,7 @@ def probe_schema_registry(cfg: Settings, force: bool = False) -> dict[str, Any]:
     url = (cfg.KAFKA_SCHEMA_REGISTRY_URL or "").rstrip("/")
     p = Probe("schema_registry", "Schema Registry", url)
     if not url:
-        need = " Kafka is set to Avro, which needs it." if cfg.KAFKA_ENABLED and cfg.KAFKA_MESSAGE_FORMAT == "avro" else ""
+        need = " Kafka is set to Avro, which needs it." if cfg.KAFKA_ENABLED and cfg.kafka_message_format == "avro" else ""
         p.add("config", "off", f"KAFKA_SCHEMA_REGISTRY_URL is not set.{need}")
         return p.result("unconfigured")
     auth = tuple(cfg.schema_registry_auth.split(":", 1)) if cfg.schema_registry_auth else None
@@ -386,7 +486,7 @@ def probe_schema_registry(cfg: Settings, force: bool = False) -> dict[str, Any]:
         return p.result()
     hints = []
     if cloud or flavor == "confluent_cloud":
-        if not auth:
+        if not auth and cloud:
             p.add("config", "fail", "Confluent Cloud Schema Registry needs its own API key and secret "
                                     "(KAFKA_SCHEMA_REGISTRY_API_KEY / _API_SECRET). The cluster API key is not valid here.")
             return p.result()
@@ -402,8 +502,8 @@ def probe_schema_registry(cfg: Settings, force: bool = False) -> dict[str, Any]:
     p.add("config", "warn" if hints else "ok",
           "URL set" + (f", basic authentication as {_mask(auth[0]) if cloud else auth[0]}" if auth else ", no authentication") +
           ("." + " " + " ".join(hints) if hints else ""))
-    host, port = jdbc.host_port(url, 8081)
-    if not _tcp_stage(p, host, port):
+    where = _address(p, url, 443 if url.lower().startswith("https://") else 8081)
+    if not where or not _tcp_stage(p, *where):
         return p.result()
     box: dict[str, Any] = {}
 
@@ -417,13 +517,18 @@ def probe_schema_registry(cfg: Settings, force: bool = False) -> dict[str, Any]:
         if r.status_code != 200:
             return "fail", f"HTTP {r.status_code} from /subjects"
         box["subjects"] = r.json()
+        if not isinstance(box["subjects"], list):
+            return "fail", "The address answers, but not like a Schema Registry (/subjects did not return a list)"
         return "ok", f"{len(box['subjects'])} subject(s) registered"
 
     if not p.timed("auth", login):
         return p.result()
 
     def ready() -> tuple[str, str]:
-        mode = _http(cfg, f"{url}/config", auth).json().get("compatibilityLevel", "?")
+        rc = _http(cfg, f"{url}/config", auth)
+        if rc.status_code != 200:
+            return "fail", f"HTTP {rc.status_code} from /config: the compatibility setting cannot be read"
+        mode = rc.json().get("compatibilityLevel", "?")
         mine = [f"{t}-value" for t in (cfg.KAFKA_CUSTOMER_TOPIC, cfg.KAFKA_POLICY_TOPIC)]
         have = [s for s in mine if s in box["subjects"]]
         p.facts.update(compatibility=mode, subjects=len(box["subjects"]), registered=have)
@@ -454,8 +559,8 @@ def probe_connect(cfg: Settings, force: bool = False) -> dict[str, Any]:
               "CONNECT_URL is not set. Only needed to see and validate the Debezium connector.")
         return p.result("unconfigured")
     p.add("config", "ok", f"URL set, connector {cfg.CONNECTOR_NAME}")
-    host, port = jdbc.host_port(url, 8083)
-    if not _tcp_stage(p, host, port):
+    where = _address(p, url, 443 if url.lower().startswith("https://") else 8083)
+    if not where or not _tcp_stage(p, *where):
         return p.result()
 
     def login() -> tuple[str, str]:
@@ -510,14 +615,14 @@ def probe_flink(cfg: Settings, force: bool = False) -> dict[str, Any]:
               "CMF_URL is not set. Only needed to see and validate the Flink SQL statements.")
         return p.result("unconfigured")
     p.add("config", "ok", f"URL set, environment {cfg.CMF_ENVIRONMENT}")
-    host, port = jdbc.host_port(url, 80)
-    if not _tcp_stage(p, host, port):
+    where = _address(p, url, 443 if url.lower().startswith("https://") else 80)
+    if not where or not _tcp_stage(p, *where):
         return p.result()
     box: dict[str, Any] = {}
 
     def login() -> tuple[str, str]:
         try:
-            r = _http(cfg, f"{url}/cmf/api/v1/environments", verify=False)
+            r = _http(cfg, f"{url}/cmf/api/v1/environments")
         except Exception as e:
             return "fail", _http_error(e)
         if r.status_code != 200:
@@ -531,25 +636,30 @@ def probe_flink(cfg: Settings, force: bool = False) -> dict[str, Any]:
     def ready() -> tuple[str, str]:
         if cfg.CMF_ENVIRONMENT not in box["envs"]:
             return "warn", f"Environment {cfg.CMF_ENVIRONMENT} does not exist (found: {', '.join(box['envs']) or 'none'})"
-        r = _http(cfg, f"{url}/cmf/api/v1/environments/{cfg.CMF_ENVIRONMENT}/statements", verify=False)
+        r = _http(cfg, f"{url}/cmf/api/v1/environments/{cfg.CMF_ENVIRONMENT}/statements")
+        if r.status_code != 200:
+            return "fail", f"HTTP {r.status_code} when reading the statements of {cfg.CMF_ENVIRONMENT}"
         items = [s for s in r.json().get("items", []) if s["metadata"]["name"].startswith(cfg.FLINK_STATEMENT_PREFIX)]
         phases: dict[str, int] = {}
         for s in items:
             ph = s.get("status", {}).get("phase", "?")
             phases[ph] = phases.get(ph, 0) + 1
         p.facts.update(statements=len(items), phases=phases)
-        rows = []
+        rows, worst = [], {"fail": 0, "warn": 0, "ok": 0}
         for s in sorted(items, key=lambda x: x["metadata"]["name"]):
             ph = s.get("status", {}).get("phase", "?")
             sql = " ".join((s.get("spec", {}).get("statement") or "").split())
-            rows.append({"name": s["metadata"]["name"], "state": ph, "mine": True,
-                         "status": "fail" if ph in ("FAILED", "FAILING") else "ok" if ph in ("RUNNING", "COMPLETED") else "warn",
+            st = flink_statement(sql, ph)[0]
+            worst[st] += 1
+            rows.append({"name": s["metadata"]["name"], "state": ph, "mine": True, "status": st,
                          "detail": (sql[:110] + " …") if len(sql) > 110 else sql or (s.get("status", {}).get("detail") or "")})
         p.facts.update(items=rows[:ITEM_LIMIT], items_total=len(rows), items_label="statements")
         if not items:
             return "warn", f"No statements with prefix {cfg.FLINK_STATEMENT_PREFIX} in {cfg.CMF_ENVIRONMENT}"
-        bad = sum(n for ph, n in phases.items() if ph in ("FAILED", "FAILING"))
-        return ("fail" if bad else "ok"), f"{len(items)} statement(s): " + ", ".join(f"{n} {ph.lower()}" for ph, n in sorted(phases.items()))
+        text = f"{len(items)} statement(s): " + ", ".join(f"{n} {ph.lower()}" for ph, n in sorted(phases.items()))
+        if worst["fail"]:
+            return "fail", text + f". {worst['fail']} of them do not process data."
+        return ("warn" if worst["warn"] else "ok"), text
 
     p.timed("ready", ready)
     return p.result()
@@ -571,8 +681,9 @@ def probe_oracle(cfg: Settings, force: bool = False) -> dict[str, Any]:
         p.add("config", "fail", "ORACLE_PASSWORD is not set")
         return p.result()
     p.add("config", "ok", f"User {cfg.ORACLE_USERNAME}, schema {cfg.ORACLE_SCHEMA.upper()}.{note}")
-    host, port = jdbc.host_port(cfg.ORACLE_CONNECTION_STRING.split("/", 1)[0], 1521)
-    if not _tcp_stage(p, host, port):
+    # host:port/service, also written as tcps://host:port/service
+    where = _address(p, cfg.ORACLE_CONNECTION_STRING.split("://", 1)[-1].split("/", 1)[0], 1521)
+    if not where or not _tcp_stage(p, *where):
         return p.result()
     t0 = time.perf_counter()
     try:
@@ -608,6 +719,9 @@ PROBES: dict[str, Callable[..., dict[str, Any]]] = {
     "oracle": probe_oracle, "connect": probe_connect, "flink": probe_flink}
 
 
+_last_state: dict[str, str] = {}
+
+
 def run(cfg: Optional[Settings] = None, services: Optional[list[str]] = None, force: bool = False,
         timeout: float = 25.0) -> dict[str, Any]:
     """Probe the services in parallel: the page waits for the slowest one, not for the sum."""
@@ -630,5 +744,14 @@ def run(cfg: Optional[Settings] = None, services: Optional[list[str]] = None, fo
     counts: dict[str, int] = {}
     for r in out:
         counts[r["state"]] = counts.get(r["state"], 0) + 1
+        # Polled every minute by the page: a line at INFO only when a service changes its state, everything else at DEBUG.
+        before = _last_state.get(r["service"]) if cfg is settings else r["state"]
+        if cfg is settings:
+            _last_state[r["service"]] = r["state"]
+        if before != r["state"]:
+            (log.warning if r["state"] in ("down", "attention") else log.info)(
+                "service_state", service=r["service"], state=r["state"], was=before or "unknown", target=r["target"], detail=r["headline"][:300])
+        else:
+            log.debug("service_checked", service=r["service"], state=r["state"], ms=r.get("ms"), detail=r["headline"][:200])
     return {"services": out, "counts": counts, "checked_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "ms": round((time.perf_counter() - t0) * 1000), "pod": cfg.POD_NAME}

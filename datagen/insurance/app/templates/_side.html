@@ -3,15 +3,14 @@
 <a {% if standalone %}href="/#{{ view }}"{% else %}href="#{{ view }}" data-view="{{ view }}"{% endif %}{% if active == view %} class="on"{% endif %} title="{{ label }}"><span class="ico">{{ icon|safe }}{% if view == 'connections' and not standalone %}<span class="nav-badge" id="navBadge" hidden></span>{% endif %}</span><span class="lab">{{ label }}</span></a>
 {%- endmacro %}
 <aside class="side">
-  <a class="brand" href="/" title="Insurance Data Generator">
-    <span class="brand-mark"><svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 5.800v5.400c0 4.300 2.900 7.700 7 9.300 4.100-1.600 7-5 7-9.300V5.800L12 3z"/><path d="m9 12 2.200 2.200L15.200 10"/></svg><i></i></span>
-  </a>
+  <a class="brand" href="/" title="Insurance Bublex"><img class="brand-logo" src="/static/logo.svg?v={{ asset_v }}" alt="Insurance Bublex" width="46" height="46"></a>
   <nav class="nav" id="nav">
     {{ item('connections', 'Connections', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 7H7a5 5 0 0 0 0 10h2M15 7h2a5 5 0 0 1 0 10h-2M8 12h8"/></svg>') }}
     {{ item('generate', 'Generate', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6 6l2.500 2.500M15.500 15.500 18 18M6 18l2.500-2.500M15.500 8.500 18 6"/></svg>') }}
     {{ item('stream', 'Live stream', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h3l2.500-6 4 12 3-9 1.500 3H21"/></svg>') }}
     {{ item('validate', 'Validate', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.500 6v5.500c0 4.400 3.100 8 7.500 9.500 4.400-1.500 7.500-5.100 7.500-9.500V6L12 3z"/><path d="m9 12 2.200 2.200L15.200 10"/></svg>') }}
     {{ item('runs', 'History', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="8.500"/><path d="M12 7.500V12l3 2"/></svg>') }}
+    {{ item('logs', 'Logs', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 5.500h14M5 10h9M5 14.500h14M5 19h6"/></svg>') }}
     <span class="nav-sep"></span>
     {{ item('guide', 'Guide', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4.500h9.500A3.500 3.500 0 0 1 18 8v11.500H8.500A3.500 3.500 0 0 1 5 16V4.500z"/><path d="M5 16a3.500 3.500 0 0 1 3.500-3.500H18"/></svg>') }}
     <a href="/api-docs"{% if active == 'api' %} class="on"{% endif %} title="API reference"><span class="ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m8.500 8-4 4 4 4M15.500 8l4 4-4 4M13.500 5l-3 14"/></svg></span><span class="lab">API</span></a>

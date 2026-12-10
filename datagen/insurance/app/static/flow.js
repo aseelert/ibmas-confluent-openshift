@@ -1,0 +1,287 @@
+/* Insurance Bublex: the rows of a streaming round as bubbles that travel through the pipeline.
+   Every bubble is a real row the round wrote. What happens to it on the way is drawn from facts:
+   - clean or defective is decided here with the same four rules as flink-sql/21-violations, on the real fields
+     (the Governance column is the generator's answer key and is not read for this);
+   - the row with the wrong shape is a real row that the API damaged and checked against the real Avro schema; it is never sent;
+   - a station that is not part of this setup is drawn dashed, and the way through it shows what it would do.
+   Next to the drawn numbers (calculated here from the rows of the rounds) the view shows what is really there: GET /api/flow/counts
+   reads the customers in PostgreSQL and the events in four topics. Those numbers are marked as measured. */
+(function () {
+  const stage = document.getElementById('flowStage'); if (!stage) return;
+  const W = 1200, H = 448, STEP = 560;
+  const P = {gen: [92, 195], pg: [300, 100], dbz: [440, 100], d1: [300, 290], g1: [566, 100], g2: [566, 290], k1: [690, 100], k2: [690, 290],
+    or: [300, 385], f1: [800, 140], f2: [800, 250], fl: [880, 195], o1: [985, 140], o2: [985, 250], ok: [1085, 80], bad: [1085, 310]};
+  const RULE = {missingmail: ['e-mail missing', 'EmailAddress'], wrongmail: ['e-mail malformed', 'EmailAddress'],
+    missingmarital: ['marital status missing', 'MaritalStatus'], outofrangeage: ['age outside 18 to 90', 'DateOfBirth']};
+  const all = [], slots = {ok: [], bad: []}, totals = {ok: 0, bad: 0, pg: 0, k1: 0, k2: 0, blocked: 0, rules: {}};
+  let timers = [], lastShape = null, lastRound = null, fail = {};     // fail: places that refused this round: {pg|k2|or|gen: {label, message, errors}}
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+  const live = id => { try { return ['ready', 'attention'].includes(probes[id].state); } catch (e) { return false; } };
+
+  /* ---- what is really there ---- */
+  const STN = {pg: 'pg', k2: 'direct', k1: 'cdc', ok: 'curated', bad: 'violations'};      // place in the picture -> id of /api/flow/counts
+  const NOUN = {pg: 'customer', direct: 'event', cdc: 'event', curated: 'event', violations: 'event'};
+  const meas = {by: {}, open: {}, round: {}, at: null, error: ''};
+  let seq = 0, mTimer = null;
+  const visible = () => !document.hidden && stage.offsetParent !== null;
+  const sign = n => (n < 0 ? '\u2212' : '+') + fmt(Math.abs(n));
+  function deltaText(id) {
+    const v = meas.by[id].value, a = meas.round[id], o = meas.open[id], parts = [];
+    if (a != null && v !== a) parts.push(`${sign(v - a)} last round`);
+    if (o != null && v !== o) parts.push(`${sign(v - o)} opened`);
+    return parts.length ? parts.join(' \u00b7 ') : 'no change yet';
+  }
+  async function measure() {
+    const mine = ++seq;
+    try {
+      const r = await j('/api/flow/counts');
+      if (mine !== seq) return;
+      meas.error = ''; meas.at = Date.now();
+      (r.stations || []).forEach(s => {
+        const before = meas.by[s.id];
+        if (s.measured) {
+          // a topic that did not exist yet and now does started at nothing
+          const fresh = before && !before.measured && s.id !== 'pg';
+          if (meas.open[s.id] == null) meas.open[s.id] = fresh ? 0 : s.value;
+          if (meas.round[s.id] == null || fresh) meas.round[s.id] = fresh ? 0 : s.value;
+        }
+        meas.by[s.id] = s;
+      });
+    } catch (e) { if (mine !== seq) return; meas.error = e.message; }
+    draw();
+  }
+  /* The change "since the last round" counts from what was known when the round was reported. */
+  function markRound() { Object.values(meas.by).forEach(s => { if (s.measured) meas.round[s.id] = s.value; }); }
+  function refresh() {
+    clearTimeout(mTimer);
+    if (!visible()) return;
+    measure();
+    mTimer = setTimeout(() => { if (visible()) measure(); }, 4000);     // Debezium and Flink need a moment
+  }
+
+  const avroOn = () => (window.DATAGEN ? window.DATAGEN.kafkaDefaultFormat : 'json') === 'avro' && live('schema_registry');
+  function violations(c) {
+    const v = [], mail = c.EmailAddress;
+    if (mail == null) v.push('missingmail'); else if (!/^[^@ ]+@[^@ ]+\.[^@ ]+$/.test(mail)) v.push('wrongmail');
+    if (c.MaritalStatus == null || c.MaritalStatus === '') v.push('missingmarital');
+    if (c.DateOfBirth) {
+      const d = new Date(c.DateOfBirth), t = new Date(); let age = t.getFullYear() - d.getFullYear();
+      if (t.getMonth() < d.getMonth() || (t.getMonth() === d.getMonth() && t.getDate() < d.getDate())) age--;
+      if (age < 18 || age > 90) v.push('outofrangeage');
+    }
+    return v;
+  }
+
+  /* ---- the picture behind the bubbles ---- */
+  function box(cls, [x, y], w, h, title, sub, on, rx = 16, key) {
+    const f = key && fail[key];
+    if (f) {                                   // a target that refused: red, the first error in up to three short lines, the whole text on hover and click
+      const words = (f.message.length > 80 ? f.message.slice(0, 79) + '\u2026' : f.message).split(/\s+/), lines = [''];
+      words.forEach(w2 => { if ((lines[lines.length - 1] + ' ' + w2).trim().length > 26 && lines[lines.length - 1]) lines.push(w2); else lines[lines.length - 1] = (lines[lines.length - 1] + ' ' + w2).trim(); });
+      return `<g class="fs ${cls} err" data-fail="${key}" tabindex="0" role="button"><title>${esc(f.label + ': ' + f.message)}</title><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
+        <text class="ft" x="${x}" y="${y - h / 2 - 11}">${esc(title)}</text>${lines.slice(0, 4).map((l, i) => `<text class="fsub ferr" x="${x}" y="${y + h / 2 + 19 + i * 14}">${esc(l)}</text>`).join('')}</g>`;
+    }
+    return `<g class="fs ${cls} ${on ? '' : 'ghost'}"><rect x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="${rx}"/>
+      <text class="ft" x="${x}" y="${y - h / 2 - 11}">${esc(title)}</text><text class="fsub" x="${x}" y="${y + h / 2 + 19}">${esc(on ? sub : 'not in this setup')}</text></g>`;
+  }
+  /* Under a station: the measured total in a green chip with the change, or the note that the number drawn there is calculated here. */
+  function mark(key, hh) {
+    const id = STN[key], [x, y] = P[key], m = meas.by[id], y0 = y + hh;
+    if (m && m.measured) {
+      const txt = plural(m.value, NOUN[id]), w = txt.length * 8 + 40, tip = id === 'pg' ? 'Counted in the table' : `Counted in topic ${m.topic}: one event per change, not one per customer`;
+      return `<g class="meas"><title>${esc(tip + (meas.at ? ', read at ' + new Date(meas.at).toLocaleTimeString() : ''))}</title>
+        <rect class="mchip" x="${x - w / 2}" y="${y0 + 29}" width="${w}" height="22" rx="11"/><circle class="mdot" cx="${x - w / 2 + 13}" cy="${y0 + 40}" r="4"/>
+        <text class="mnum" x="${x + 6}" y="${y0 + 44.5}">${esc(txt)}</text><text class="mdelta" x="${x}" y="${y0 + 67}">${esc(deltaText(id))}</text></g>`;
+    }
+    const why = m && m.reason ? m.reason : meas.error ? 'The numbers could not be read: ' + meas.error : 'Reading the numbers';
+    return `<g class="meas"><title>${esc(why)}</title><text class="mcalc" x="${x}" y="${y0 + 42}">${m || meas.error ? 'calculated here' : 'reading \u2026'}</text></g>`;
+  }
+  function draw() {
+    const fmtName = window.DATAGEN ? window.DATAGEN.kafkaDefaultFormat : 'json', avro = fmtName === 'avro' && live('schema_registry');
+    const on = {pg: live('postgres'), dbz: live('connect'), kafka: live('kafka'), flink: live('flink')};
+    stage.querySelector('svg')?.remove();
+    stage.insertAdjacentHTML('afterbegin', `<svg viewBox="0 0 ${W} ${H}" aria-hidden="true">
+      <defs><pattern id="brick" width="14" height="12" patternUnits="userSpaceOnUse"><rect width="14" height="12" class="wall-bg"/><path d="M0 0H14M0 6H14M0 12H14M7 0V6M0 6V12M14 6V12" class="wall-line"/></pattern></defs>
+      <path class="lane" d="M152 195C215 195 205 100 245 100H615M765 100C815 100 790 140 800 140S820 195 822 195"/>
+      <path class="lane" d="M152 195C200 195 195 385 248 385"/>
+      <path class="lane" d="M152 195C215 195 205 290 300 290H615M765 290C815 290 790 250 800 250S820 195 822 195"/>
+      <path class="lane" d="M938 195C965 195 965 140 985 140S990 80 1000 80M938 195C965 195 965 250 985 250S990 310 1000 310"/>
+      ${box('gen', P.gen, 120, 66, 'Generator', 'this round', true, 16, 'gen')}
+      ${box('', P.pg, 104, 54, 'PostgreSQL', 'tables', on.pg, 16, 'pg')}
+      ${box('', P.or, 104, 40, 'Oracle', 'optional target', live('oracle'), 14, 'or')}
+      ${box('', P.dbz, 100, 54, 'Debezium', 'reads the change log', on.dbz)}
+      <text class="fsub" x="${P.d1[0]}" y="${P.d1[1] + 30}">direct, without the database</text>
+      <g class="wall ${avro ? '' : 'ghost'}"><rect x="551" y="30" width="30" height="46" rx="4"/><rect x="551" y="124" width="30" height="142" rx="4"/><rect x="551" y="314" width="30" height="40" rx="4"/>
+        <text class="ft" x="566" y="18">Schema Registry</text><text class="fsub" x="604" y="373" style="text-anchor:end">${avro ? 'checks the shape of every message' : 'the wall for Avro, not used for JSON here'}</text></g>
+      ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26)}
+      ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2')}
+      ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22)}
+      ${box('bin good', P.ok, 176, 112, 'Curated, compliant', 'rows that pass every rule', true, 20)}
+      ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20)}
+ ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('bad', 56)}
+      <text class="fc" id="fcPg" x="342" y="${P.pg[1] + 5}"></text><text class="fc" id="fcK1" x="752" y="${P.k1[1] + 5}"></text><text class="fc" id="fcK2" x="752" y="${P.k2[1] + 5}"></text>
+      <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text>
+      <text class="fm" x="${P.fl[0]}" y="${P.fl[1] - 6}">join</text><text class="fm" x="${P.fl[0]}" y="${P.fl[1] + 14}">+ check</text>
+    </svg>`);
+    const ghosts = [['PostgreSQL', on.pg], ['Debezium', on.dbz], ['Kafka', on.kafka], ['Schema Registry check', avro], ['Flink SQL', on.flink]];
+    const there = ghosts.filter(g => g[1]).map(g => g[0]), not = ghosts.filter(g => !g[1]).map(g => g[0]);
+    const mnote = meas.error ? `The real numbers could not be read (${esc(meas.error)}).` : meas.at ? `Real numbers read at ${new Date(meas.at).toLocaleTimeString()}.` : 'Reading the real numbers.';
+    document.getElementById('flowNote').innerHTML = (there.length ? `<b>Live here:</b> ${there.join(', ')}. ` : '') +
+      (not.length ? `<b>Drawn dashed, shown as it would work:</b> ${not.join(', ')}. ` : '') +
+      `<b>Measured</b> (green): customers in PostgreSQL and events in the Kafka topics. ${mnote} A topic holds events, not customers: every insert and update is one event, so the totals grow faster than the number of customers. ` +
+      '<b>Calculated here:</b> everything else, counted in this page from the rows of the rounds with the four rules of <code>flink-sql/21-violations</code> on the real fields; the two big numbers at the bins are of this kind. ' +
+      'In the real statements a defective customer stays in the curated topic with <code>is_compliant = false</code> and also produces one violation event per broken rule for every change event; the picture separates the two bins so you can see them.';
+    counters();
+  }
+  function counters() {
+    const set = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v ? v.toLocaleString('en-US') : ''; };
+    const real = id => meas.by[id] && meas.by[id].measured;       // a measured station shows its real number below the box instead
+    set('fcOk', totals.ok); set('fcBad', totals.bad); set('fcPg', real('pg') ? 0 : totals.pg); set('fcK1', real('cdc') ? 0 : totals.k1); set('fcK2', real('direct') ? 0 : totals.k2);
+    const chips = Object.keys(RULE).map(k => `<span class="pill pill-rule r-${k}">${RULE[k][0]} <b>${totals.rules[k] || 0}</b></span>`).join('');
+    document.getElementById('flowLegend').innerHTML = `<span class="lg"><i class="bub ok demo"></i>clean row</span><span class="lg"><i class="bub bad demo"></i>row with a defect</span>
+      <span class="lg"><i class="bub odd demo"></i>wrong shape, ${avroOn() ? 'stopped at the wall' : 'an Avro wall would stop it'}</span><span class="lg"><i class="mk on"></i>measured</span><span class="lg"><i class="mk"></i>calculated here</span><span class="grow"></span>${chips}
+      <button type="button" class="pill pill-rule r-odd" id="flowBlocked" ${totals.blocked ? '' : 'disabled'} title="${totals.blocked ? 'Show what was wrong with the last one' : 'Counts the rows with a wrong shape'}">${avroOn() ? 'stopped at the wall' : 'wrong shape tried'} <b>${totals.blocked}</b></button>`;
+  }
+
+  /* ---- bubbles ---- */
+  const at = (el, [x, y]) => { el.style.left = x / W * 100 + '%'; el.style.top = y / H * 100 + '%'; };
+  const later = (fn, ms) => timers.push(setTimeout(fn, ms));
+  function travel(el, pts, done, i = 0) {
+    if (still || stage.offsetParent === null) { at(el, pts[pts.length - 1]); return done && done(); }
+    if (i >= pts.length) return done && done();
+    at(el, pts[i]); later(() => travel(el, pts, done, i + 1), STEP);
+  }
+  function bubble(cls, text, title, tag, index) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'bub ' + cls; b.title = title;
+    if (index != null) b.dataset.flow = index;
+    b.innerHTML = `<span>${esc(text)}</span><i class="sat"></i>${tag ? `<em>${esc(tag)}</em>` : ''}`;
+    at(b, P.gen); stage.appendChild(b); return b;
+  }
+  function rest(el, kind) {
+    const list = slots[kind], n = totals[kind]++ % 15, [cx, cy] = P[kind];
+    if (list[n]) list[n].remove();
+    list[n] = el; el.classList.add('rest'); at(el, [cx - 62 + (n % 5) * 27, cy - 14 + Math.floor(n / 5) * 27]);
+  }
+  function send(row, lane, feedsFlink, delay, endsInDb) {
+    const c = row.customer, v = violations(c), bad = v.length > 0, i = all.push(row) - 1;
+    const name = `${c.FirstName || ''} ${c.LastName || ''}`.trim();
+    later(() => {
+      const el = bubble(bad ? 'bad' : 'ok', (c.FirstName || '?')[0] + (c.LastName || '')[0], name + (bad ? ' · ' + v.map(k => RULE[k][0]).join(', ') : ' · clean') + ' · click for the row',
+        bad ? RULE[v[0]][0] : '', i);
+      const first = lane === 'pg' ? (endsInDb ? [P.pg] : [P.pg, P.dbz, P.g1, P.k1]) : [P.d1, P.g2, P.k2];
+      travel(el, [P.gen, ...first], () => {
+        if (!feedsFlink) { totals[lane === 'pg' ? (endsInDb ? 'pg' : 'k1') : 'k2']++; counters(); el.classList.add('gone'); return later(() => el.remove(), 500); }
+        totals[lane === 'pg' ? 'k1' : 'k2']++;
+        travel(el, [lane === 'pg' ? P.f1 : P.f2, P.fl], () => {
+          el.classList.add('joined');
+          later(() => { v.forEach(k => { totals.rules[k] = (totals.rules[k] || 0) + 1; }); travel(el, [bad ? P.o2 : P.o1], () => { rest(el, bad ? 'bad' : 'ok'); counters(); }); }, still ? 0 : 420);
+        });
+      });
+    }, delay);
+  }
+  function sendOdd(test, lane, delay) {
+    later(() => {
+      const el = bubble('odd', '?', 'A row with the wrong shape · click for the reason', 'wrong shape');
+      el.onclick = () => openShape(test);
+      const gate = lane === 'pg' ? P.g1 : P.g2;
+      travel(el, [P.gen, ...(lane === 'pg' ? [P.pg, P.dbz] : [P.d1]), [gate[0] - 30, gate[1]]], () => {
+        el.classList.add('burst'); totals.blocked++; lastShape = test;
+        later(() => { el.remove(); counters(); }, still ? 0 : 650);
+      });
+    }, delay);
+  }
+  function openShape(t) {
+    if (!t || typeof openDlg !== 'function') return;
+    const bad = Object.fromEntries(t.problems.filter(p => p.field in t.record).map(p => [p.field, 'missingmail']));
+    openDlg({title: t.format === 'avro' && t.registry ? 'Stopped at the wall' : 'What the wall would stop', sub: `Checked against the Avro schema ${t.schema}. Nothing was sent.`, size: 'xl',
+      body: `<div class="rec-note r-missingmail"><b>${t.rejected ? 'Rejected by the schema.' : 'Accepted by the schema.'}</b> ${t.problems.map(p => esc(p.text)).join('. ')}.</div>
+        <p class="hint">This is a real row of the round, damaged on purpose in two places and checked with the schema the producer registers. A Schema Registry guards the <i>shape</i> of a message: which fields exist and of which type.
+        It does not judge the content. A customer without an e-mail address has a valid shape (the field may be null), passes the wall, and is found later by the governance rules in Flink.
+        ${t.format === 'avro' && t.registry ? '' : ' This setup sends JSON to Kafka, where nothing checks the shape: with JSON such a row would arrive in the topic and fail later in a consumer.'}</p>
+        <div class="group-title">The damaged row</div>` + recCells(t.record, bad)});
+  }
+
+  /* ---- a target that refused the rows: the bubbles travel to it and explode there ---- */
+  const KEY = {postgres: ['pg', 'PostgreSQL'], kafka: ['k2', 'Kafka'], oracle: ['or', 'Oracle']};
+  const keyOf = sink => KEY[String(sink).replace(/-.*/, '')] || ['gen', String(sink)];
+  const clip = (t, n) => { t = String(t || '').replace(/\s+/g, ' ').trim(); return t.length > n ? t.slice(0, n - 1) + '\u2026' : t; };
+  function problemsOf(r, sinks, httpError) {
+    if (!r) return [{key: 'gen', label: 'The request', message: clip(httpError || 'The request failed.', 300), errors: []}];
+    const by = {}, out = [];
+    (r.results || []).filter(x => !x.ok).forEach(x => {
+      const [key, label] = keyOf(x.sink); let p = by[key];
+      if (!p) { p = by[key] = {key, label, message: clip(x.message || 'failed', 300), errors: []}; out.push(p); }
+      (x.errors || []).forEach(e => { e = clip(e, 200); if (e && !p.message.includes(e) && !p.errors.includes(e)) p.errors.push(e); });
+    });
+    sinks.forEach(sn => { const [key, label] = keyOf(sn); if (!by[key] && !(r.results || []).some(x => x.sink === sn)) out.push(by[key] = {key, label, message: 'No answer for this target.', errors: []}); });
+    if (!r.ok && !out.length) out.push({key: 'gen', label: 'The round', message: 'The round failed.', errors: []});
+    out.forEach(p => { p.errors = p.errors.slice(0, 3); });
+    return out;
+  }
+  function boom(row, p, delay, real) {
+    later(() => {
+      const c = row ? row.customer : {}, el = bubble('bad boom', row ? (c.FirstName || '?')[0] + (c.LastName || '')[0] : '!', p.label + ' refused this row: ' + p.message, '', null);
+      const way = {pg: [P.gen, P.pg], k2: [P.gen, P.d1, P.g2, [P.k2[0] - 90, P.k2[1]]], or: [P.gen, P.or], gen: [P.gen]}[p.key];
+      travel(el, way, () => {
+        el.classList.add('burst'); if (!fail[p.key]) { fail[p.key] = p; draw(); }
+        later(() => el.remove(), still ? 0 : 650);
+      });
+    }, delay);
+  }
+  function showErrors(problems) {
+    const box = document.getElementById('flowErrors'); if (!box) return;
+    box.innerHTML = `<b>Errors in this round</b><ul>` + problems.map(p => `<li><b>${esc(p.label)}</b> ${esc(p.message)}${p.errors.map(e => `<span class="fe-more">${esc(e)}</span>`).join('')}</li>`).join('') + '</ul>';
+    box.hidden = false; box._problems = problems;
+  }
+  function hideErrors() { const box = document.getElementById('flowErrors'); if (box) { box.hidden = true; box.innerHTML = ''; } }
+  function openFail(key) {
+    const p = fail[key]; if (!p || typeof openDlg !== 'function') return;
+    openDlg({title: p.label + ' refused the rows', sub: 'The first answer of the target, and what else it reported.', size: '',
+      body: `<div class="rec-note r-missingmail"><b>${esc(p.message)}</b></div>` + (p.errors.length ? '<ul>' + p.errors.map(e => `<li>${esc(e)}</li>`).join('') + '</ul>' : '')});
+  }
+
+  const Flow = window.Flow = {
+    /* r: the answer of POST /api/stream/run with `sample`; sinks: the targets of the round */
+    push(r, sinks, httpError) {
+      lastRound = {r, sinks, httpError}; fail = {}; hideErrors(); draw();
+      const note = document.getElementById('flowRound'), rows = (r && r.sample) || [];
+      const problems = problemsOf(r, sinks, httpError);       // one per target that refused: {key, label, message, errors}
+      const bad = new Set(problems.map(p => p.key)), results = (r && r.results) || [];
+      const done = sinks.filter(sn => results.some(x => x.sink === sn && x.ok)), lanes = [done.includes('postgres') && 'pg', done.includes('kafka') && 'direct'].filter(Boolean);
+      let end = 0;
+      if (lanes.length && rows.length) {
+        note.textContent = `Round at ${new Date().toLocaleTimeString()}: ${rows.length} of ${r.sample_of} new rows shown.` + (problems.length ? ' ' + problems.map(p => p.label).join(', ') + ' refused theirs.' : '');
+        // One lane feeds Flink: the change stream when Debezium is there, otherwise the direct topics. Without Debezium the rows of the
+        // database lane end in the tables, unless that lane is the only one (then the way on is shown as it would work).
+        const cdc = live('connect'), feeder = lanes.includes('pg') && (cdc || lanes.length === 1) ? 'pg' : 'direct';
+        rows.forEach((row, n) => lanes.forEach(l => send(row, l, l === feeder, n * 240, l === 'pg' && !cdc && l !== feeder)));
+        if (r.shape_test) sendOdd(r.shape_test, lanes.includes('direct') ? 'direct' : 'pg', rows.length * 240 + 200);
+        end = rows.length * 240 + 4 * STEP;
+      } else if (!problems.length) {
+        note.textContent = r && r.ok ? (done.includes('oracle') || sinks.includes('oracle') ? 'Oracle is not part of this picture.' : 'This round wrote no new rows.') : 'This round wrote no new rows.';
+      }
+      if (problems.length) {
+        note.textContent = note.textContent && lanes.length ? note.textContent : `Round at ${new Date().toLocaleTimeString()}: ${problems.map(p => p.label).join(', ')} refused the rows.`;
+        const show = rows.length ? rows.slice(0, 8) : [null];
+        problems.forEach(p => show.forEach((row, n) => boom(row, p, n * 240 + 150, !!row)));
+        end = Math.max(end, show.length * 240 + 3 * STEP);
+        later(() => showErrors(problems), still ? 0 : end);
+      }
+    },
+    open(i) { const row = all[i]; if (row && typeof showRecord === 'function') showRecord(row.customer, row.policy, 'row of a streaming round'); },
+    replay() { if (lastRound) Flow.push(lastRound.r, lastRound.sinks, lastRound.httpError); },
+    fail(message, sinks) { Flow.push(null, sinks || [], message); },
+    redraw: draw,
+    /* Read the real numbers again; `markRound` makes the change "since the last round" start from what is known now. */
+    measure(markRound_) { if (markRound_) markRound(); refresh(); },
+  };
+  stage.addEventListener('click', e => { const f = e.target.closest('[data-fail]'); if (f) openFail(f.dataset.fail); });
+  stage.addEventListener('keydown', e => { const f = e.target.closest && e.target.closest('[data-fail]'); if (f && (e.key === 'Enter' || e.key === ' ')) openFail(f.dataset.fail); });
+  stage.addEventListener('click', e => { const b = e.target.closest('[data-flow]'); if (b) Flow.open(+b.dataset.flow); });
+  document.addEventListener('click', e => { if (e.target.closest('#flowBlocked')) openShape(lastShape); if (e.target.closest('#flowReplay')) Flow.replay(); });
+  document.addEventListener('bublex:route', e => { if (e.detail.view === 'stream') measure(); });
+  document.addEventListener('bublex:round', () => { if (visible()) { markRound(); refresh(); } });
+  draw();
+  if (visible()) measure();                      // app.js reported the first route before this file was loaded
+})();

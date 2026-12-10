@@ -62,7 +62,11 @@ def provision(cfg: Settings, admin_user: Optional[str] = None, admin_password: O
                     step("role", "fail", f"Cannot create role {app_user}: {_line(e)}")
                     return done()
             else:
-                step("role", "warn", f"Role {app_user} does not exist and no POSTGRES_PASSWORD is set: not created")
+                # Not a warning: without the role the application cannot log in, and "ok" would say everything is ready.
+                step("role", "fail", f"Role {app_user} does not exist and there is no password to create it with: enter the password "
+                                     f"of {app_user} in the PostgreSQL connection (POSTGRES_PASSWORD), save, and run this again")
+                log.warning("postgres_provision_stopped", step="role", role=app_user, reason="role missing and no password set")
+                return done()
         if mnt.execute("SELECT 1 FROM pg_database WHERE datname = %s", (db,)).fetchone():
             step("database", "ok", f"Database {db} exists")
         else:

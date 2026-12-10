@@ -34,6 +34,17 @@ data:
   STREAM_INTERVAL_SECONDS: "10"
   STREAM_DURATION_SECONDS: "50"
   STREAM_MAX_CUSTOMERS: "20000"
+  STREAM_LOCALE: en_US                 # en_US or de
+  STREAM_MISSING_EMAILS: "5"           # share of customers without e-mail, in percent
+  STREAM_MALFORMED_EMAILS: "2"         # share with a malformed e-mail
+  STREAM_MISSING_MARITAL: "3"          # share without marital status
+  STREAM_OUT_OF_RANGE_AGES: "1"        # share with an age outside 18..90
+---
+# The web pods run as their own service account. It has no rights by itself: the optional Role at the end of this file gives it the
+# few it needs to pause the CronJob and edit the STREAM_* values from the Live stream page. Keep this ServiceAccount even if you delete that block.
+apiVersion: v1
+kind: ServiceAccount
+metadata: {name: insurance-datagen, namespace: confluent, labels: {app: insurance-datagen}}
 ---
 apiVersion: v1
 kind: PersistentVolumeClaim
@@ -52,6 +63,7 @@ spec:
   template:
     metadata: {labels: {app: insurance-datagen, component: web}}
     spec:
+      serviceAccountName: insurance-datagen
       affinity:
         podAntiAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -174,3 +186,23 @@ spec:
           volumes:
             - {name: ca, secret: {secretName: ca-pair-sslcerts, items: [{key: tls.crt, path: tls.crt}]}}
             - {name: kafka-cred, secret: {secretName: admin-kafka-cred, optional: true}}
+---
+# OPTIONAL: control of the scheduled stream from the Live stream page (pause or resume the CronJob, edit the STREAM_* values).
+# Delete this block (the Role and the RoleBinding) to run without control from the page: the page then shows the plain information card.
+# The rights are limited to the two named objects, plus listing Jobs (Kubernetes cannot limit a list to names) to show the last runs.
+# The page needs no other right. A change of the ConfigMap is read by the CronJob at its next run; the web pods read it at their next restart.
+# Applying this file again puts the STREAM_* values of the ConfigMap back to the ones written above.
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata: {name: insurance-datagen-stream-control, namespace: confluent, labels: {app: insurance-datagen}}
+rules:
+  - {apiGroups: [batch], resources: [cronjobs], resourceNames: [insurance-datagen-stream], verbs: [get, patch]}
+  - {apiGroups: [""], resources: [configmaps], resourceNames: [datagen-config], verbs: [get, patch]}
+  - {apiGroups: [batch], resources: [jobs], verbs: [list]}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata: {name: insurance-datagen-stream-control, namespace: confluent, labels: {app: insurance-datagen}}
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: Role, name: insurance-datagen-stream-control}
+subjects:
+  - {kind: ServiceAccount, name: insurance-datagen, namespace: confluent}

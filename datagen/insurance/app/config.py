@@ -1,9 +1,11 @@
 """Settings from environment variables (and an optional .env file). Names of the KAFKA_* and ORACLE_* variables are unchanged
 from the original generator; POSTGRES_*, validation and streaming settings are new."""
+import os
 import re
 from functools import lru_cache
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -16,11 +18,27 @@ PG_USER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.@$-]{0,62}$")          # only ev
 TOPIC_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
 
 
+def bootstrap_servers(value: str) -> list[str]:
+    return [x.strip() for x in str(value or "").split(",") if x.strip()]
+
+
+def server_host_port(entry: str) -> tuple[str, Optional[int]]:
+    """One bootstrap server -> (host, port). The port is None when there is none (the client then uses 9092), and raises
+    ValueError when it is not a port. A scheme in front is read over here: the connection check reports it with its own text."""
+    parts = urlsplit(entry if "://" in entry else "//" + entry)
+    port = parts.port                        # ValueError for text and for numbers above 65535
+    if port == 0:
+        raise ValueError("port 0")
+    return (parts.hostname or "").lower().rstrip("."), port
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8", case_sensitive=True, extra="ignore")
 
     # --- general ---
     DEBUG: bool = False
+    LOG_LEVEL: str = "INFO"                  # DEBUG, INFO, WARNING or ERROR. DEBUG=true is the same as LOG_LEVEL=DEBUG
+    LOG_BUFFER_LINES: int = 600              # the newest log lines are kept in memory for the Logs view (GET /api/logs)
     OUTPUT_DIR: Path = Path("output")
     MAX_JOB_AGE_HOURS: int = 24
     POD_NAME: str = Field(default="local", validation_alias="HOSTNAME")
@@ -38,7 +56,7 @@ class Settings(BaseSettings):
     KAFKA_SASL_PASSWORD: Optional[str] = None
     KAFKA_SSL_CA_LOCATION: Optional[str] = None
     KAFKA_SASL_CREDENTIALS_FILE: Optional[str] = None   # CFK style file with username=... / password=... lines (secret key plain.txt)
-    KAFKA_MESSAGE_FORMAT: str = "json"
+    KAFKA_MESSAGE_FORMAT: str = "auto"      # auto = avro when KAFKA_SCHEMA_REGISTRY_URL is set, otherwise json
     KAFKA_SCHEMA_REGISTRY_URL: Optional[str] = None
     KAFKA_SCHEMA_REGISTRY_API_KEY: Optional[str] = None
     KAFKA_SCHEMA_REGISTRY_API_SECRET: Optional[str] = None
@@ -119,8 +137,8 @@ class Settings(BaseSettings):
     @classmethod
     def _fmt(cls, v):
         v = v.lower()
-        if v not in {"json", "avro"}:
-            raise ValueError("KAFKA_MESSAGE_FORMAT must be 'json' or 'avro'")
+        if v not in {"auto", "json", "avro"}:
+            raise ValueError("KAFKA_MESSAGE_FORMAT must be 'auto', 'json' or 'avro'")
         return v
 
     @field_validator("KAFKA_FLAVOR")
@@ -155,6 +173,21 @@ class Settings(BaseSettings):
             raise ValueError(f"{v!r} is not a safe Oracle identifier (letters, digits, '_', '$', '#')")
         return v
 
+    @field_validator("POSTGRES_PORT", mode="before")
+    @classmethod
+    def _port(cls, v):
+        # Without this `true` is read as port 1, and 0 or 99999999 only fail at the first connect.
+        if isinstance(v, bool) or not str(v).strip().isdigit() or not 1 <= int(v) <= 65535:
+            raise ValueError("must be a whole number from 1 to 65535")
+        return int(v)
+
+    @field_validator("POSTGRES_CONNECT_TIMEOUT")
+    @classmethod
+    def _timeout(cls, v):
+        if v < 1:                            # libpq reads 0 as "wait for ever": a dead host would hang the request
+            raise ValueError("must be at least 1 second (0 means no timeout at all)")
+        return v
+
     @field_validator("POSTGRES_USER")
     @classmethod
     def _pg_user(cls, v):
@@ -186,23 +219,40 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _sasl_file(self):
-        import os
         f = self.KAFKA_SASL_CREDENTIALS_FILE
         if f and os.path.exists(f) and not (self.KAFKA_SASL_USERNAME and self.KAFKA_SASL_PASSWORD):
-            kv = dict(l.rstrip("\n").split("=", 1) for l in open(f) if "=" in l)
-            self.KAFKA_SASL_USERNAME, self.KAFKA_SASL_PASSWORD = kv.get("username"), kv.get("password")
+            try:
+                with open(f, encoding="utf-8") as fh:
+                    kv = {k.strip(): v.lstrip().rstrip("\r\n") for k, v in (line.split("=", 1) for line in fh if "=" in line)}
+            except (OSError, UnicodeDecodeError) as e:
+                raise ValueError(f"KAFKA_SASL_CREDENTIALS_FILE {f} cannot be read: {e}") from None
+            # The file only fills what is missing: a user name or password that was set explicitly wins.
+            self.KAFKA_SASL_USERNAME = self.KAFKA_SASL_USERNAME or kv.get("username") or None
+            self.KAFKA_SASL_PASSWORD = self.KAFKA_SASL_PASSWORD or kv.get("password") or None
         return self
 
     @model_validator(mode="after")
     def _cross(self):
         if self.KAFKA_ENABLED:
-            if ":" not in self.KAFKA_BOOTSTRAP_SERVERS:
+            servers = bootstrap_servers(self.KAFKA_BOOTSTRAP_SERVERS)
+            if not servers:
                 raise ValueError("KAFKA_BOOTSTRAP_SERVERS must look like host:port[,host:port]")
+            for entry in servers:            # the port is optional (the client uses 9092), a wrong one is not accepted
+                try:
+                    server_host_port(entry)
+                except ValueError:
+                    raise ValueError(f"KAFKA_BOOTSTRAP_SERVERS: {entry!r} has an invalid port (1 to 65535)") from None
             if self.KAFKA_MESSAGE_FORMAT == "avro" and not self.KAFKA_SCHEMA_REGISTRY_URL:
                 raise ValueError("KAFKA_SCHEMA_REGISTRY_URL is required when KAFKA_MESSAGE_FORMAT=avro")
         if self.ORACLE_ENABLED and ("/" not in self.ORACLE_CONNECTION_STRING):
             raise ValueError("ORACLE_CONNECTION_STRING must look like host:port/service")
         return self
+
+    @property
+    def kafka_message_format(self) -> str:
+        """The format a send really uses: an explicit json or avro, or for auto: avro when a Schema Registry is set, else json."""
+        f = (self.KAFKA_MESSAGE_FORMAT or "auto").lower()
+        return f if f in ("json", "avro") else ("avro" if self.KAFKA_SCHEMA_REGISTRY_URL else "json")
 
     @property
     def stream_sink_list(self) -> list[str]:
@@ -215,8 +265,12 @@ class Settings(BaseSettings):
         the same for all three; the flavour only selects which mistakes the connection check looks for."""
         if self.KAFKA_FLAVOR != "auto":
             return self.KAFKA_FLAVOR
-        if ".confluent.cloud" in self.KAFKA_BOOTSTRAP_SERVERS.lower():
-            return "confluent_cloud"
+        for entry in bootstrap_servers(self.KAFKA_BOOTSTRAP_SERVERS):
+            try:                             # the end of the host name decides: kafka.confluent.cloud.internal.example is not it
+                if server_host_port(entry)[0].endswith(".confluent.cloud"):
+                    return "confluent_cloud"
+            except ValueError:
+                continue
         if self.KAFKA_SCHEMA_REGISTRY_URL or self.CONNECT_URL or self.CMF_URL:
             return "confluent_platform"
         return "kafka"

@@ -1,4 +1,7 @@
-# Insurance data generator (Kafka, PostgreSQL, Oracle) with validation
+# Insurance Bublex: insurance data generator (Kafka, PostgreSQL, Oracle) with validation
+
+Insurance Bublex is the name of the application and its web page. The container image, the Kubernetes objects and the
+variables keep their names (`insurance-data-generator`, `insurance-datagen`), so nothing has to be redeployed for the name.
 
 Generates fake insurance customers and policies (English and German locales, with deliberate data-quality defects),
 writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**, and validates the whole pipeline
@@ -19,7 +22,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 | Path | Purpose |
 |---|---|
 | `app/` | FastAPI app (`api.py`), generator, sinks (`sinks/postgres|kafka|oracle.py`), `validation.py`, `cli.py` |
-| `app/templates`, `app/static` | UI: Generate, Live stream, Validate pipeline, Runs; target status panel |
+| `app/templates`, `app/static` | UI: Connections, Generate, Live stream, Validate pipeline, History, Guide (plain HTML, CSS and JavaScript, no build step) |
 | `openshift/datagen.yaml` | ConfigMap, PVC (RWX), Deployment (2 replicas), PDB, Service, Route, init Job, CronJob |
 | `openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
 | `openshift/flink-topics.yaml` | Direct Kafka input and canary topics; Flink SQL creates the typed outputs |
@@ -28,7 +31,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 | `scripts/deploy.sh` | `STEP=secret|build|topics|app|connector|flink|all` |
 | `scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--kafka` to read the direct topics) |
 | `scripts/validate.sh` | Runs `python -m app.cli validate` inside a pod |
-| `tests/` | 21 pytest tests (`pytest`) |
+| `tests/` | pytest tests (`pytest`), no running service needed |
 
 ## Deploy on OpenShift
 
@@ -63,7 +66,7 @@ Empty values count as unset.
 | Service | Role | Needed |
 | --- | --- | --- |
 | PostgreSQL, Kafka, Oracle | targets, the generator writes here | each one only if you send to it |
-| Schema Registry | holds the Avro schemas | only for `KAFKA_MESSAGE_FORMAT=avro` |
+| Schema Registry | holds the Avro schemas | for Avro; `KAFKA_MESSAGE_FORMAT=auto` (default) sends Avro when `KAFKA_SCHEMA_REGISTRY_URL` is set and JSON otherwise. A send into a topic that holds the other format is refused (UI: "Send anyway") |
 | Kafka Connect (`CONNECT_URL`), Flink via CMF (`CMF_URL`) | never written to | only read by "Validate pipeline" |
 
 ### Connections page: environment first, changeable in the UI
@@ -79,11 +82,47 @@ Each service is checked in four steps and the first failing one is named: variab
 login accepted, objects present (database, schema, tables, topics, subjects, connector, statements). Nothing is written.
 For PostgreSQL the page can create what is missing (database, schema, tables, grants, publication); an existing role keeps its password.
 
+Every card also lists what is there right now, read only: the three tables with their row counts, the publication and the
+replication slot (PostgreSQL); the topics of the pipeline with partitions and replication factor (Kafka); the subjects with their
+latest version (Schema Registry); every connector with its state and running tasks (Kafka Connect); every statement with its phase
+(Flink through CMF). The same list is in `facts.items` of `GET /api/probe`.
+
+### The pages
+
+| Page | What it is for |
+| --- | --- |
+| Connections | State of every service, its settings in a dialog (click a card), what is registered or running there |
+| Generate | Size, language and the share of each defect; example rows before anything is written; files; send to a target |
+| Live stream | One round of new customers and updates, or a repeat every n seconds from the browser tab (1 to 3600 s) |
+| Validate pipeline | The deep check, each check with a sentence on why it matters |
+| History | Streaming rounds of every pod, the datasets still on the volume, and the newest rows in PostgreSQL for a look by eye |
+| Logs | The newest log lines of the pod, filter by level, text or request id, change the level while it runs |
+
+**Generate is one shot, Live stream is continuous, and both use the same data settings.** Generate writes one dataset to files,
+once; nothing reaches a target until Send is pressed in the row of a target, and every press sends that dataset again (each row
+shows whether and when it was sent). Language, defect shares and the age range set on the Generate page are also used by every round
+started on the Live stream page: the page sends them with the round (`locale`, `quality_rules`, `age_ranges` in
+`POST /api/stream/run`). The form starts with the values of the environment (`STREAM_LOCALE`, `STREAM_MISSING_EMAILS`,
+`STREAM_MALFORMED_EMAILS`, `STREAM_MISSING_MARITAL`, `STREAM_OUT_OF_RANGE_AGES`). The scheduled CronJob has no browser and keeps
+those environment values; the Live stream page says so when the form differs from them.
+
+A streaming round asks for a number of updates and makes exactly that many when the rows exist: half on policies, half on
+customers. A round with 0 new customers and only updates is valid. While `STREAM_MAX_CUSTOMERS` is set, every round that writes
+to PostgreSQL removes the oldest customers above that number (at most 5,000 per round), also when it was started in the UI.
+
+Endpoints behind the History page: `GET /api/runs` (rounds and totals), `GET /api/jobs` (datasets on the volume and where
+they were sent), `GET /api/rows?limit=&flagged=&changed=` (newest customers with their policy, read only).
+
 ### Apache Kafka, Confluent Platform, Confluent Cloud
 
 The producer is the same for all three; address, security and CA differ. `KAFKA_FLAVOR` (`auto` by default: a `.confluent.cloud`
 address means Cloud, a Connect or CMF URL means Platform) only selects the checks and hints. Examples are in `.env.example` and in
-the Guide inside the application. Connect and Flink validation is not available for Confluent Cloud, which manages both through its own API.
+the Guide inside the application.
+
+| | Apache Kafka | Confluent Platform | Confluent Cloud |
+| --- | --- | --- | --- |
+| Kafka Connect | shown when you run a Connect cluster and set its REST URL | shown (connectors, tasks, states) | not shown: managed connectors are only reachable through the Cloud API with a Cloud API key |
+| Flink SQL | not shown: open source Flink has no statements API | shown through CMF (statements and their phase) | not shown: regional Flink API with its own key, CMF does not exist there |
 
 ## Governance and Flink SQL
 
@@ -108,6 +147,12 @@ replication slot lag), Kafka (brokers, topics, ISR, canary produce/consume), Sch
 Connect (connector and task state), Flink (CMF statements), and reconciliation (Postgres vs CDC/curated/governance
 topics, end-to-end freshness). Exit code 1 if any check fails or no check passes.
 
+The round-trip message (canary) writes one small message to `KAFKA_CANARY_TOPIC` and reads it back with a new consumer group.
+It proves producing, the listener address the brokers hand out, the access rules and fetching in one go, and it is the only
+check that writes; `--no-canary`, `canary=false` or the switch on the page turns it off. Without `CONNECT_URL` a missing change
+topic is reported as skipped, not as failed: a setup without Debezium is not a broken one.
+`GET /api/validate/catalog` returns every check with its title and explanation without running anything.
+
 ## Fixed compared with the original code
 
 Exact ages and `age_ranges` honoured; seeded generator; ASCII e-mail slugs; unique ids across runs (sequences instead
@@ -115,13 +160,102 @@ of random ids); Kafka producer idempotent with delivery checking and keyed messa
 broker count; Oracle `ORA-00904` in the sequence lookup; identifiers and topic names validated (no SQL injection);
 UI without CDN dependencies and with correct button ids; job state shared between replicas.
 
+### Watching the rows travel (Live stream)
+
+After a round the page draws some of its new rows as bubbles that travel from the generator through PostgreSQL and Debezium, or
+directly, into Kafka and on to Flink. Every bubble is a real row and opens it when clicked. Light blue rows pass the four rules of
+`flink-sql/21-violations`, light red rows break one; the page applies the rules to the real fields and does not read the
+`Governance` column for that. One extra row is damaged on purpose (a required field removed, a text where a number belongs),
+checked against the real Avro schema and stopped at the Schema Registry wall. That row is never sent.
+
+Stations that this setup does not have are drawn dashed and labelled. In the real Flink statements a defective customer also
+stays in the curated topic, marked `is_compliant = false`; the picture separates the two so that they can be told apart.
+
+### Schema Registry: why, and which versions
+
+A topic stores bytes; the Schema Registry holds the contract for them. The dialog of Kafka and Schema Registry explains this and
+has a tab **Schema versions**: every subject with its versions, schema ids and fields, and what each version changed against the
+one before (`GET /api/schemas`). Without a registered subject it shows the two schemas the application registers on its first
+Avro send.
+
+### Topics and tables are checked before anything is written
+
+- **Topics.** The application creates its two topics itself before the first send (`KAFKA_AUTO_CREATE_TOPICS`, with
+  `KAFKA_PARTITIONS`, `KAFKA_REPLICATION_FACTOR` and `KAFKA_MIN_ISR`). It does not rely on the broker setting
+  `auto.create.topics.enable`. When a topic is missing, the connection check sends the create request with `validate_only`: the
+  brokers say whether they would accept it (permission, replication factor, name) and create nothing. The broker setting is read
+  and shown as a fact; on Confluent Cloud it cannot be read.
+- **Tables.** The check reports a missing database, schema or table and offers to create them. Existing tables are compared with
+  the columns this version writes, and the user needs INSERT and UPDATE on both tables.
+
+### Logging
+
+One line per event on stdout: time, level, event, the id of the request (`rid`) and key=value details.
+
+| Variable | Meaning |
+| --- | --- |
+| `LOG_LEVEL` | `DEBUG`, `INFO` (default), `WARNING` or `ERROR`. `DEBUG=true` is the same as `LOG_LEVEL=DEBUG` |
+| `LOG_FORMAT` | `text` (default) or `json`, one JSON object per line for a log collector |
+| `LOG_BUFFER_LINES` | How many lines a pod keeps in memory for the Logs page (default 600) |
+
+Every HTTP answer carries the header `X-Request-ID`; the same id is on every line of that request. An error the code did not
+expect is logged with its traceback and answered with `500` and that id. A refused request (4xx) is logged with its reason.
+Service states are logged when they change, generation jobs, sends, streaming rounds and validation runs when they end.
+Passwords, keys and tokens are replaced by `***` before a line is written or kept, also inside URLs.
+`GET /api/logs?level=&q=&rid=&after=&limit=` returns the kept lines, `PUT /api/logs/level` changes the level of the pod that
+answers until it restarts.
+
+### What the console shows (`oc logs`, `docker logs`)
+
+The output is written for someone reading a pod log. It starts with one block: the release, the address to open, the pod, when it
+started, every target with its address, and where files go. Then the state of every service is checked once and written, one line
+each. After that a line appears only when something happens:
+
+```
+------------------------------------------------------------------------------
+  Insurance Bublex, the insurance data generator
+------------------------------------------------------------------------------
+  Release          2.0.0 (3f2a91c, built 2026-12-10T12:00Z)
+  Open             https://insurance-datagen-confluent.apps.example.com
+  Listens on       http://0.0.0.0:8087
+  Runs as          pod insurance-datagen-76f7d9b984-mgbdj in namespace confluent, Python 3.13.18, pid 1
+  PostgreSQL       postgres.confluent.svc.cluster.local:5432/insurance, schema insurance
+  Kafka            kafka.confluent.svc.cluster.local:9071, messages as avro
+  ...
+------------------------------------------------------------------------------
+2026-12-10T12:03:51.315Z INFO    service_state service=postgres state=ready was=unknown target=... detail="PostgreSQL 18.1, ..."
+2026-12-10T12:03:51.315Z INFO    services_checked ready=5 disabled=1 ms=1820
+2026-12-10T12:09:02.118Z WARNING service_state service=kafka state=down was=ready target=... detail="..."
+```
+
+- **Shown at INFO:** the start block, the first state of every service and every change of it (checked every 300 seconds,
+  `STATE_WATCH_SECONDS`, 0 switches the regular check off), every generation, send, streaming round and validation, every saved
+  setting, and the line `stopped` with the uptime.
+- **Not shown at INFO:** a line per HTTP request that worked, health checks, and the web server's own start and access lines. A
+  refused request is a WARNING with the reason, an unexpected error an ERROR with its traceback and request id.
+- `LOG_LEVEL=DEBUG` adds every request. `LOG_FORMAT=json` writes one JSON object per line and no block (the facts are in the
+  event `started`).
+- `PUBLIC_URL` is the address users open (for example the Route). Without it the block shows the address the server listens on.
+- The release is the git commit and build time that `scripts/deploy.sh` passes to the image build (`APP_RELEASE`, `APP_BUILT`).
+  Without them the block says how old the newest application file is. `GET /healthz` returns the same release.
+
 ## Tested and not tested
 
-Tested locally: unit tests (47, including characterization tests that pin the original Kafka and Oracle variables, schemas and
+Tested locally: unit tests (111, including characterization tests that pin the original Kafka and Oracle variables, schemas and
 table names), PostgreSQL, Kafka JSON and Avro with Schema Registry (Apache Kafka in Docker), Oracle Free, Debezium CDC, `validate`,
 governance SQL in Flink 2.3 batch mode. Tested on OpenShift with Confluent Platform (SASL_SSL, private CA): connection checks for
 PostgreSQL, Kafka, Schema Registry, Connect and CMF, an Avro send and a PostgreSQL write from inside the cluster, and database
 creation on a scratch database.
+
+Tested for Insurance Bublex (December 2026): every page and dialog in a headless browser at 1600, 1280 and 1024 px (no horizontal
+overflow, no cut-off text, no text below 11.5 px); locally generate, send to PostgreSQL and to Kafka as JSON and as Avro, streaming
+rounds with the bubble view, validation, history, logs and schema versions; on OpenShift, with the new code in a scratch directory
+of a running pod: the connection check of all services with their live lists, a PostgreSQL and an Avro send, a streaming round,
+the validation (40 of 40 checks passed) and the schema versions of 25 subjects. The image was not rebuilt for this.
+
+Known and not changed: the web page and the API have no login, so anyone who can reach the Route can use them (a stored password
+is no longer sent to a changed address, see the connection settings); `reconcile.freshness` reports a negative delay as passed;
+the checks named `reconcile.*` can warn but never fail.
 
 Not tested: Confluent Cloud against a real cluster (only the configuration checks and the client configuration are covered by unit
 tests), and the Oracle path after the Connections page was added (the Oracle sink code itself is unchanged).

@@ -101,6 +101,7 @@ TEXT = {
         frequencies=["Monthly", "Quarterly", "Annually"],
         health=["Excellent", "Good", "Fair", "Poor"],
         contact=["Email", "Phone", "Mail"],
+        genders=["Male", "Female"],
         marital=["Single", "Married", "Divorced", "Widowed"],
         occupations=["Software Engineer", "Marketing Manager", "Physician", "Teacher", "Sales Representative",
                      "Business Analyst", "Attorney", "Accountant", "Project Manager", "Retired"],
@@ -115,9 +116,10 @@ TEXT = {
         frequencies=["Monatlich", "Vierteljährlich", "Jährlich"],
         health=["Ausgezeichnet", "Gut", "Befriedigend", "Schlecht"],
         contact=["E-Mail", "Telefon", "Post"],
+        genders=["Männlich", "Weiblich"],
         marital=["Ledig", "Verheiratet", "Geschieden", "Verwitwet"],
-        occupations=["Softwareentwickler", "Marketing Manager", "Arzt", "Lehrer", "Vertriebsmitarbeiter",
-                     "Business Analyst", "Rechtsanwalt", "Buchhalter", "Projektmanager", "Rentner"],
+        occupations=["Softwareentwickler", "Marketingleiter", "Arzt", "Lehrer", "Vertriebsmitarbeiter",
+                     "Wirtschaftsanalytiker", "Rechtsanwalt", "Buchhalter", "Projektleiter", "Rentner"],
         benefits={"Krankenversicherung": ["Vorsorgeuntersuchung", "Präventive Pflege", "Zahnversicherung"],
                   "Schwere Krankheiten": ["Krebstherapie", "Herzerkrankungen", "Schlaganfall-Behandlung"],
                   "Senioren Gesundheit": ["Hausbesuche", "Arzneimittelversorgung", "Langzeitpflege"]},
@@ -125,6 +127,12 @@ TEXT = {
                   "MediPlus Deutschland", "Gesund & Sicher AG", "BavariaHealth AG", "Deutsche Vorsorge",
                   "Krankenversicherung Plus", "Gesundheit Direct"]),
 }
+
+# German job titles for women (the list above holds the masculine form). The English list has no gender forms.
+FEMALE_OCCUPATIONS_DE = {"Softwareentwickler": "Softwareentwicklerin", "Marketingleiter": "Marketingleiterin", "Arzt": "Ärztin",
+                         "Lehrer": "Lehrerin", "Vertriebsmitarbeiter": "Vertriebsmitarbeiterin",
+                         "Wirtschaftsanalytiker": "Wirtschaftsanalytikerin", "Rechtsanwalt": "Rechtsanwältin",
+                         "Buchhalter": "Buchhalterin", "Projektleiter": "Projektleiterin", "Rentner": "Rentnerin"}
 
 
 class InsuranceDataGenerator:
@@ -161,11 +169,30 @@ class InsuranceDataGenerator:
             return f"+49-{self.rnd.randint(150, 180)}-{self.rnd.randint(1000000, 9999999)}"
         return f"({self.rnd.randint(200, 999)}) {self.rnd.randint(200, 999)}-{self.rnd.randint(1000, 9999)}"
 
+    def _occupation(self, male: bool, age: int = 40) -> str:
+        pool = self.t["occupations"]
+        if age < 60:                                   # nobody is retired at 25
+            pool = [o for o in pool if o not in ("Retired", "Rentner")]
+        job = self.rnd.choice(pool)
+        return job if male or self.config.locale != "de" else FEMALE_OCCUPATIONS_DE.get(job, job)
+
+    @staticmethod
+    def _adult_from(birth: date, age: int) -> date:
+        """A customer joins as an adult (18th birthday at the earliest); an anomaly age below 18 joins at birth."""
+        return min(date(birth.year + 18, birth.month, birth.day), date.today()) if age >= 18 else birth
+
+    def _street(self) -> str:
+        if self.config.locale == "de":                  # faker's de_DE house numbers go up to 9999; real ones rarely pass 150
+            return f"{self.faker.street_name()} {self.rnd.randint(1, 150)}"
+        return self.faker.street_address().replace("\n", ", ")
+
     def _email(self, first: str, last: str) -> tuple[Optional[str], Optional[str]]:
         q = self.config.quality_rules
         if self._pct(q.missing_emails):
             return None, "missingmail"
-        email = f"{ascii_slug(first)}.{ascii_slug(last)}@{self.faker.domain_name()}"
+        # German customers get German domains (faker's de_DE mixes .com/.net in); English ones keep faker's.
+        domain = (ascii_slug(self.faker.domain_word()) + ".de") if self.config.locale == "de" else self.faker.domain_name()
+        email = f"{ascii_slug(first)}.{ascii_slug(last)}@{domain}"
         if self._pct(q.malformed_emails):
             local, domain = email.split("@")
             return f"{local}@{domain.split('.')[0]}", "wrongmail"   # drop the top-level domain
@@ -175,9 +202,10 @@ class InsuranceDataGenerator:
     def generate_customer(self, cust_id: int) -> Customer:
         f, q, n = self.faker, self.config.quality_rules, self.config.age_ranges.normal
         issues: list[str] = []
-        gender = self.rnd.choice(["Male", "Female"])
-        first = f.first_name_male() if gender == "Male" else f.first_name_female()
-        last = f.last_name_male() if gender == "Male" else f.last_name_female()
+        gender = self.rnd.choice(self.t["genders"])          # "Male"/"Female" in English, "Männlich"/"Weiblich" in German
+        male = gender == self.t["genders"][0]
+        first = f.first_name_male() if male else f.first_name_female()
+        last = f.last_name_male() if male else f.last_name_female()
 
         email, email_issue = self._email(first, last)
         if email_issue:
@@ -192,22 +220,33 @@ class InsuranceDataGenerator:
             age = self._anomaly_age()
             issues.append("outofrangeage")
 
+        birth = self._birth_date_for_age(age)
         return Customer(
-            id=cust_id, first_name=first, last_name=last, gender=gender, birth_date=self._birth_date_for_age(age),
-            street_address=f.street_address().replace("\n", ", "), city=f.city(), phone_number=self._phone(),
-            email=email, marital_status=marital, occupation=self.rnd.choice(self.t["occupations"]),
-            date_joined=f.date_between(start_date="-5y"), annual_income=round(self.rnd.uniform(40000, 150000), 2),
+            id=cust_id, first_name=first, last_name=last, gender=gender, birth_date=birth,
+            street_address=self._street(), city=f.city(), phone_number=self._phone(),
+            email=email, marital_status=marital, occupation=self._occupation(male, age),
+            date_joined=f.date_between(start_date=max(self._adult_from(birth, age), self.today - timedelta(days=5 * 365)), end_date="today"), annual_income=round(self.rnd.uniform(40000, 150000), 2),
             health_status=self.rnd.choice(self.t["health"]), preferred_contact=self.rnd.choice(self.t["contact"]),
             bias=",".join(issues))
 
-    def generate_policy(self, contract_id: int, customer_id: int) -> Policy:
+    def generate_policy(self, contract_id: int, customer_id: int, joined: Optional[date] = None) -> Policy:
+        """`joined`: the customer's join date; a policy never starts before its customer joined."""
         ptype = self.rnd.choice(self.t["policy_types"])
-        start = self.faker.date_between(start_date="-5y", end_date="today")
+        low = max(joined, self.today - timedelta(days=5 * 365)) if joined else "-5y"
+        start = self.faker.date_between(start_date=low, end_date="today")
+        status = self.rnd.choice(self.t["statuses"])
+        end = start + timedelta(days=365 * 5)
+        if status == self.t["statuses"][2]:             # "Expired" must have ended already
+            days = (self.today - start).days
+            if days > 0:
+                end = start + timedelta(days=self.rnd.randint(1, days))
+            else:
+                status = self.t["statuses"][0]
         return Policy(
             contract_id=contract_id, customer_id=customer_id, type=ptype, start_date=start,
-            end_date=start + timedelta(days=365 * 5), premium=round(self.rnd.uniform(300, 700), 2),
+            end_date=end, premium=round(self.rnd.uniform(300, 700), 2),
             coverage_amount=round(self.rnd.uniform(50000, 500000), 2), deductible=round(self.rnd.uniform(1000, 2500), 2),
-            status=self.rnd.choice(self.t["statuses"]), claim_count=self.rnd.randint(0, 5),
+            status=status, claim_count=self.rnd.randint(0, 5),
             last_payment_date=self.faker.date_between(start_date=start, end_date="today"),
             insurer_name=self.rnd.choice(self.t["insurers"]), payment_frequency=self.rnd.choice(self.t["frequencies"]),
             special_benefits=self.rnd.choice(self.t["benefits"][ptype]))
@@ -219,7 +258,7 @@ class InsuranceDataGenerator:
         for i in range(total):
             cid = self.config.id_start + i
             customers.append(self.generate_customer(cid))
-            policies.append(self.generate_policy(cid, cid))
+            policies.append(self.generate_policy(cid, cid, customers[-1].date_joined))
             if callback and ((i + 1) % step == 0 or i + 1 == total):
                 callback((i + 1) / total * 100)
         return customers, policies

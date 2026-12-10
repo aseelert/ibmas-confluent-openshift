@@ -18,7 +18,9 @@ fi
 if want build; then
   step "2 Image: local buildx (linux/amd64) and push to Docker Hub (needs docker login; the OpenShift internal registry is disabled)"
   IMAGE=${IMAGE:-docker.io/aseelert/insurance-data-generator:CFK-ORA-PG}
-  docker buildx build --platform linux/amd64 --build-arg BASE_IMAGE="${BASE_IMAGE:-python:3.13-slim}" -t "$IMAGE" --push "$D"
+  RELEASE=${RELEASE:-$(git -C "$D" rev-parse --short HEAD 2>/dev/null || echo dev)$(git -C "$D" diff --quiet HEAD -- "$D" 2>/dev/null || echo -dirty)}
+  docker buildx build --platform linux/amd64 --build-arg BASE_IMAGE="${BASE_IMAGE:-python:3.13-slim}" \
+    --build-arg RELEASE="$RELEASE" --build-arg BUILT="$(date -u +%Y-%m-%dT%H:%MZ)" -t "$IMAGE" --push "$D"
 fi
 
 if want topics; then

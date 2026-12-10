@@ -7,6 +7,11 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --upgrade pip && pip install -r requirements.txt
 COPY app ./app
+# Shown in the first lines of the log and on GET /healthz. scripts/deploy.sh passes the git commit and the build time.
+ARG RELEASE=dev
+ARG BUILT=
+ENV APP_RELEASE=${RELEASE} APP_BUILT=${BUILT}
+LABEL org.opencontainers.image.title="Insurance Bublex" org.opencontainers.image.revision="${RELEASE}" org.opencontainers.image.created="${BUILT}"
 RUN mkdir -p /app/output && chgrp -R 0 /app && chmod -R g=u /app
 USER 1001
 EXPOSE 8087

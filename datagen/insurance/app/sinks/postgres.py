@@ -43,6 +43,16 @@ ALTER TABLE {schema}.policies REPLICA IDENTITY FULL;
 """
 
 
+# The columns the generator writes and the page reads. The connection check compares a database with this list, so a table that
+# an older version created is reported before the first INSERT fails on it.
+CUSTOMER_COLUMNS = ["cust_id", "first_name", "last_name", "gender", "date_of_birth", "street_address", "city", "phone_number",
+                    "email_address", "marital_status", "occupation", "date_joined", "annual_income", "health_status",
+                    "preferred_contact", "governance", "locale", "source_system", "created_at", "updated_at"]
+POLICY_COLUMNS = ["contract_id", "cust_id", "policy_type", "policy_start_date", "policy_end_date", "premium_amount", "coverage_amount",
+                  "deductible", "policy_status", "claim_count", "last_payment_date", "insurer_name", "payment_frequency",
+                  "special_benefits", "locale", "source_system", "created_at", "updated_at"]
+
+
 def conninfo(admin: bool = False, dbname: str | None = None, s=None) -> dict[str, Any]:
     """`s` is only passed by the connection probe and the provisioning (a candidate that is not saved yet)."""
     s = s or settings
@@ -138,8 +148,14 @@ class PostgresSink:
             return WriteResult(self.name, False, message=f"PostgreSQL write failed: {e}", errors=[str(e)])
 
     # ---- streaming helpers: updates (CDC update events), remediation, trimming ---------------------------------------
+    # n rows starting at a random point of the id range, continuing with the lowest ids when that point is near the end. Cheap on a
+    # big table (no ORDER BY random() over all rows) and still n rows, not "whatever is left behind the random point".
+    PICK = """SELECT {k} FROM ((SELECT {k}, 0 AS o FROM {t} WHERE {k} >= (SELECT (random() * max({k}))::bigint FROM {t}) ORDER BY {k} LIMIT %s)
+                               UNION ALL (SELECT {k}, 1 FROM {t} ORDER BY {k} LIMIT %s)) pick GROUP BY {k} ORDER BY min(o), {k} LIMIT %s"""
+
     def apply_updates(self, n: int) -> int:
-        """n updates spread over policies (status, claims, payment) and customers (contact data, governance repair)."""
+        """At most n updates: half of them on policies (status, claims, payment date), half on customers (malformed e-mails are
+        repaired first, which removes their governance hint; the rest get a new phone number in the format of their language)."""
         if n <= 0 or not self.enabled:
             return 0
         s = settings.POSTGRES_SCHEMA
@@ -148,29 +164,30 @@ class PostgresSink:
         with connect() as conn, conn.transaction():
             cur = conn.cursor()
             if pol_n:
-                cur.execute(sql.SQL("""UPDATE {p} SET
-                      policy_status = CASE policy_status WHEN 'Pending' THEN 'Active' WHEN 'Aktiv' THEN 'Aktiv'
-                                      WHEN 'Ausstehend' THEN 'Aktiv' ELSE policy_status END,
+                cur.execute(sql.SQL("""UPDATE {t} SET
+                      policy_status = CASE policy_status WHEN 'Pending' THEN 'Active' WHEN 'Ausstehend' THEN 'Aktiv' ELSE policy_status END,
                       claim_count = claim_count + (random() < 0.3)::int, last_payment_date = current_date, updated_at = now()
-                    WHERE contract_id IN (SELECT contract_id FROM {p}
-                      WHERE contract_id >= (SELECT (random() * max(contract_id))::bigint FROM {p}) ORDER BY contract_id LIMIT %s)""")
-                    .format(p=sql.Identifier(s, "policies")), (pol_n,))
+                    WHERE {k} IN (""" + self.PICK + ")").format(t=sql.Identifier(s, "policies"), k=sql.Identifier("contract_id")),
+                    (pol_n, pol_n, pol_n))
                 changed += cur.rowcount
             if cust_n:
-                # Remediate one malformed e-mail per round when there is one (the governance flag goes away), else touch contact data.
                 cur.execute(sql.SQL("""UPDATE {c} SET
                       email_address = regexp_replace(email_address, '@([^.]+)$', '@\\1.com'),
                       governance = coalesce(nullif(array_to_string(array_remove(string_to_array(governance, ','), 'wrongmail'), ','), ''), ''),
                       updated_at = now()
                     WHERE cust_id IN (SELECT cust_id FROM {c} WHERE governance LIKE '%%wrongmail%%' ORDER BY random() LIMIT %s)""")
                     .format(c=sql.Identifier(s, "customers")), (max(1, cust_n // 2),))
-                changed += cur.rowcount
-                cur.execute(sql.SQL("""UPDATE {c} SET phone_number = '+1-' || (200 + (random()*799)::int)::text || '-' || (1000 + (random()*8999)::int)::text,
-                      updated_at = now()
-                    WHERE cust_id IN (SELECT cust_id FROM {c}
-                      WHERE cust_id >= (SELECT (random() * max(cust_id))::bigint FROM {c}) ORDER BY cust_id LIMIT %s)""")
-                    .format(c=sql.Identifier(s, "customers")), (cust_n,))
-                changed += cur.rowcount
+                repaired = cur.rowcount
+                changed += repaired
+                rest = cust_n - repaired                 # the repairs count towards n: asking for 3 updates makes 3, not 4
+                if rest > 0:
+                    cur.execute(sql.SQL("""UPDATE {t} SET phone_number = CASE locale
+                            WHEN 'de' THEN '+49-' || (150 + floor(random()*31)::int) || '-' || (1000000 + floor(random()*9000000)::int)
+                            ELSE '(' || (200 + floor(random()*800)::int) || ') ' || (200 + floor(random()*800)::int) || '-' || (1000 + floor(random()*9000)::int) END,
+                          updated_at = now()
+                        WHERE {k} IN (""" + self.PICK + ")").format(t=sql.Identifier(s, "customers"), k=sql.Identifier("cust_id")),
+                        (rest, rest, rest))
+                    changed += cur.rowcount
         return changed
 
     def trim(self, max_customers: int) -> int:

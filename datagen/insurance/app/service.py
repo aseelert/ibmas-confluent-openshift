@@ -5,6 +5,7 @@ The original kept jobs in a dict and named them job_<len+1>: with 2 replicas the
 job, and after a cleanup a new job could reuse the id of a running one.
 """
 import csv
+import dataclasses
 import json
 import random
 import shutil
@@ -21,6 +22,7 @@ from .generator import AgeRange, AgeRanges, GeneratorConfig, InsuranceDataGenera
 from .records import (CSV_HEADERS, CUSTOMER_FIELDS, POLICY_FIELDS, csv_row, customer_record, policy_record, read_jsonl,
                       write_jsonl)
 from .sinks.base import WriteResult
+from .redact import scrub
 from .sinks.kafka import KafkaSink
 from .sinks.oracle import OracleSink
 from .sinks.postgres import PostgresSink
@@ -30,7 +32,7 @@ log = structlog.get_logger()
 
 def get_sink(name: str, **kw):
     if name == "kafka":
-        return KafkaSink(kw.get("message_format"))
+        return KafkaSink(kw.get("message_format"), force=bool(kw.get("force")))
     if name == "oracle":
         return OracleSink()
     if name == "postgres":
@@ -90,7 +92,7 @@ def list_jobs(limit: int = 20) -> list[dict[str, Any]]:
             meta = read_meta(d.name)
             if meta:
                 out.append({k: meta.get(k) for k in ("job_id", "created_at", "status", "locale", "record_count", "customers",
-                                                     "policies", "governance", "error", "sent")})
+                                                     "policies", "governance", "flagged", "error", "sent")})
     out.sort(key=lambda m: m.get("created_at") or 0, reverse=True)
     return out[:limit]
 
@@ -138,10 +140,12 @@ def sample_records(locale: str = "en_US", ages: Optional[dict] = None) -> dict[s
             "kafka": {"customer_key": str(first_c["CustID"]), "customer_value": first_c,
                       "policy_key": str(first_p["ContractID"]), "policy_value": first_p,
                       "customer_topic": settings.KAFKA_CUSTOMER_TOPIC, "policy_topic": settings.KAFKA_POLICY_TOPIC,
-                      "format": settings.KAFKA_MESSAGE_FORMAT}}
+                      "format": settings.kafka_message_format}}
 
 
 def run_generation(job_id: str, config: GeneratorConfig) -> None:
+    t0 = time.time()
+    log.info("generation_started", job_id=job_id, records=config.record_count, locale=config.locale)
     try:
         write_meta(job_id, status="running", locale=config.locale, record_count=config.record_count)
         last = [0.0]
@@ -165,10 +169,13 @@ def run_generation(job_id: str, config: GeneratorConfig) -> None:
         for r in c_recs:
             for tag in filter(None, (r["Governance"] or "").split(",")):
                 gov[tag] = gov.get(tag, 0) + 1
+        flagged = sum(1 for r in c_recs if r["Governance"])       # customers with at least one planted defect, for the summary
         write_meta(job_id, status="completed", progress=100.0, customers=len(c_recs), policies=len(p_recs), governance=gov,
-                   download_url=f"/download/{job_id}")
+                   flagged=flagged, download_url=f"/download/{job_id}")
+        log.info("generation_finished", job_id=job_id, customers=len(c_recs), policies=len(p_recs),
+                 defects=sum(gov.values()), ms=int((time.time() - t0) * 1000))
     except Exception as e:
-        log.error("generation_failed", job_id=job_id, error=str(e))
+        log.exception("generation_failed", job_id=job_id, error=str(e))
         write_meta(job_id, status="failed", error=str(e))
 
 
@@ -192,19 +199,44 @@ def make_zip(job_id: str) -> Path:
     return z
 
 
-def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None) -> WriteResult:
+def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, force: bool = False) -> WriteResult:
     customers, policies, locale = load_job_records(job_id)
-    sink = get_sink(sink_name, message_format=message_format)
+    sink = get_sink(sink_name, message_format=message_format, force=force)
     if not sink.enabled:
+        log.warning("send_refused", job_id=job_id, sink=sink_name, reason="not enabled")
         return WriteResult(sink_name, False, message=f"{sink_name} is not enabled in this deployment")
+    t0 = time.time()
+    log.debug("send_started", job_id=job_id, sink=sink_name, customers=len(customers), format=message_format)
     ok, msg = sink.test_connection()
     if not ok:
+        log.error("send_failed", job_id=job_id, sink=sink_name, stage="connect", error=msg)
         return WriteResult(sink_name, False, message=msg)
+    if sink_name == "kafka" and hasattr(sink, "registry_compatible"):
+        from .sinks.kafka import CUSTOMER_SCHEMA as _CS
+        okc, why = sink.registry_compatible(settings.KAFKA_CUSTOMER_TOPIC, _CS)
+        if not okc:
+            log.error("send_failed", job_id=job_id, sink=sink_name, stage="compatibility", error=why)
+            return WriteResult(sink_name, False, message=why, errors=[why])
     res = sink.write(customers, policies, locale)
+    if sink_name == "kafka" and res.ok and hasattr(sink, "verify_sent"):
+        from .sinks.kafka import CUSTOMER_SCHEMA as _CS, POLICY_SCHEMA as _PS
+        try:
+            vc = sink.verify_sent(settings.KAFKA_CUSTOMER_TOPIC, "customers", customers[-5:], "CustID", _CS["fields"])
+            vp = sink.verify_sent(settings.KAFKA_POLICY_TOPIC, "policies", policies[-5:], "ContractID", _PS["fields"])
+        except Exception as e:                       # the check is an extra: a send that worked stays a success
+            vc = vp = {"ok": False, "problems": [str(e)[:200]], "summary": f"read-back not possible: {str(e)[:120]}"}
+        res.verify = {"customers": vc, "policies": vp, "ok": bool(vc.get("ok") and vp.get("ok"))}
+        res.message += " | check: " + ("topic content verified" if res.verify["ok"] else "; ".join(
+            x for x in (vc.get("summary"), vp.get("summary")) if x and not (vc.get("ok") and x == vc.get("summary"))))
+        if not res.verify["ok"]:
+            res.errors = list(res.errors) + [p for v in (vc, vp) for p in v.get("problems", [])][:4]
+    (log.info if res.ok else log.error)("send_finished" if res.ok else "send_failed", job_id=job_id, sink=sink_name,
+                                        customers=res.customers, policies=res.policies, ms=int((time.time() - t0) * 1000),
+                                        message=res.message, errors=len(res.errors), first_error=(res.errors[0] if res.errors else None))
     try:                                               # remember where a dataset went, for the history page
         sent = list((read_meta(job_id) or {}).get("sent") or [])
         sent.append({"sink": sink_name, "ok": res.ok, "at": time.time(), "customers": res.customers,
-                     "format": message_format if sink_name == "kafka" else None})
+                     "format": (message_format or settings.kafka_message_format).lower() if sink_name == "kafka" else None})
         write_meta(job_id, sent=sent[-20:])
     except Exception as e:                             # the history is a convenience, a send never fails because of it
         log.warning("send_history_failed", job_id=job_id, error=str(e))
@@ -212,16 +244,55 @@ def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None) 
 
 
 # ---- streaming round (CronJob / "run now" in the UI) -----------------------------------------------------------------
+AVRO_WORDS = {"int": "a whole number", "double": "a number", "string": "text"}
+
+
+def shape_test(record: dict[str, Any]) -> dict[str, Any]:
+    """What the Avro schema of the customer topic does with a record of the wrong shape. A real row of the round is damaged in two
+    ways (a required field is removed, a number is replaced by text) and checked against the schema the producer registers.
+    Nothing is sent anywhere. A planted defect such as a missing e-mail address is a different thing: the schema allows null there,
+    so such a row passes and is found later by the governance rules."""
+    from fastavro import parse_schema
+    from fastavro.validation import validate
+    from .sinks.kafka import CUSTOMER_SCHEMA
+    broken = {k: v for k, v in record.items() if k != "LastName"}
+    broken["AnnualIncome"] = "about 50k"
+    problems = []
+    for f in CUSTOMER_SCHEMA["fields"]:
+        name, typ = f["name"], f["type"]
+        if name not in broken:
+            if "default" not in f:
+                problems.append({"field": name, "text": f"{name} is missing, the schema requires {AVRO_WORDS.get(typ, typ)}"})
+        elif typ == "double" and not isinstance(broken[name], (int, float)):
+            problems.append({"field": name, "text": f"{name} must be {AVRO_WORDS[typ]}, got the text {broken[name]!r}"})
+    try:
+        rejected = not validate(broken, parse_schema(CUSTOMER_SCHEMA), raise_errors=False)
+    except Exception:
+        rejected = True
+    return {"record": broken, "rejected": rejected, "problems": problems, "schema": f"{CUSTOMER_SCHEMA['namespace']}.{CUSTOMER_SCHEMA['name']}",
+            "format": settings.kafka_message_format.lower(), "registry": bool(settings.KAFKA_SCHEMA_REGISTRY_URL)}
+
+
+def stream_defaults() -> dict[str, Any]:
+    """Language and defect shares of the environment (STREAM_*): what the CronJob uses and what the Generate page starts with."""
+    return {"locale": settings.STREAM_LOCALE,
+            "quality_rules": dict(missing_emails=settings.STREAM_MISSING_EMAILS, malformed_emails=settings.STREAM_MALFORMED_EMAILS,
+                                  missing_marital_status=settings.STREAM_MISSING_MARITAL, out_of_range_ages=settings.STREAM_OUT_OF_RANGE_AGES)}
+
+
 def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, customers: Optional[int] = None,
-                 updates: Optional[int] = None) -> dict[str, Any]:
+                 updates: Optional[int] = None, sample: int = 0, with_shape_test: bool = False,
+                 locale: Optional[str] = None, rules: Optional[dict] = None, ages: Optional[dict] = None) -> dict[str, Any]:
     """One round: N new customers with one policy each into every sink, plus M updates in PostgreSQL (CDC update events).
-    Several pods may run this at once: PostgreSQL ids come from sequences, Kafka/Oracle assign their own."""
+    Several pods may run this at once: PostgreSQL ids come from sequences, Kafka/Oracle assign their own.
+
+    `locale`, `rules` and `ages` are the data settings of the Generate page. The page sends them with a round it starts, so a round
+    plants what the page shows. Without them (the CronJob) the STREAM_* values of the environment apply."""
     t0 = time.time()
     sinks = settings.stream_sink_list if sinks is None else sinks
     n, m = customers if customers is not None else settings.STREAM_CUSTOMERS, updates if updates is not None else settings.STREAM_UPDATES
-    cfg = build_config(settings.STREAM_LOCALE, n, dict(
-        missing_emails=settings.STREAM_MISSING_EMAILS, malformed_emails=settings.STREAM_MALFORMED_EMAILS,
-        missing_marital_status=settings.STREAM_MISSING_MARITAL, out_of_range_ages=settings.STREAM_OUT_OF_RANGE_AGES))
+    base = stream_defaults()
+    cfg = build_config(locale or base["locale"], n, {**base["quality_rules"], **(rules or {})}, ages)
     # PostgreSQL and Oracle assign their own ids, Kafka uses the CustID of the record as it is. A random base keeps ids unique
     # across rounds and pods (Avro int is 32 bit), otherwise every round would overwrite customers 1..N in a compacted/upsert view.
     cfg.id_start = random.randint(1_000_000, 2_000_000_000 - n - 1)
@@ -233,12 +304,19 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
         if not sink.enabled:
             results.append(WriteResult(name, False, message="not enabled").as_dict())
             continue
-        res = sink.write(c_recs, p_recs, cfg.locale)
-        results.append(res.as_dict())
+        if n:                                           # a round of updates only writes no new rows: that is not a failure
+            try:                                        # one failing target must not stop the others, and must show with its reason
+                r = sink.write(c_recs, p_recs, cfg.locale)
+            except Exception as e:
+                r = WriteResult(name, False, message=f"{name} write failed: {scrub(e)[:300]}", errors=[scrub(e)[:300]])
+                log.error("stream_sink_failed", sink=name, error=type(e).__name__, message=scrub(e)[:200])
+            results.append(r.as_dict())
     pg = PostgresSink()
     if "postgres" in sinks and pg.enabled and m:
         try:
             updated = pg.apply_updates(m)
+            if not n and not updated:
+                results.append(WriteResult("postgres-updates", False, message="no rows to update yet").as_dict())
         except Exception as e:
             results.append(WriteResult("postgres-updates", False, message=str(e)).as_dict())
     trimmed = 0
@@ -247,13 +325,26 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
             trimmed = pg.trim(settings.STREAM_MAX_CUSTOMERS)
         except Exception as e:
             log.warning("trim_failed", error=str(e))
-    ok = bool(results) and all(r["ok"] for r in results)
+    ok = all(r["ok"] for r in results) and (bool(results) or updated > 0)
     ms = int((time.time() - t0) * 1000)
     if pg.enabled:
         err = "; ".join(r["message"] for r in results if not r["ok"]) or None
         pg.log_run(trigger, ",".join(sinks), n, n, updated, ok, ms, err)
-    return {"ok": ok, "trigger": trigger, "customers": n, "policies": n, "updates": updated, "deleted": trimmed, "duration_ms": ms, "results": results,
-            "pod": settings.POD_NAME}
+    out = {"ok": ok, "trigger": trigger, "customers": n, "policies": n, "updates": updated, "deleted": trimmed, "duration_ms": ms, "results": results,
+           "pod": settings.POD_NAME,
+           # what the rows of this round were made with, so the answer says whose settings applied
+           "settings": {"locale": cfg.locale, "quality_rules": dataclasses.asdict(cfg.quality_rules),
+                        "age_normal": {"min": cfg.age_ranges.normal.min, "max": cfg.age_ranges.normal.max},
+                        "source": "request" if (locale or rules or ages) else "environment"}}
+    if trigger != "cron":                              # the loop of the CronJob logs its rounds itself
+        (log.info if ok else log.error)("stream_round", trigger=trigger, ok=ok, sinks=",".join(sinks), customers=n, updates=updated,
+                                        removed=trimmed, ms=ms, error=None if ok else "; ".join(r["message"] for r in results if not r["ok"])[:400])
+    if sample:                                         # the page draws these rows; the CronJob does not ask for them
+        out["sample"] = [{"customer": c, "policy": p} for c, p in zip(c_recs[:sample], p_recs[:sample])]
+        out["sample_of"] = n
+    if with_shape_test and c_recs:
+        out["shape_test"] = shape_test(c_recs[0])
+    return out
 
 
 def stream_loop(interval: int, duration: int, trigger: str = "cron") -> dict[str, Any]:
@@ -264,7 +355,9 @@ def stream_loop(interval: int, duration: int, trigger: str = "cron") -> dict[str
         last = stream_round(trigger)
         rounds += 1
         failed += 0 if last["ok"] else 1
-        log.info("stream_round", n=rounds, ok=last["ok"], ms=last["duration_ms"], updates=last["updates"])
+        (log.info if last["ok"] else log.error)("stream_round", trigger=trigger, n=rounds, ok=last["ok"], ms=last["duration_ms"],
+                                                customers=last["customers"], updates=last["updates"],
+                                                error=None if last["ok"] else "; ".join(r["message"] for r in last["results"] if not r["ok"])[:400])
         nxt = tick + interval
         if nxt - start >= duration or duration <= 0:
             break

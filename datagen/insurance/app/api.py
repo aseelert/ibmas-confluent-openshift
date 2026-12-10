@@ -1,29 +1,43 @@
 import asyncio
+import os
+import platform
+import time
+import uuid
+from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Optional
 
 import structlog
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
+from starlette.concurrency import run_in_threadpool
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from structlog.contextvars import bind_contextvars, clear_contextvars
 
-from . import connections, pg_admin, probe, service, validation
+from . import connections, logs, pg_admin, probe, schemas, service, validation
 from .config import settings
-from .sinks.postgres import PostgresSink, connect as pg_connect
+from .features import cron as f_cron, history as f_history, pipeline as f_pipeline, schema_tools as f_schema_tools
+from .sinks.postgres import CUSTOMER_COLUMNS as CUSTOMER_COLS, POLICY_COLUMNS as POLICY_COLS, PostgresSink, connect as pg_connect
 
+logs.setup()
 log = structlog.get_logger()
 BASE = Path(__file__).parent
-app = FastAPI(title="Insurance Data Generator API", version="2.0.0",
+app = FastAPI(title="Insurance Bublex API", version="2.0.0",
               description="Generates insurance customers and policies with controlled quality issues for PostgreSQL, Kafka and Oracle, "
                           "and validates the pipeline PostgreSQL -> Debezium -> Kafka -> Flink SQL.",
               docs_url="/swagger", redoc_url=None)
 templates = Jinja2Templates(directory=str(BASE / "templates"))
 # A new image must not be served with the script and stylesheet a browser cached from the old one: the URL carries their change time.
-templates.env.globals["asset_v"] = int(max((BASE / "static" / f).stat().st_mtime for f in ("app.js", "app.css")))
+templates.env.globals["asset_v"] = int(max(f.stat().st_mtime for f in (BASE / "static").iterdir() if f.is_file()))
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+for _feature in (f_schema_tools, f_pipeline, f_history, f_cron):
+    app.include_router(_feature.router)
 
 
 @app.middleware("http")
@@ -35,9 +49,146 @@ async def use_current_connections(request: Request, call_next):
     return await call_next(request)
 
 
+QUIET_PATHS = ("/static", "/healthz", "/readyz", "/api/logs", "/favicon")
+
+
+@app.middleware("http")
+async def request_log(request: Request, call_next):
+    """One line per request, with an id that every other line of that request carries and that the answer returns
+    (header X-Request-ID). An error the code did not expect is logged with its traceback and answered with that id."""
+    rid = (request.headers.get("x-request-id") or uuid.uuid4().hex[:8])[:32]
+    clear_contextvars()
+    bind_contextvars(rid=rid)
+    path, t0 = request.url.path, time.perf_counter()
+    try:
+        response = await call_next(request)
+    except Exception as e:
+        log.exception("request_crashed", method=request.method, path=path, ms=round((time.perf_counter() - t0) * 1000),
+                      error=f"{type(e).__name__}: {e}"[:300])
+        return JSONResponse({"detail": f"Internal error ({type(e).__name__}). The log has the details under request {rid}.",
+                             "request_id": rid}, status_code=500, headers={"X-Request-ID": rid})
+    ms = round((time.perf_counter() - t0) * 1000)
+    quiet = path.startswith(QUIET_PATHS)
+    # A request that worked is not news: the action behind it has its own line (generation, send, round, validation, saved
+    # settings). At INFO the console therefore shows refusals and errors only; LOG_LEVEL=DEBUG shows every request.
+    say = log.error if response.status_code >= 500 else log.warning if response.status_code >= 400 and not quiet else log.debug
+    say("request", method=request.method, path=path, status=response.status_code, ms=ms,
+        **({"detail": request.state.refusal} if hasattr(request.state, "refusal") else {}))
+    response.headers["X-Request-ID"] = rid
+    return response
+
+
+@app.exception_handler(StarletteHTTPException)
+async def log_http_error(request: Request, exc: StarletteHTTPException):
+    # The reason for a refusal belongs in the log, not only in the browser of whoever got it.
+    request.state.refusal = str(exc.detail)[:500]          # picked up by the request line
+    return await http_exception_handler(request, exc)
+
+
+@app.exception_handler(RequestValidationError)
+async def log_invalid_request(request: Request, exc: RequestValidationError):
+    request.state.refusal = "; ".join(f"{'.'.join(str(x) for x in e.get('loc', ())[1:])}: {e.get('msg')}" for e in exc.errors())[:500]
+    return await request_validation_exception_handler(request, exc)
+
+
+STARTED_AT = time.time()
+STATE_WATCH_SECONDS = max(0, int(os.environ.get("STATE_WATCH_SECONDS", "300") or 0))     # 0: check the services only when asked
+
+
+def release() -> str:
+    """Which build this is. APP_RELEASE is set when the image is built (scripts/deploy.sh). Without it the time of the newest
+    application file says how old the code is."""
+    given = os.environ.get("APP_RELEASE", "").strip()
+    if given and given != "dev":
+        return given + (f", built {os.environ['APP_BUILT']}" if os.environ.get("APP_BUILT") else "")
+    newest = max(f.stat().st_mtime for f in BASE.rglob("*") if f.is_file() and "__pycache__" not in f.parts)
+    return "not set, code of " + datetime.fromtimestamp(newest, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def _startup_block(listen: Optional[str]) -> None:
+    connections.apply()                                   # settings saved on the page count, as for every request
+    s = settings
+    public = os.environ.get("PUBLIC_URL", "").strip().rstrip("/")
+    local = (listen or "").replace("://0.0.0.0:", "://localhost:")
+    namespace = ""
+    try:
+        namespace = Path("/var/run/secrets/kubernetes.io/serviceaccount/namespace").read_text().strip()
+    except OSError:
+        pass
+    on_off = lambda on, text: text if on else "off"
+    writes = [("PostgreSQL", on_off(s.POSTGRES_ENABLED, f"{s.POSTGRES_HOST}:{s.POSTGRES_PORT}/{s.POSTGRES_DB}, schema {s.POSTGRES_SCHEMA}")),
+              ("Kafka", on_off(s.KAFKA_ENABLED, f"{s.KAFKA_BOOTSTRAP_SERVERS}, messages as {s.kafka_message_format}")),
+              ("Oracle", on_off(s.ORACLE_ENABLED, "on"))]
+    rows = [("Release", f"{app.version} ({release()})"),
+            ("Open", public or local or "address not known (set PUBLIC_URL)"),
+            ("Listens on", listen if (public or (listen and listen != local)) else ""),
+            ("API", f"{public or local}/api-docs  and  {public or local}/swagger" if (public or local) else ""),
+            ("Runs as", f"pod {s.POD_NAME}" + (f" in namespace {namespace}" if namespace else "") + f", Python {platform.python_version()}, pid {os.getpid()}"),
+            ("Started", datetime.fromtimestamp(STARTED_AT, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")),
+            *[(name, text) for name, text in writes],
+            ("Schema Registry", s.KAFKA_SCHEMA_REGISTRY_URL or "not set"),
+            ("Kafka Connect", s.CONNECT_URL or "not set"),
+            ("Flink (CMF)", s.CMF_URL or "not set"),
+            ("Files", str(s.OUTPUT_DIR.resolve())),
+            ("Settings", "can be changed on the page" if s.ALLOW_UI_CONNECTIONS else "from the environment only"),
+            ("Logging", f"level {logs.level()}, LOG_LEVEL=DEBUG adds every request, LOG_FORMAT=json for a log collector"),
+            ("Next", "the state of every service follows, then every change of it" + (f" (checked every {STATE_WATCH_SECONDS} s)" if STATE_WATCH_SECONDS else ""))]
+    logs.banner("Insurance Bublex, the insurance data generator", rows, "started", pod=s.POD_NAME, version=app.version, release=release(),
+                url=public or local or None, listen=listen, log_level=logs.level(), kafka_format=s.kafka_message_format,
+                sinks=",".join(n for n, on in (("postgres", s.POSTGRES_ENABLED), ("kafka", s.KAFKA_ENABLED), ("oracle", s.ORACLE_ENABLED)) if on) or "none",
+                ui_connections=s.ALLOW_UI_CONNECTIONS)
+
+
+def _check_services(reason: str) -> None:
+    """One connection check of every service. probe.run logs each state the first time and every change after that."""
+    try:
+        t0 = time.time()
+        connections.apply()                               # the targets as they were saved last, not only the environment
+        r = probe.run()
+        if reason == "start":
+            log.info("services_checked", **{k: v for k, v in r["counts"].items() if v}, ms=int((time.time() - t0) * 1000))
+    except Exception as e:                                # a check that breaks must not take the application down
+        log.warning("services_check_failed", error=f"{type(e).__name__}: {e}"[:300])
+
+
+@app.on_event("startup")
+async def say_hello():
+    loop, said = asyncio.get_running_loop(), {"done": False}
+
+    def begin(listen: Optional[str]) -> None:
+        if said["done"]:
+            return
+        said["done"] = True
+        _startup_block(listen)
+        loop.create_task(_watch_services())
+
+    # The web server knows the address only after this function returned; its own line about it is caught and replaced.
+    logs.quiet_server(on_listen=lambda url: loop.call_soon_threadsafe(begin, url))
+    loop.call_later(3.0, begin, None)                     # another server, or no such line: start without the address
+
+
+async def _watch_services():
+    await run_in_threadpool(_check_services, "start")
+    while STATE_WATCH_SECONDS:
+        await asyncio.sleep(STATE_WATCH_SECONDS)
+        await run_in_threadpool(_check_services, "watch")
+
+
+@app.on_event("shutdown")
+async def say_goodbye():
+    log.info("stopped", pod=settings.POD_NAME, uptime_s=int(time.time() - STARTED_AT))
+
+
 class AgeRangeModel(BaseModel):
     min: int = Field(ge=0, le=120)
     max: int = Field(ge=0, le=120)
+
+    @model_validator(mode="after")
+    def _ordered(self):
+        # Without this the job starts and dies in random.randint with "empty range for randrange()".
+        if self.min > self.max:
+            raise ValueError(f"the lowest age ({self.min}) must not be above the highest ({self.max})")
+        return self
 
 
 class QualityRulesModel(BaseModel):
@@ -68,11 +219,17 @@ class GenerationStatus(BaseModel):
     customers: Optional[int] = None
     policies: Optional[int] = None
     governance: Optional[dict[str, int]] = None
+    flagged: Optional[int] = None            # customers with at least one planted defect
     error: Optional[str] = None
+    locale: Optional[str] = None             # the language the job was generated in (the page must not guess it)
+    record_count: Optional[int] = None
+    created_at: Optional[float] = None
+    sent: Optional[list[dict]] = None
 
 
 class SendRequest(BaseModel):
     message_format: Optional[str] = Field(default=None, pattern="^(json|avro|JSON|AVRO)$")
+    force: bool = False                 # send even when the topic already holds the other format
 
 
 class ConnectionValues(BaseModel):
@@ -100,6 +257,12 @@ class StreamRequest(BaseModel):
     sinks: Optional[list[Literal["postgres", "kafka", "oracle"]]] = Field(default=None, min_length=1)
     customers: Optional[int] = Field(default=None, ge=0, le=5000)
     updates: Optional[int] = Field(default=None, ge=0, le=5000)
+    sample: int = Field(default=0, ge=0, le=40)        # return the first rows of the round (the page draws them)
+    shape_test: bool = False                           # also check one damaged row against the Avro schema; nothing is sent
+    # The data settings of the Generate page. Left out, the STREAM_* values of the environment apply (as for the CronJob).
+    locale: Optional[str] = Field(default=None, pattern="^(en_US|de)$")
+    quality_rules: Optional[QualityRulesModel] = None
+    age_ranges: Optional[AgeRangesModel] = None
 
 
 def status_of(job_id: str) -> dict:
@@ -121,14 +284,15 @@ def completed(job_id: str) -> dict:
 async def root(request: Request):
     stream = {"interval": settings.STREAM_INTERVAL_SECONDS, "duration": settings.STREAM_DURATION_SECONDS,
               "customers": settings.STREAM_CUSTOMERS, "updates": settings.STREAM_UPDATES, "sinks": settings.stream_sink_list,
-              "max_customers": settings.STREAM_MAX_CUSTOMERS, "canary_topic": settings.KAFKA_CANARY_TOPIC}
-    return templates.TemplateResponse(request, "index.html", {"kafka_default_format": settings.KAFKA_MESSAGE_FORMAT, "stream": stream,
+              "max_customers": settings.STREAM_MAX_CUSTOMERS, "canary_topic": settings.KAFKA_CANARY_TOPIC,
+              **service.stream_defaults()}
+    return templates.TemplateResponse(request, "index.html", {"kafka_default_format": settings.kafka_message_format, "stream": stream,
                                                               "pod": settings.POD_NAME, "standalone": False})
 
 
 @app.get("/healthz")
 async def healthz():
-    return {"status": "ok", "pod": settings.POD_NAME}
+    return {"status": "ok", "pod": settings.POD_NAME, "version": app.version, "release": release(), "uptime_s": int(time.time() - STARTED_AT)}
 
 
 @app.get("/readyz")
@@ -144,9 +308,8 @@ async def readyz():
 
 @app.get("/api/targets")
 async def targets():
-    loop = asyncio.get_running_loop()
-    return {"pod": settings.POD_NAME, "targets": await loop.run_in_executor(None, service.sink_status),
-            "kafka_default_format": settings.KAFKA_MESSAGE_FORMAT, "stream_sinks": settings.stream_sink_list}
+    return {"pod": settings.POD_NAME, "targets": await run_in_threadpool(service.sink_status),
+            "kafka_default_format": settings.kafka_message_format, "stream_sinks": settings.stream_sink_list}
 
 
 # ---- connections: environment defaults, UI overrides, staged check ------------------------------------------------------------
@@ -189,8 +352,7 @@ async def get_probe(service: Optional[str] = None):
     names = [n.strip() for n in service.split(",")] if service else None
     if names and set(names) - probe.PROBES.keys():
         raise HTTPException(422, f"Unknown service. Choose from {', '.join(probe.PROBES)}.")
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: probe.run(services=names))
+    return await run_in_threadpool(lambda: probe.run(services=names))
 
 
 @app.post("/api/probe")
@@ -202,8 +364,7 @@ async def post_probe(body: ProbeRequest):
         cfg = connections.candidate(body.values)
     except connections.ConnectionError_ as e:
         raise HTTPException(422, str(e)) from None
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: probe.run(cfg, body.services, body.force))
+    return await run_in_threadpool(lambda: probe.run(cfg, body.services, body.force))
 
 
 @app.post("/api/postgres/provision")
@@ -211,8 +372,7 @@ async def postgres_provision(body: ProvisionRequest = ProvisionRequest()):
     """Create what is missing in PostgreSQL: database, schema, tables, grants, publication. Existing roles keep their password.
     Without administrator credentials the configured user is used."""
     _editable()
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: pg_admin.provision(settings, body.admin_user or None, body.admin_password))
+    return await run_in_threadpool(lambda: pg_admin.provision(settings, body.admin_user or None, body.admin_password))
 
 
 @app.post("/api/sample")
@@ -242,7 +402,7 @@ async def preview(job_id: str, limit: int = 10):
     d = service.job_dir(job_id)
     from .records import read_jsonl
     limit = max(1, min(limit, 100))
-    return {"customers": read_jsonl(d / "customers.jsonl")[:limit], "policies": read_jsonl(d / "policies.jsonl")[:limit],
+    return {"customers": read_jsonl(d / "customers.jsonl", limit), "policies": read_jsonl(d / "policies.jsonl", limit),
             "locale": status_of(job_id).get("locale", "en_US")}
 
 
@@ -271,13 +431,12 @@ async def download_all(job_id: str):
 
 
 # ---- sinks ----------------------------------------------------------------------------------------------------------------------
-async def _send(job_id: str, sink: str, fmt: Optional[str] = None):
+async def _send(job_id: str, sink: str, fmt: Optional[str] = None, force: bool = False):
     completed(job_id)
-    loop = asyncio.get_running_loop()
-    res = await loop.run_in_executor(None, lambda: service.send_job(job_id, sink, fmt))
+    res = await run_in_threadpool(lambda: service.send_job(job_id, sink, fmt, force))
     body = res.as_dict()
     body.update(success=res.ok, customers_sent=res.customers, policies_sent=res.policies,
-                message_format=(fmt or settings.KAFKA_MESSAGE_FORMAT).lower() if sink == "kafka" else None)
+                message_format=(fmt or settings.kafka_message_format).lower() if sink == "kafka" else None)
     return body
 
 
@@ -285,12 +444,12 @@ async def _send(job_id: str, sink: str, fmt: Optional[str] = None):
 async def send(sink: str, job_id: str, payload: Optional[SendRequest] = None):
     if sink not in ("postgres", "kafka", "oracle"):
         raise HTTPException(404, "unknown sink")
-    return await _send(job_id, sink, payload.message_format.lower() if payload and payload.message_format else None)
+    return await _send(job_id, sink, payload.message_format.lower() if payload and payload.message_format else None, bool(payload and payload.force))
 
 
 @app.post("/send-to-kafka/{job_id}")
 async def send_to_kafka(job_id: str, payload: Optional[SendRequest] = None):
-    return await _send(job_id, "kafka", payload.message_format.lower() if payload and payload.message_format else None)
+    return await _send(job_id, "kafka", payload.message_format.lower() if payload and payload.message_format else None, bool(payload and payload.force))
 
 
 @app.post("/send-to-oracle/{job_id}")
@@ -307,16 +466,23 @@ async def send_to_postgres(job_id: str):
 @app.post("/api/stream/run")
 async def stream_run(req: StreamRequest = StreamRequest()):
     """One streaming round, the same code the CronJob runs (`python -m app.cli stream`)."""
-    loop = asyncio.get_running_loop()
-    return await loop.run_in_executor(None, lambda: service.stream_round("ui", req.sinks, req.customers, req.updates))
+    n = settings.STREAM_CUSTOMERS if req.customers is None else req.customers
+    m = settings.STREAM_UPDATES if req.updates is None else req.updates
+    sinks = settings.stream_sink_list if req.sinks is None else req.sinks
+    if n == 0 and m == 0:
+        raise HTTPException(422, "Nothing to do: set new customers or updates above 0.")
+    if n == 0 and "postgres" not in sinks:
+        raise HTTPException(422, "Updates are only made in PostgreSQL. Select PostgreSQL as a target or set new customers above 0.")
+    rules = req.quality_rules.model_dump(exclude_unset=True) if req.quality_rules else None
+    ages = req.age_ranges.model_dump(exclude_unset=True) if req.age_ranges else None
+    return await run_in_threadpool(lambda: service.stream_round("ui", sinks, n, m, req.sample, req.shape_test, req.locale, rules, ages))
 
 
 @app.get("/api/validate")
 async def validate(canary: bool = True, scope: Optional[str] = None):
-    loop = asyncio.get_running_loop()
     sc = {name.strip() for name in scope.split(",")} if scope is not None else None
     try:
-        return await loop.run_in_executor(None, lambda: validation.run_all(canary, sc))
+        return await run_in_threadpool(lambda: validation.run_all(canary, sc))
     except ValueError as error:
         raise HTTPException(422, str(error)) from error
 
@@ -333,12 +499,11 @@ async def runs(limit: int = 20):
     if not pg.enabled:
         return {"runs": [], "stats": None}
     s = settings.POSTGRES_SCHEMA
-    loop = asyncio.get_running_loop()
 
     def q():
         with pg_connect() as conn:
             rows = conn.execute(f"""SELECT run_id, started_at, pod, trigger, sinks, customers, policies, updates, ok, duration_ms, error
-                                    FROM {s}.generator_runs ORDER BY run_id DESC LIMIT %s""", (min(limit, 200),)).fetchall()
+                                    FROM {s}.generator_runs ORDER BY run_id DESC LIMIT %s""", (max(1, min(limit, 200)),)).fetchall()
             stats = conn.execute(f"""SELECT (SELECT count(*) FROM {s}.customers), (SELECT count(*) FROM {s}.policies),
                                      (SELECT count(*) FROM {s}.generator_runs WHERE started_at > now() - interval '1 hour'),
                                      (SELECT count(*) FROM {s}.generator_runs WHERE started_at > now() - interval '1 hour' AND NOT ok)""").fetchone()
@@ -346,7 +511,7 @@ async def runs(limit: int = 20):
         return [dict(zip(keys, r)) for r in rows], dict(zip(["customers", "policies", "runs_last_hour", "failed_last_hour"], stats))
 
     try:
-        rows, stats = await loop.run_in_executor(None, q)
+        rows, stats = await run_in_threadpool(q)
         return JSONResponse({"runs": [{**r, "started_at": r["started_at"].isoformat()} for r in rows], "stats": stats})
     except Exception as e:
         return JSONResponse({"runs": [], "stats": None, "error": str(e)})
@@ -358,14 +523,6 @@ async def jobs(limit: int = 20):
     return {"jobs": service.list_jobs(max(1, min(limit, 100))), "keep_hours": settings.MAX_JOB_AGE_HOURS}
 
 
-CUSTOMER_COLS = ["cust_id", "first_name", "last_name", "gender", "date_of_birth", "street_address", "city", "phone_number",
-                 "email_address", "marital_status", "occupation", "date_joined", "annual_income", "health_status",
-                 "preferred_contact", "governance", "locale", "source_system", "created_at", "updated_at"]
-POLICY_COLS = ["contract_id", "cust_id", "policy_type", "policy_start_date", "policy_end_date", "premium_amount", "coverage_amount",
-               "deductible", "policy_status", "claim_count", "last_payment_date", "insurer_name", "payment_frequency",
-               "special_benefits", "locale", "source_system", "created_at", "updated_at"]
-
-
 @app.get("/api/rows")
 async def rows(limit: int = 25, flagged: bool = False, changed: bool = False):
     """Read-only look at what is in PostgreSQL right now: the newest customers with their policy, for a review by eye.
@@ -375,7 +532,6 @@ async def rows(limit: int = 25, flagged: bool = False, changed: bool = False):
         return {"rows": [], "error": None, "enabled": False}
     s, n = settings.POSTGRES_SCHEMA, max(1, min(limit, 200))
     where = [w for w, on in (("c.governance <> ''", flagged), ("c.updated_at > c.created_at + interval '1 second'", changed)) if on]
-    loop = asyncio.get_running_loop()
 
     def q():
         with pg_connect() as conn:
@@ -392,13 +548,39 @@ async def rows(limit: int = 25, flagged: bool = False, changed: bool = False):
             return out
 
     try:
-        return JSONResponse({"rows": await loop.run_in_executor(None, q), "enabled": True, "error": None,
+        return JSONResponse({"rows": await run_in_threadpool(q), "enabled": True, "error": None,
                              "table": f"{s}.customers"})
     except Exception as e:
         return JSONResponse({"rows": [], "enabled": True, "error": str(e).splitlines()[0]})
 
 
 # ---- documentation pages (kept) ------------------------------------------------------------------------------------------------
+class LogLevel(BaseModel):
+    level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]
+
+
+@app.get("/api/logs")
+async def get_logs(level: str = "DEBUG", q: str = "", after: int = 0, limit: int = 300, rid: str = ""):
+    """The newest log lines of the pod that answers, oldest first. Secrets are replaced before a line is kept."""
+    return logs.lines(level, q, after, limit, rid)
+
+
+@app.put("/api/logs/level")
+async def put_log_level(body: LogLevel):
+    """What this pod logs from now on, until it restarts. The lasting setting is LOG_LEVEL in the environment."""
+    before = logs.level()
+    logs.set_level(body.level)
+    log.warning("log_level_changed", before=before, now=body.level)
+    return {"level": logs.level(), "pod": settings.POD_NAME}
+
+
+@app.get("/api/schemas")
+async def get_schemas():
+    """The subjects of the Schema Registry with their versions and what each version changed, plus the two schemas this
+    application registers on its first Avro send. Read only."""
+    return await run_in_threadpool(schemas.versions)
+
+
 @app.get("/docs", response_class=HTMLResponse)
 @app.get("/app-docs", response_class=HTMLResponse)
 async def docs(request: Request):

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 {% include "_head.html" %}
-<title>API reference · Insurance Data Generator</title>
+<title>API reference · Insurance Bublex</title>
 </head>
 <body>
 {% set active = 'api' %}
@@ -21,7 +21,8 @@
       <a href="#a-generate">Generate and download</a>
       <a href="#a-send">Send to a target</a>
       <a href="#a-conn">Connections and checks</a>
-      <a href="#a-ops">Stream, validate, runs</a>
+      <a href="#a-ops">Stream, validate, history</a>
+      <a href="#a-logs">Logs and schemas</a>
       <a href="#a-health">Health</a>
       <b>Examples</b>
       <a href="#a-curl">A complete run with curl</a>
@@ -70,7 +71,7 @@
 } }</pre>
         <div class="ep"><span class="verb del">DELETE</span><code>/api/connections?service=postgres</code><span>Back to the environment for one service; without the parameter for all.</span></div>
         <div class="ep"><span class="verb get">GET</span><code>/api/probe?service=kafka,schema_registry</code><span>Check the active settings in four steps. Without the parameter all six services. Writes nothing.</span></div>
-        <div class="ep"><span class="verb post">POST</span><code>/api/probe</code><span>Check values that are not saved: <code>{"services": ["postgres"], "values": {…}, "force": true}</code>. <code>force</code> also checks a service that is switched off.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/api/probe</code><span>Check values that are not saved: <code>{"services": ["postgres"], "values": {…}, "force": true}</code>. <code>force</code> also checks a service that is switched off. <code>facts.items</code> lists what the service holds right now: topics, subjects, connectors with their tasks, Flink statements. For Kafka, <code>facts.broker_auto_create</code> is the broker setting <code>auto.create.topics.enable</code> (or null when it cannot be read) and missing topics are tried with a create request that only validates.</span></div>
         <pre class="code">{ <span class="k">"services"</span>: [ {
     <span class="k">"service"</span>: <span class="s">"postgres"</span>, <span class="k">"target"</span>: <span class="s">"jdbc:postgresql://postgres:5432/insurance"</span>,
     <span class="k">"state"</span>: <span class="s">"attention"</span>,            <span class="c">// ready, attention, down, unconfigured, disabled</span>
@@ -83,10 +84,21 @@
       </div></section>
 
       <section class="card" id="a-ops"><div class="card-pad">
-        <h2>Stream, validate, runs</h2>
-        <div class="ep"><span class="verb post">POST</span><code>/api/stream/run</code><span>One streaming round, the code the CronJob runs. Optional body: <code>sinks</code>, <code>customers</code>, <code>updates</code> (0 to 5000).</span></div>
-        <div class="ep"><span class="verb get">GET</span><code>/api/validate?canary=true&amp;scope=postgres,kafka</code><span>Check the whole pipeline from the database to the Flink statements. <code>canary=true</code> writes one test message to <code>insurance.ops.healthcheck</code>.</span></div>
-        <div class="ep"><span class="verb get">GET</span><code>/api/runs?limit=20</code><span>The last streaming rounds and table counts from PostgreSQL.</span></div>
+        <h2>Stream, validate, history</h2>
+        <div class="ep"><span class="verb post">POST</span><code>/api/stream/run</code><span>One streaming round, the code the CronJob runs. Optional body: <code>sinks</code>, <code>customers</code>, <code>updates</code> (0 to 5000). <code>sample</code> (0 to 40) returns that many of the new rows, as the Live stream page draws them; <code>shape_test: true</code> adds the result of checking one damaged row against the Avro schema (never sent). <code>locale</code>, <code>quality_rules</code> and <code>age_ranges</code> (same form as in <code>/generate</code>) set what the new rows look like; the Live stream page sends the values of the Generate page. Left out, the <code>STREAM_*</code> variables of the environment apply, as for the CronJob. The answer names what was used under <code>settings</code>. 0 customers and 0 updates, or updates without PostgreSQL, are refused with 422.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/validate?canary=true&amp;scope=postgres,kafka</code><span>Check the whole pipeline from the database to the Flink statements. <code>canary=true</code> writes one test message to <code>insurance.ops.healthcheck</code>. <code>ok</code> says that nothing failed; <code>not_checked</code> names the parts no check looked at. Every check has a <code>title</code> and a <code>why</code>.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/validate/catalog</code><span>Every check the validation knows, with its title and what it proves, grouped by part. Runs nothing.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/runs?limit=20</code><span>The last streaming rounds (at most 200) and table counts from PostgreSQL.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/jobs?limit=20</code><span>The generated datasets that are still on the volume, with their size, language and where they were sent.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/rows?limit=25&amp;flagged=false&amp;changed=false</code><span>Customers with their policy as they are in PostgreSQL now, read only. <code>flagged</code>: only rows with a planted defect; <code>changed</code>: only rows an update touched.</span></div>
+      </div></section>
+
+      <section class="card" id="a-logs"><div class="card-pad">
+        <h2>Logs and schemas</h2>
+        <p class="muted">Every answer carries the header <code>X-Request-ID</code>. The same id is on every log line of that request, so one failed call can be followed through the log. Send your own id in that header to use it instead.</p>
+        <div class="ep"><span class="verb get">GET</span><code>/api/logs?level=INFO&amp;q=kafka&amp;rid=&amp;after=0&amp;limit=300</code><span>The newest log lines of the pod that answers, oldest first. <code>level</code> is the lowest level returned, <code>q</code> a text to search, <code>rid</code> one request, <code>after</code> a sequence number to continue from. Passwords, keys and tokens are replaced by <code>***</code> before a line is kept.</span></div>
+        <div class="ep"><span class="verb put">PUT</span><code>/api/logs/level</code><span>Body <code>{"level": "DEBUG"}</code>. Changes what this pod logs until it restarts. The lasting setting is the variable <code>LOG_LEVEL</code>; <code>LOG_FORMAT=json</code> writes one JSON object per line.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/schemas</code><span>The subjects of the Schema Registry with their versions, schema ids, fields and what each version changed against the one before, plus the two schemas this application registers on its first Avro send. Read only.</span></div>
       </div></section>
 
       <section class="card" id="a-health"><div class="card-pad">

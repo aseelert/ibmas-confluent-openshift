@@ -60,9 +60,16 @@ def csv_row(record: dict[str, Any], fields: list[str], locale: str) -> list[Any]
     return row
 
 
-def read_jsonl(path) -> list[dict[str, Any]]:
+def read_jsonl(path, limit: int | None = None) -> list[dict[str, Any]]:
+    """All records, or only the first `limit` (a preview of 10 rows must not parse a file with 100,000)."""
+    out: list[dict[str, Any]] = []
     with open(path, encoding="utf-8") as fh:
-        return [json.loads(line) for line in fh if line.strip()]
+        for line in fh:
+            if line.strip():
+                out.append(json.loads(line))
+                if limit is not None and len(out) >= limit:
+                    break
+    return out
 
 
 def write_jsonl(path, records: Iterable[dict[str, Any]]) -> None:

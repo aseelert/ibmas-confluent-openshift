@@ -1,0 +1,18 @@
+    <div id="cronBox" data-duration="{{ stream.duration }}">
+    <div class="section-title"><h2>The scheduled stream on OpenShift</h2><p>Runs without a browser, so it reads its values from the environment. The Generate page starts with the same values.</p></div>
+    <div class="card pad" id="cronFallback">
+      <div class="facts facts-4">
+        <div><span>Starts</span><b>every minute</b><small>Kubernetes CronJob</small></div>
+        <div><span>Round every</span><b>{{ stream.interval }} s</b><small><code>STREAM_INTERVAL_SECONDS</code></small></div>
+        <div><span>Loops for</span><b>{{ stream.duration }} s</b><small><code>STREAM_DURATION_SECONDS</code></small></div>
+        <div><span>Per round</span><b>{{ stream.customers }} new, {{ stream.updates }} updates</b><small><code>STREAM_CUSTOMERS</code>, <code>STREAM_UPDATES</code></small></div>
+        <div><span>Writes to</span><b>{{ stream.sinks|join(', ') or 'nothing' }}</b><small><code>STREAM_SINKS</code></small></div>
+        <div><span>Language</span><b>{{ 'Deutsch' if stream.locale == 'de' else 'English (US)' }}</b><small><code>STREAM_LOCALE</code></small></div>
+        <div><span>Defects</span><b>{{ '%g'|format(stream.quality_rules.missing_emails) }} / {{ '%g'|format(stream.quality_rules.malformed_emails) }} / {{ '%g'|format(stream.quality_rules.missing_marital_status) }} / {{ '%g'|format(stream.quality_rules.out_of_range_ages) }} %</b><small>no e-mail, malformed, no marital status, age: <code>STREAM_MISSING_EMAILS</code> and the three beside it</small></div>
+        <div><span>Keeps at most</span><b>{{ '{:,}'.format(stream.max_customers) if stream.max_customers else 'all' }} customers</b><small><code>STREAM_MAX_CUSTOMERS</code></small></div>
+      </div>
+      <p class="hint" style="margin-top:14px">A CronJob cannot start more often than once a minute, so one run loops. To change the pace of the scheduled stream, set the variables in the ConfigMap; the repeat timer above only drives this browser tab.</p>
+      <p class="cron-why" id="cronWhy" hidden></p>
+    </div>
+    <div class="card pad cron-live" id="cronLive" hidden></div>
+    </div>

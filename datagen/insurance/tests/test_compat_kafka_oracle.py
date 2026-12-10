@@ -35,7 +35,7 @@ def test_original_variable_names_still_exist():
 def test_everything_is_off_by_default(no_env):
     s = Settings()
     assert (s.KAFKA_ENABLED, s.ORACLE_ENABLED, s.POSTGRES_ENABLED) == (False, False, False)
-    assert s.KAFKA_SECURITY_PROTOCOL == "PLAINTEXT" and s.KAFKA_MESSAGE_FORMAT == "json"
+    assert s.KAFKA_SECURITY_PROTOCOL == "PLAINTEXT" and s.KAFKA_MESSAGE_FORMAT == "auto" and s.kafka_message_format == "json"
     assert s.ORACLE_CUSTOMERS_TABLE == "ibmas_customers" and s.ORACLE_POLICIES_TABLE == "ibmas_policies"   # upper-cased by the sink
     assert s.ALLOW_UI_CONNECTIONS is True and s.KAFKA_FLAVOR == "auto"
 
@@ -108,3 +108,25 @@ def test_postgres_settings_do_not_change_kafka_or_oracle(no_env):
         if key.startswith(("KAFKA_", "ORACLE_")):
             assert getattr(plain, key) == getattr(with_pg, key), key
     assert kafka_sink.client_config("t", plain) == kafka_sink.client_config("t", with_pg)
+
+
+def test_auto_format_follows_the_schema_registry(no_env):
+    assert Settings(KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "avro"     # auto + registry
+    assert Settings().kafka_message_format == "json"                                                # auto, no registry
+    assert Settings(KAFKA_MESSAGE_FORMAT="json", KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "json"
+    assert Settings(KAFKA_MESSAGE_FORMAT="avro", KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "avro"
+
+
+def test_a_send_is_refused_when_the_topic_holds_the_other_format(monkeypatch):
+    from app.sinks import kafka as k
+    sink = k.KafkaSink("avro")
+    monkeypatch.setattr(sink, "topic_format", lambda t, per_partition=3: "json")
+    why = sink.format_conflict(["t"])
+    assert "already holds JSON" in why and "AVRO" in why
+    sink.force = True
+    assert sink.format_conflict(["t"]) == ""
+    sink.force = False
+    monkeypatch.setattr(sink, "topic_format", lambda t, per_partition=3: "avro")
+    assert sink.format_conflict(["t"]) == ""
+    monkeypatch.setattr(sink, "topic_format", lambda t, per_partition=3: "mixed")
+    assert "mix of Avro and JSON" in sink.format_conflict(["t"])

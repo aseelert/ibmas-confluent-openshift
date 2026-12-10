@@ -1,0 +1,92 @@
+/* Insurance Bublex: the bubble view on the Live stream page. Loaded after app.css, uses its tokens. */
+.flow-card{padding:20px 22px 16px}
+.flow-stage{position:relative;width:100%;max-width:1240px;margin:0 auto;aspect-ratio:1200/448}
+.flow-stage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
+.flow-stage .lane{fill:none;stroke:var(--line-2);stroke-width:2.5;stroke-dasharray:1 9;stroke-linecap:round}
+.fs rect{fill:var(--surface-2);stroke:var(--line-2);stroke-width:1.5}
+.fs.gen rect{fill:var(--p-lilac);stroke:transparent}
+.fs.pipe rect{fill:#eef2fb}
+.fs.machine rect{fill:var(--hero);stroke:transparent}
+.fs.bin.good rect{fill:#eaf2ff;stroke:#c9dbfa}.fs.bin.wrong rect{fill:#ffefec;stroke:#f6cfc8}
+.fs.ghost rect,.wall.ghost rect{fill:transparent;stroke:var(--line-2);stroke-dasharray:6 6}
+.fs.ghost.machine rect{fill:#f1f2f8}
+.ft{font:600 13.5px var(--sans);fill:var(--ink);text-anchor:middle}
+.fsub{font:12.5px var(--sans);fill:var(--ink-3);text-anchor:middle}
+.ghost .ft{fill:var(--ink-3)}
+.wall rect{fill:url(#brick);stroke:#c9b8a8;stroke-width:1}
+.wall-bg{fill:#ead9c8}.wall-line{stroke:#c9b3a0;stroke-width:1;fill:none}
+.fc{font:700 13px var(--sans);fill:var(--ink-2);text-anchor:end}
+.fc.big{font:600 22px var(--display)}.fc.good{fill:#2f5fb8}.fc.wrong{fill:#b4342f}
+
+.bub{position:absolute;z-index:2;width:36px;height:36px;margin:-18px 0 0 -18px;padding:0;border:0;border-radius:50%;cursor:pointer;
+  font:700 12px/36px var(--sans);text-align:center;color:#2b4a8f;
+  background:radial-gradient(circle at 32% 26%,#fff 0,#e3edff 28%,#a9c5f6 100%);
+  box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.75),0 5px 12px rgba(73,110,190,.3);
+  transition:left .56s cubic-bezier(.45,.05,.55,.95),top .56s cubic-bezier(.45,.05,.55,.95),width .3s,height .3s,margin .3s,line-height .3s,opacity .45s,transform .18s}
+.bub.bad{color:#8f2c22;background:radial-gradient(circle at 32% 26%,#fff 0,#ffe3dd 28%,#f3a195 100%);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.75),0 5px 12px rgba(214,100,84,.32)}
+.bub.odd{border-radius:11px;color:#7a5200;background:linear-gradient(145deg,#fff3cf,#f1c865);box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.7),0 5px 12px rgba(190,140,30,.32)}
+.bub:hover{transform:scale(1.18);z-index:6}
+.bub:focus-visible{outline:3px solid rgba(91,83,240,.5);outline-offset:2px}
+.bub span{display:block;pointer-events:none}
+.bub em{position:absolute;left:50%;top:100%;transform:translateX(-50%);margin-top:3px;padding:1px 7px;border-radius:99px;white-space:nowrap;pointer-events:none;
+  font:600 11.5px/16px var(--sans);font-style:normal;color:#8f2c22;background:rgba(255,239,236,.95)}
+.bub.odd em{color:#7a5200;background:rgba(255,243,207,.95)}
+/* the policy travels beside its customer and is joined to it in Flink */
+.bub .sat{position:absolute;right:-7px;bottom:-5px;width:13px;height:13px;border-radius:50%;background:inherit;box-shadow:0 2px 5px rgba(60,80,140,.3),inset 0 0 0 1px rgba(255,255,255,.8);transition:transform .4s,opacity .4s;pointer-events:none}
+.bub.joined .sat{transform:translate(-14px,-12px) scale(.2);opacity:0}
+.bub.odd .sat{display:none}
+.bub.rest{width:24px;height:24px;margin:-12px 0 0 -12px;line-height:24px;font-size:0;z-index:1}
+.bub.rest em,.bub.rest .sat{display:none}
+.bub.gone{opacity:0;transform:scale(.3)}
+.bub.burst{animation:bub-burst .62s ease-out forwards}
+.bub.burst::before,.bub.burst::after{content:"";position:absolute;inset:-6px;border-radius:50%;border:2px dashed #e0a52e;animation:bub-ring .62s ease-out forwards}
+.bub.burst::after{inset:-14px;animation-delay:.08s}
+@keyframes bub-burst{0%{transform:scale(1)}35%{transform:scale(1.35) rotate(12deg)}100%{transform:scale(.1) rotate(60deg);opacity:0}}
+@keyframes bub-ring{0%{transform:scale(.6);opacity:.9}100%{transform:scale(2.1);opacity:0}}
+.bub.demo{position:static;display:inline-block;width:16px;height:16px;margin:0;cursor:default;box-shadow:inset 0 0 0 1px rgba(255,255,255,.7);vertical-align:-3px}
+.bub.demo.odd{border-radius:5px}
+.bub.demo:hover{transform:none}
+
+.flow-foot{display:flex;flex-direction:column;gap:10px;margin-top:10px;padding-top:14px;border-top:1px solid var(--line)}
+.flow-legend{display:flex;align-items:center;gap:10px 16px;flex-wrap:wrap;font-size:12.5px;color:var(--ink-2)}
+.flow-legend .lg{display:inline-flex;align-items:center;gap:7px}
+.flow-legend .pill b{margin-left:4px;font-variant-numeric:tabular-nums}
+.pill-rule.r-odd{--rb:#fff3cf;--ri:#7a5200;border:0;cursor:pointer;font:inherit;font-weight:600}
+.flow-note{font-size:12.5px;line-height:1.55;color:var(--ink-3);max-width:1100px}
+.flow-note b{color:var(--ink-2)}
+@media(max-width:900px){.bub em{display:none}}
+@media(prefers-reduced-motion:reduce){.bub{transition:none}.bub.burst{animation:none;opacity:0}}
+
+/* a station that this setup does not have keeps its colour, drawn lighter and with a dashed outline */
+.fs.ghost rect{fill:var(--surface-2);stroke:var(--line-2);stroke-dasharray:6 6;opacity:.75}
+.fs.ghost.machine rect{fill:var(--hero);opacity:.28;stroke:transparent}
+.fs.ghost.pipe rect{fill:#eef2fb}
+.wall.ghost rect{fill:url(#brick);stroke:#c9b8a8;stroke-dasharray:5 5;opacity:.5}
+.fm{font:600 12.5px var(--sans);fill:#fff;text-anchor:middle;pointer-events:none}
+.ghost~.fm{fill:var(--ink-2)}
+.pill-rule.r-odd:disabled{cursor:default;opacity:.7}
+.flow-legend{min-height:26px}
+
+/* real numbers under the stations: a green chip is measured, grey italic text is calculated in this page */
+.meas .mchip{fill:var(--ok-bg);stroke:var(--ok-line);stroke-width:1}
+.meas .mdot{fill:var(--ok)}
+.meas .mnum{font:700 13.5px var(--sans);fill:var(--ok);text-anchor:middle;font-variant-numeric:tabular-nums}
+.meas .mdelta{font:12.5px var(--sans);fill:var(--ink-2);text-anchor:middle;font-variant-numeric:tabular-nums}
+.meas .mcalc{font:italic 12.5px var(--sans);fill:var(--ink-3);text-anchor:middle}
+.flow-legend .mk{display:inline-block;width:14px;height:14px;border-radius:7px;background:var(--surface-2);border:1.5px dashed var(--line-2);box-sizing:border-box}
+.flow-legend .mk.on{background:var(--ok-bg);border:1.5px solid var(--ok)}
+
+/* a target that refused the rows: red box, red bubbles that explode, the list of errors under the picture */
+.fs.err{cursor:pointer;animation:fs-shake .5s ease-in-out 2}
+.fs.err rect{fill:#ffefec;stroke:#d9534f;stroke-width:2.5;stroke-dasharray:none;opacity:1}
+.fs.err .ft{fill:#b4342f}
+.fsub.ferr{fill:#b4342f;font-weight:600;font-size:12px}
+@keyframes fs-shake{0%,100%{transform:translateX(0)}20%{transform:translateX(-5px)}40%{transform:translateX(5px)}60%{transform:translateX(-3px)}80%{transform:translateX(3px)}}
+.bub.boom.burst::before,.bub.boom.burst::after{border-color:#d9534f}
+.bub.boom.burst{animation:bub-boom .62s ease-out forwards}
+@keyframes bub-boom{0%{transform:scale(1)}30%{transform:scale(1.6) rotate(-10deg);filter:brightness(.9)}100%{transform:scale(.1) rotate(90deg);opacity:0}}
+.flow-errors{padding:10px 14px;border-radius:12px;background:#ffefec;border:1px solid #f6cfc8;color:#8f2c22;font-size:13px;line-height:1.5}
+.flow-errors ul{margin:6px 0 0;padding-left:18px}
+.flow-errors .fe-more{display:block;font-size:12px;opacity:.85;overflow-wrap:anywhere}
+.flow-errors[hidden]{display:none}
+@media(prefers-reduced-motion:reduce){.fs.err{animation:none}}

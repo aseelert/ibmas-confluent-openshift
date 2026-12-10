@@ -10,10 +10,12 @@ class WriteResult:
     policies: int = 0
     message: str = ""
     errors: list[str] = field(default_factory=list)
+    verify: dict | None = None      # read-back check of what a Kafka send put on the topic
 
     def as_dict(self) -> dict[str, Any]:
         return {"sink": self.sink, "ok": self.ok, "customers": self.customers, "policies": self.policies,
-                "message": self.message, "errors": self.errors[:10]}
+                "message": self.message, "errors": self.errors[:10],
+                **({"verify": self.verify} if self.verify else {})}
 
 
 class Sink(Protocol):
