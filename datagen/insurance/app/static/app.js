@@ -44,8 +44,8 @@ const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
 let conn = null, probes = {}, jobId = null, poll = null, autoTimer = null, sample = null, sampleTab = 'customers', lastJob = null;
 
 /* ---- navigation ------------------------------------------------------------------------------------------------------- */
-const VIEWS = ['connections', 'generate', 'stream', 'validate', 'runs', 'logs', 'guide'];
-const VIEW_TITLE = {connections: 'Connections', generate: 'Generate', stream: 'Live stream', validate: 'Validate pipeline', runs: 'History', logs: 'Logs', guide: 'Guide'};
+const VIEWS = ['connections', 'generate', 'stream', 'analytics', 'validate', 'runs', 'logs', 'guide'];
+const VIEW_TITLE = {connections: 'Connections', generate: 'Generate', stream: 'Live stream', analytics: 'Streaming Analytics', validate: 'Validate pipeline', runs: 'History', logs: 'Logs', guide: 'Guide'};
 function route() {
   const h = location.hash.slice(1);
   const view = VIEWS.includes(h) ? h : h.startsWith('g-') ? 'guide' : 'connections';

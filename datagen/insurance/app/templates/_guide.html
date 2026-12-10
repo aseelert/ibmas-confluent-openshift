@@ -666,6 +666,8 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
         <h4>Try it</h4>
         <p>Raise "Missing e-mail" to 20 % on the Generate page and send to PostgreSQL or Kafka. <code>missing_mail</code> in the gold topic climbs within seconds, while <code>silver.violations</code> receives one row per affected customer.</p>
       </div>
+    
+      <p class="g-note-text"><b>Streaming Analytics</b> (left menu) shows these topics live while data is generated: events per second per topic, the latest silver and gold numbers with the change since the last refresh, and the newest records of a topic. It reads Kafka only, so it works with PostgreSQL switched off. The rates come from the end offsets of the topics, sampled every 5 seconds in the memory of the pod that serves the page (a restart empties it, the browser keeps a copy of the curve).</p>
     </section>
 
   </div>

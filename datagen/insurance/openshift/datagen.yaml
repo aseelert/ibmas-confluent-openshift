@@ -13,6 +13,7 @@ data:
   POSTGRES_USER: datagen
   POSTGRES_SCHEMA: insurance
   POSTGRES_SSLMODE: disable            # in-cluster traffic to the plain PostgreSQL pod; set "require" with a TLS-enabled database
+  # OPENSHIFT_CONSOLE_URL: https://console-openshift-console.apps.example.com   # optional: pod name in the top bar links to the console
   KAFKA_ENABLED: "true"
   KAFKA_BOOTSTRAP_SERVERS: kafka.confluent.svc.cluster.local:9071
   KAFKA_SASL_CREDENTIALS_FILE: /etc/datagen-kafka/plain.txt   # secret admin-kafka-cred (optional: used when the listener has SASL/PLAIN)

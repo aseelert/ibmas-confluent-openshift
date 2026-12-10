@@ -42,6 +42,7 @@ class Settings(BaseSettings):
     OUTPUT_DIR: Path = Path("output")
     MAX_JOB_AGE_HOURS: int = 24
     POD_NAME: str = Field(default="local", validation_alias="HOSTNAME")
+    OPENSHIFT_CONSOLE_URL: Optional[str] = None   # e.g. https://console-openshift-console.apps.example.org: makes the pod name a link
     ALLOW_UI_CONNECTIONS: bool = True        # false: the Connections page is read-only, targets come from the environment only
 
     # --- Kafka (direct producer) ---

@@ -71,6 +71,15 @@ def namespace() -> str:
     return os.environ.get("KUBE_NAMESPACE") or "default"
 
 
+def pod_url(pod: str | None) -> Optional[str]:
+    """Address of the pod's page in the OpenShift console, or None when OPENSHIFT_CONSOLE_URL is not set (the name is then plain text)."""
+    from .config import settings
+    base = (settings.OPENSHIFT_CONSOLE_URL or "").strip().rstrip("/")
+    if not pod or not re.match(r"^https?://[^\s/]+(/[^\s]*)?$", base):
+        return None
+    return f"{base}/k8s/ns/{namespace()}/pods/{pod}"
+
+
 def available() -> tuple[bool, str]:
     """Is this process inside a cluster with a service account token? (Whether the rights suffice is found out on use.)"""
     if not _base_url():

@@ -224,6 +224,27 @@
     {% include "_cron.html" %}
   </section>
 
+  <!-- ============ Streaming Analytics ============ -->
+  <section class="view" id="view-analytics">
+    <header class="page-head"><div><h1>Streaming Analytics</h1><p class="tagline">What the Kafka topics hold, live. Reads Kafka only, PostgreSQL is not needed.</p></div>
+      <div class="head-actions">
+        <div class="seg" id="anWindow" role="group" aria-label="Time window"><button type="button" data-min="5">5 min</button><button type="button" data-min="15" class="on">15 min</button><button type="button" data-min="60">1 h</button><button type="button" data-min="360">6 h</button><button type="button" data-min="1440">24 h</button></div>
+        <label class="switch"><input type="checkbox" id="anAuto" checked><span>Auto refresh</span></label>
+        <button class="btn" type="button" id="anRefresh">Refresh</button><span class="muted small" id="anStamp"></span></div></header>
+    <div id="anNote"></div>
+    <div class="kpis" id="anKpis"></div>
+    <div class="section-title"><h2>Events per second</h2><p id="anRateSub">New records per topic over time. The pod samples the topic offsets every few seconds and keeps them in memory.</p></div>
+    <div class="card chx an-card"><div id="anRate"></div><div class="an-legend" id="anLegend"></div></div>
+    <div class="section-title"><h2>Silver and gold</h2><p>The latest numbers in the topics. The arrow shows the change since the last refresh.</p></div>
+    <div class="an-cols">
+      <div class="card chx an-card"><div class="chx-head"><h3>Customers per source system</h3><span id="anGoldSub"></span></div><div id="anGold"></div></div>
+      <div class="card chx an-card"><div class="chx-head"><h3>Violations per rule</h3><span id="anVioSub"></span></div><div id="anVio"></div></div>
+    </div>
+    <div class="section-title"><h2>Newest records</h2><p>Newest first. New rows are highlighted for a moment.</p>
+      <select id="anTopic" aria-label="Topic"><option value="silver_customers">silver.customers</option><option value="silver_policies">silver.policies_enriched</option><option value="silver_violations">silver.violations</option><option value="bronze_customers">bronze customers (CDC)</option><option value="bronze_policies">bronze policies (CDC)</option><option value="direct_customers">direct customers</option><option value="direct_policies">direct policies</option><option value="gold_quality">gold.quality_by_source</option></select></div>
+    <div class="card"><div id="anTable"></div></div>
+  </section>
+
   <!-- ============ Validate ============ -->
   <section class="view" id="view-validate">
     <header class="page-head"><div><h1>Validate pipeline</h1><p class="tagline">The deep check, from the database to the Flink statements.</p></div>
@@ -333,4 +354,5 @@
 <script src="/static/repair.js?v={{ asset_v }}"></script>
 <script src="/static/charts.js?v={{ asset_v }}"></script>
 <script src="/static/cron.js?v={{ asset_v }}"></script>
+<script src="/static/analytics.js?v={{ asset_v }}"></script>
 </body></html>

@@ -22,7 +22,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 | Path | Purpose |
 |---|---|
 | `app/` | FastAPI app (`api.py`), generator, sinks (`sinks/postgres|kafka|oracle.py`), `validation.py`, `cli.py` |
-| `app/templates`, `app/static` | UI: Connections, Generate, Live stream, Validate pipeline, History, Guide (plain HTML, CSS and JavaScript, no build step) |
+| `app/templates`, `app/static` | UI: Connections, Generate, Live stream, Validate pipeline, Streaming Analytics, History, Guide (plain HTML, CSS and JavaScript, no build step) |
 | `openshift/datagen.yaml` | ConfigMap, PVC (RWX), Deployment (2 replicas), PDB, Service, Route, init Job, CronJob |
 | `openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
 | `openshift/flink-topics.yaml` | Direct Kafka input and canary topics; Flink SQL creates the typed outputs |
@@ -52,10 +52,18 @@ datagen/insurance/scripts/validate.sh          # end-to-end check
   tables with `REPLICA IDENTITY FULL`, and the publication `dbz_insurance`.
 * The container runs with an arbitrary UID (restricted-v2). Oracle uses python-oracledb thin mode, no Instant Client.
 
+## Streaming Analytics
+
+The page `#analytics` reads Kafka only (PostgreSQL may be off): events per second per topic (end offsets sampled every 5 s into a
+ring buffer in the pod's memory, 24 h at most, plus a copy in the browser), silver and gold KPIs with the change since the last
+refresh, customers vs defective per source system (latest value per key of `AGGREGATE_TOPIC`), violations per rule (tail of
+`GOVERNANCE_TOPIC`) and the newest records of a chosen topic. API: `GET /api/analytics/overview?minutes=`,
+`GET /api/analytics/topic/{key}?limit=`. Kafka off or a missing topic answers `{available:false, reason}`.
+
 ## Configuration (environment, see `.env.example`)
 
 `KAFKA_*`, `KAFKA_SCHEMA_REGISTRY_URL`, `POSTGRES_*` (+ `POSTGRES_ADMIN_*` for init), `ORACLE_*`, `CONNECT_URL`, `CMF_URL`,
-`CMF_ENVIRONMENT`, topic names (`CDC_*`, `CURATED_*`, `GOVERNANCE_TOPIC`, `AGGREGATE_TOPIC`), `STREAM_*`.
+`CMF_ENVIRONMENT`, `OPENSHIFT_CONSOLE_URL` (optional, makes the pod name in the top bar a link to the console), topic names (`CDC_*`, `CURATED_*`, `GOVERNANCE_TOPIC`, `AGGREGATE_TOPIC`), `STREAM_*`.
 Empty values count as unset.
 
 `POSTGRES_JDBC_URL` and `ORACLE_JDBC_URL` are an optional second way to give the address (`jdbc:postgresql://host:5432/db?sslmode=require`,
