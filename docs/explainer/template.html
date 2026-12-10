@@ -36,7 +36,7 @@ html[data-theme=dark]{
   --logo-light:none;--logo-dark:block;--lc-pu:#9e8fff;--lc-bl:#71a8f4;--lc-gn:#42bd82;--badge-bg:#9e8fff;--badge-fg:#140f38;--arrow:#a09fad;
 }
 *{box-sizing:border-box}
-html{scroll-behavior:smooth;scroll-padding-top:150px}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--hh,112px) + 24px)}
 body{margin:0;background:var(--surface);color:var(--text);font:16px/1.5 var(--font);-webkit-font-smoothing:antialiased}
 a{color:var(--link);text-decoration:none}a:hover{color:var(--link-h);text-decoration:underline}
 code,kbd{font-family:var(--mono);font-size:.88em;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-sm);padding:1px 6px}
@@ -71,10 +71,10 @@ button{font-family:inherit}
 .burger{display:none;border:0;background:none;color:var(--text);padding:6px;cursor:pointer}
 
 /* ---- layout ---- */
-.shell{display:grid;grid-template-columns:288px minmax(0,1fr) 270px;min-height:calc(100vh - 130px)}
+.shell{display:grid;grid-template-columns:288px minmax(0,1fr) 270px;min-height:calc(100vh - var(--hh,112px))}
 .shell.wide{grid-template-columns:288px minmax(0,1fr)}
 .shell.wide .toc{display:none}
-.side{border-right:1px solid var(--border);position:sticky;top:112px;align-self:start;height:calc(100vh - 112px);overflow:auto;background:var(--surface);padding-bottom:40px}
+.side{border-right:1px solid var(--border);position:sticky;top:var(--hh,112px);align-self:start;height:calc(100vh - var(--hh,112px));overflow:auto;background:var(--surface);padding-bottom:40px}
 .side h6{margin:0;padding:18px 16px 12px;font:600 15px var(--font)}
 .side .ver{margin:0 16px 14px;border:1px solid var(--border-strong);border-radius:var(--r-md);padding:10px 14px;font-size:15px;display:flex;justify-content:space-between;color:var(--text)}
 .side nav{border-top:1px solid var(--border)}
@@ -85,7 +85,7 @@ button{font-family:inherit}
 .side .grp{padding:14px 16px 6px;font:600 12px var(--font);letter-spacing:.08em;text-transform:uppercase;color:var(--text3)}
 main{padding:28px 48px 40px;min-width:0}
 .inner{max-width:960px;margin:0 auto}
-.toc{border-left:1px solid var(--border);position:sticky;top:112px;align-self:start;height:calc(100vh - 112px);overflow:auto;padding:24px 20px;background:var(--surface)}
+.toc{border-left:1px solid var(--border);position:sticky;top:var(--hh,112px);align-self:start;height:calc(100vh - var(--hh,112px));overflow:auto;padding:24px 20px;background:var(--surface)}
 .toc h6{margin:18px 0 12px;font:600 12px var(--font);letter-spacing:.08em;text-transform:uppercase}
 .toc a{display:block;padding:7px 10px;color:var(--text2);font-size:14.5px;line-height:1.35;border-left:3px solid transparent;margin-left:-3px}
 .toc a.sub{padding-left:26px}
@@ -893,6 +893,10 @@ $('#gNew').onclick=()=>{gOne();gDraw();};
 $('#gBurst').onclick=()=>{for(let i=0;i<10;i++)gOne();gDraw();};
 $('#gRst').onclick=gReset;gReset();
 
+/* keep sticky offsets equal to the real header height, keep the active sidebar entry visible */
+function fitHdr(){document.documentElement.style.setProperty('--hh',document.querySelector('.hdr').offsetHeight+'px');}
+fitHdr();addEventListener('resize',fitHdr);if(document.fonts)document.fonts.ready.then(fitHdr);
+const _go=go;go=function(id){_go(id);fitHdr();const a=document.querySelector('#sideNav>a.on');if(a)a.scrollIntoView({block:'center'});};
 route();
 </script>
 </body>
