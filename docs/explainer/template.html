@@ -535,6 +535,81 @@ scripts/cfctl delete all --yes    <span class="c"># remove everything, namespace
     <a href="https://docs.confluent.io/platform/current/installation/system-requirements.html" target="_blank" rel="noopener">System requirements</a></div>
 </section>
 
+
+<!-- =============================== REQUIREMENTS =============================== -->
+<section class="page" id="requirements" data-title="Requirements: ours and official" data-group="Platform">
+  <h1>Requirements: this setup compared with the official ones</h1>
+  <p class="lede">Confluent publishes hardware and software requirements for production. This environment is a <b>trial layout</b>: the same node counts as production, but much smaller pods. The tables show both, so you can say clearly what is production-grade and what is not.</p>
+
+  <div class="adm warn"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div>
+    <div class="bd"><p class="ti">Not sized for production load</p><p>The trial runs below the official <i>minimum</i> for brokers and controllers. It proves the architecture, security and data flow, not throughput. Official figures are starting points; real needs depend on the workload.</p></div></div>
+
+  <h2 id="hw">Hardware: this setup and the official figures <a class="a" href="#hw">#</a></h2>
+  <p>Per pod. Official values: <a href="https://docs.confluent.io/platform/current/installation/system-requirements.html#hardware" target="_blank" rel="noopener">System requirements, Hardware</a> (production) and <a href="https://docs.confluent.io/operator/current/co-plan-sizing.html" target="_blank" rel="noopener">CFK capacity and sizing</a> (production and minimum).</p>
+  <div class="tbl"><table>
+    <tr><th>Component</th><th>Pods</th><th>This setup (CPU, memory, disk)</th><th>Official minimum (CFK)</th><th>Official production</th></tr>
+    <tr><td><b>Kafka broker</b></td><td>3</td><td>2 CPU, 4 GiB (heap 1 GiB), 20 Gi</td><td>4 CPU, 16 GB, 1 TB</td><td>24 cores, 64 GB RAM, 12 TB (12 × 1 TB)</td></tr>
+    <tr><td><b>KRaft controller</b></td><td>3</td><td>1 CPU, 2 GiB, 5 Gi</td><td>3 CPU, 4 GB, 64 GB SSD</td><td>4 cores, 4 GB RAM, 64 GB SSD (3 to 5 nodes)</td></tr>
+    <tr><td><b>Kafka Connect</b></td><td>2</td><td>0.5 CPU request, 2 limit, 1.5 to 2.5 GiB</td><td>4 CPU, 16 GB, 50 GB</td><td>12 CPU, 24 GB (heap 0.5 to 4 GB, depends on connectors)</td></tr>
+    <tr><td><b>Schema Registry</b></td><td>2</td><td>0.2 CPU request, 1 limit, 0.5 to 1 GiB</td><td>2 CPU, 4 GB</td><td>1 GB heap, not CPU-bound</td></tr>
+    <tr><td><b>Control Center</b></td><td>1</td><td>0.5 CPU request, 2 limit, 2 to 3 GiB, 10 Gi + 10 Gi Prometheus</td><td>4 CPU, 8 GB, 200 GB (SSD)</td><td>4 cores or more, 8 GB RAM minimum, 200 GB SSD</td></tr>
+    <tr><td><b>Confluent Manager for Apache Flink (CMF)</b></td><td>1</td><td>small pod, set in the Helm values</td><td>3 CPU, 4 GB, 10 GB</td><td>3 cores, 4 GB RAM, 10 GB volume, for up to 150 Flink applications</td></tr>
+  </table></div>
+  <p>Worth knowing:</p>
+  <ul>
+    <li><b>Pods per node.</b> Every replicated component runs at most one pod per node (hard anti-affinity), so the loss of one node never takes down two brokers.</li>
+    <li><b>CPU in Kubernetes.</b> Confluent says the CPU figure is the same on Kubernetes as on virtual machines: 12 CPUs there means 12 CPU units here.</li>
+    <li><b>Identical nodes.</b> Confluent recommends the same hardware for every node of a cluster.</li>
+    <li><b>Disks.</b> Brokers want fast local or block storage, preferably SSD. This trial runs on NFS and is <b>not</b> suitable for real Kafka loads. Moving to block storage is the main step before production.</li>
+    <li><b>Heap.</b> A heap above 6 GB does not help brokers; the rest of memory is file cache. Production would use <code>-Xms6g -Xmx6g</code> on a 24 GiB or larger pod.</li>
+    <li><b>Replicas.</b> One or two brokers are not supported for any use. Three brokers and three controllers is the minimum, which is what this setup has.</li>
+  </ul>
+
+  <h2 id="cluster">The cluster underneath <a class="a" href="#cluster">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>This setup</th><th>Official</th></tr>
+    <tr><td>Platform</td><td>OpenShift 4.20 (Kubernetes 1.33)</td><td>CFK 3.4: Kubernetes 1.29 to 1.37, OpenShift 4.15 to 4.22</td></tr>
+    <tr><td>Nodes</td><td>3 control plane and 4 workers, each 38 CPU and about 125 GiB RAM</td><td>Production: size to the component CRs. Dev and test: about 2 to 4 CPU and 7 to 16 GB per node</td></tr>
+    <tr><td>Processor</td><td>x86_64</td><td>x86 and ARM64 (s390x for Linux on IBM Z has restrictions)</td></tr>
+    <tr><td>Confluent Platform</td><td>8.4.1 (KRaft, no ZooKeeper)</td><td>CFK 3.4 supports CP 7.6 to 8.4. ZooKeeper is gone from CP 8.0</td></tr>
+    <tr><td>Operator</td><td>Confluent for Kubernetes 3.4.1 (Helm chart 0.2038.24)</td><td>latest 3.4.x</td></tr>
+    <tr><td>Flink</td><td>CMF 2.5.1 with the Confluent Flink operator 1.16</td><td>operator version must match CMF</td></tr>
+    <tr><td>Java</td><td>bundled in the container images</td><td>Java 11, 17, 21 or 25 on virtual machines; not your concern with images</td></tr>
+    <tr><td>Operating system</td><td>Red Hat CoreOS under OpenShift</td><td>On virtual machines: RHEL 9 or 10, Ubuntu 22.04 or 24.04, Rocky, Alma, Oracle Linux 9, Debian 12, Amazon Linux 2023</td></tr>
+    <tr><td>Open files</td><td>handled by the container images</td><td>Control Center needs at least 16384 open files (<code>ulimit -n</code>)</td></tr>
+    <tr><td>Clocks</td><td>cluster NTP</td><td>All nodes must be time-synchronised</td></tr>
+  </table></div>
+
+  <h2 id="gap">What is different from production <a class="a" href="#gap">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Area</th><th>Trial</th><th>For production</th></tr>
+    <tr><td>Pod size</td><td>small pods, Guaranteed QoS for Kafka</td><td>sized to the official production column and your throughput test</td></tr>
+    <tr><td>Storage</td><td>NFS storage class</td><td>block SSD, XFS or ext4, set before the first deploy (it cannot be changed later)</td></tr>
+    <tr><td>Authorization</td><td>SASL/PLAIN with simple ACLs</td><td>RBAC with MDS and an identity provider (OAuth or mTLS)</td></tr>
+    <tr><td>Images</td><td>Docker Hub, anonymous pulls</td><td>your registry, pinned by digest</td></tr>
+    <tr><td>Licence</td><td>30-day trial</td><td>enterprise licence key</td></tr>
+    <tr><td>Disaster recovery</td><td>one cluster</td><td>second cluster with Cluster Linking or MirrorMaker, backups of manifests and schemas</td></tr>
+  </table></div>
+  <div class="adm tip"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div>
+    <div class="bd"><p class="ti">Details in the repository</p><p><code>docs/SIZING.md</code> has the full comparison and the reasoning, and <code>docs/HARDENING.md</code> lists the open production items.</p></div></div>
+
+  <h2 id="links">Official documentation <a class="a" href="#links">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Topic</th><th>Link</th></tr>
+    <tr><td>System requirements (hardware, operating systems, Java)</td><td><a href="https://docs.confluent.io/platform/current/installation/system-requirements.html" target="_blank" rel="noopener">docs.confluent.io/platform/current/installation/system-requirements.html</a></td></tr>
+    <tr><td>Supported versions and interoperability</td><td><a href="https://docs.confluent.io/platform/current/installation/versions-interoperability.html" target="_blank" rel="noopener">versions-interoperability.html</a></td></tr>
+    <tr><td>Confluent for Kubernetes: overview</td><td><a href="https://docs.confluent.io/operator/current/overview.html" target="_blank" rel="noopener">docs.confluent.io/operator/current/overview.html</a></td></tr>
+    <tr><td>CFK supported environments (Kubernetes, OpenShift)</td><td><a href="https://docs.confluent.io/operator/current/co-supported-environments.html" target="_blank" rel="noopener">co-supported-environments.html</a></td></tr>
+    <tr><td>CFK capacity and sizing</td><td><a href="https://docs.confluent.io/operator/current/co-plan-sizing.html" target="_blank" rel="noopener">co-plan-sizing.html</a></td></tr>
+    <tr><td>CFK pre-deployment checklist</td><td><a href="https://docs.confluent.io/operator/current/co-plan-checklist.html" target="_blank" rel="noopener">co-plan-checklist.html</a></td></tr>
+    <tr><td>Control Center system requirements</td><td><a href="https://docs.confluent.io/control-center/current/installation/system-requirements.html" target="_blank" rel="noopener">control-center system-requirements</a></td></tr>
+    <tr><td>Confluent Platform for Apache Flink</td><td><a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">flink/overview.html</a></td></tr>
+    <tr><td>KRaft</td><td><a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">kafka-metadata/kraft.html</a></td></tr>
+    <tr><td>Kafka Connect and Debezium PostgreSQL source</td><td><a href="https://docs.confluent.io/platform/current/connect/index.html" target="_blank" rel="noopener">connect</a>, <a href="https://docs.confluent.io/kafka-connectors/debezium-postgres-source/current/overview.html" target="_blank" rel="noopener">debezium-postgres-source</a></td></tr>
+  </table></div>
+  <p style="color:var(--text3);font-size:14px">Official figures were read from docs.confluent.io on 10 December 2026. Pages change, so check the current version before quoting numbers to a customer.</p>
+</section>
+
     <div class="pager" id="pager"></div>
     <div class="foot"><span>Solution guide for the demo environment in this repository. It is not official Confluent documentation; follow the Related content links for that.</span><span>Confluent Platform 8.4 · CFK 3.4 · OpenShift 4.20</span></div>
   </div></main>
