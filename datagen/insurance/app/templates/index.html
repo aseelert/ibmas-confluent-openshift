@@ -1,105 +1,282 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+{% include "_head.html" %}
 <title>Insurance Data Generator</title>
-<link rel="stylesheet" href="/static/app.css">
 </head>
 <body>
-<header><div class="wrap">
-  <span class="pod" title="Pod that served this page (2 replicas)">pod: <b id="podName">{{ pod }}</b></span>
-  <h1>Insurance Data Generator</h1>
-  <p>Customers and policies with controlled quality issues for PostgreSQL, Kafka and Oracle, and end-to-end pipeline validation</p>
-  <nav><a href="/app-docs">Application documentation</a><a href="/api-docs">API documentation</a><a href="/swagger">OpenAPI</a></nav>
-</div></header>
+<div class="app">
+{% include "_side.html" %}
 <main><div class="wrap">
-  <div class="tabs" id="tabs">
-    <button class="on" data-tab="gen">Generate</button><button data-tab="stream">Live stream</button>
-    <button data-tab="val">Validate pipeline</button><button data-tab="runs">Runs</button>
-  </div>
+{% include "_top.html" %}
+
+  <!-- ============ Connections ============ -->
+  <section class="view" id="view-connections">
+    <header class="page-head">
+      <div><h1>Connections</h1><p class="tagline">Is every target reachable, and can it take data?</p></div>
+    </header>
+    <div class="banner note note-info" id="overrideBanner" hidden>
+      <span id="overrideText"></span><span class="grow"></span>
+      <button class="btn btn-sm" id="resetAllBtn" type="button">Reset all to environment</button>
+    </div>
+    <div class="banner note note-warn" id="readonlyBanner" hidden>Connection settings are read-only in this deployment (<code>ALLOW_UI_CONNECTIONS=false</code>). The values below come from the environment.</div>
+
+    <div class="dash">
+      <div class="card hero">
+        <div class="hero-top"><h2>Status</h2><button class="btn btn-sm hero-btn" id="probeBtn" type="button">Check again</button></div>
+        <div class="hero-nums">
+          <div class="n-ok"><b id="hReady">–</b><span>ready</span></div>
+          <div class="n-warn"><b id="hWarn">–</b><span>to check</span></div>
+          <div class="n-bad"><b id="hDown">–</b><span>not working</span></div>
+        </div>
+        <p class="hero-meta" id="probeMeta">Checking …</p>
+      </div>
+      <div class="card flowcard">
+        <div class="card-top"><div><h2>Data flow</h2><p>Where the generated rows travel. A moving line carries data, a red one stops at a failing step.</p></div></div>
+        <div id="flow" class="flow"></div>
+        <div class="flow-legend"><span><i class="lg-on"></i>data can flow</span><span><i class="lg-bad"></i>stops here</span><span><i class="lg-off"></i>not in use</span><span><i class="lg-info"></i>observed only, never written to</span></div>
+      </div>
+      <div class="card issues">
+        <div class="card-top"><h2>Needs attention</h2><span class="count" id="issueCount" hidden></span></div>
+        <div id="issues" class="issue-list"></div>
+      </div>
+    </div>
+
+    <div class="section-title"><h2>Targets</h2><p>The generator writes here. Each one is checked in four steps: settings, network, login, objects. Click a card to change its settings.</p></div>
+    <div class="svc-grid" id="svcGrid"></div>
+    <div class="section-title"><h2>Observed only</h2><p>Nothing is written here. Each card lists what is registered or running there right now. Leave a card empty if you do not use it.</p></div>
+    <div class="svc-grid" id="infoGrid"></div>
+
+    <div class="section-title"><h2>What differs per platform</h2><p>The producer is the same everywhere. What this page can show depends on where Kafka runs. Your setup is highlighted.</p></div>
+    <div class="card"><table class="data cmp" id="platformTable">
+      <tr><th></th><th data-fl="kafka">Apache Kafka</th><th data-fl="confluent_platform">Confluent Platform</th><th data-fl="confluent_cloud">Confluent Cloud</th></tr>
+      <tr><td>Brokers</td><td data-fl="kafka">Host and port, often without login</td><td data-fl="confluent_platform">SASL_SSL with users and the platform's own CA file</td><td data-fl="confluent_cloud">One public endpoint, SASL_SSL, cluster API key and secret</td></tr>
+      <tr><td>Schema Registry</td><td data-fl="kafka">Optional, any registry with the Confluent API</td><td data-fl="confluent_platform">HTTPS URL, same CA file</td><td data-fl="confluent_cloud">Own endpoint and its own API key</td></tr>
+      <tr><td>Kafka Connect</td><td data-fl="kafka"><span class="pill pill-ok">shown</span> REST URL of your Connect cluster</td><td data-fl="confluent_platform"><span class="pill pill-ok">shown</span> REST URL: connectors, tasks, states</td><td data-fl="confluent_cloud"><span class="pill pill-off">not shown</span> Managed connectors, only through the Cloud API</td></tr>
+      <tr><td>Flink SQL</td><td data-fl="kafka"><span class="pill pill-off">not shown</span> Open source Flink has no statements API</td><td data-fl="confluent_platform"><span class="pill pill-ok">shown</span> CMF URL: statements and their phase</td><td data-fl="confluent_cloud"><span class="pill pill-off">not shown</span> Regional Flink API with its own key</td></tr>
+    </table></div>
+    <p class="hint foot-note">Values come from the environment (ConfigMap, Secret or <code>.env</code>). A change made here is stored on the shared volume and used by this page and the API on every replica. The scheduled CronJob and the init Job keep reading the environment, so a test against another database never redirects the continuous stream.</p>
+  </section>
 
   <!-- ============ Generate ============ -->
-  <section class="panel on" id="tab-gen">
-    <h2>Targets</h2>
-    <div class="cards" id="targets"><div class="card">checking targets ...</div></div>
+  <section class="view" id="view-generate">
+    <header class="page-head">
+      <div><h1>Generate</h1><p class="tagline">Customers with one policy each, with the defects you choose.</p></div>
+      <ol class="stepbar" id="genSteps">
+        <li data-s="choose" class="active"><i>1</i><div><b>Choose</b><span>Language, size, defects</span></div></li>
+        <li data-s="generate"><i>2</i><div><b>Generate</b><span>Not started</span></div></li>
+        <li data-s="send"><i>3</i><div><b>Send</b><span>Pick a target afterwards</span></div></li>
+      </ol>
+    </header>
+
     <form id="form" onsubmit="event.preventDefault();startGeneration(false)">
-      <h2>Settings</h2>
-      <div class="grid">
-        <div><label>Locale</label>
-          <div class="radio"><label><input type="radio" name="locale" value="en_US" checked> English (US)</label>
-          <label><input type="radio" name="locale" value="de"> German</label></div>
-          <div class="hint">Language of the values, CSV headers and the Oracle table set (_EN / _DE)</div></div>
-        <div><label for="record_count">Number of records</label>
-          <input type="number" id="record_count" name="record_count" value="2000" min="10" max="100000">
-          <div class="hint">Customers to generate, each gets one policy (10 to 100,000)</div></div>
+      <div class="gen-top">
+        <div class="card pad">
+          <div class="card-top"><div><h2>Dataset</h2><p>Language and size</p></div></div>
+          <div class="stack">
+            <div>
+              <div class="lbl">Language</div>
+              <div class="seg" id="localeSeg"><button type="button" class="on" data-v="en_US">English (US)</button><button type="button" data-v="de">Deutsch</button></div>
+              <div class="hint" id="localeHint"></div>
+            </div>
+            <div>
+              <label class="lbl" for="record_count">Customers</label>
+              <div class="count-row"><input type="number" id="record_count" value="2000" min="10" max="100000" class="num">
+                <div class="chips" id="countChips"><button type="button" class="chip" data-n="100">100</button><button type="button" class="chip" data-n="2000">2,000</button><button type="button" class="chip" data-n="10000">10,000</button><button type="button" class="chip" data-n="100000">100,000</button></div></div>
+              <div class="hint">10 to 100,000. Every customer gets exactly one policy.</div>
+            </div>
+            <div>
+              <div class="lbl">Age that counts as normal</div>
+              <div class="age-row"><input type="number" id="age_min" value="18" min="0" max="120" aria-label="Youngest normal age"><span>to</span><input type="number" id="age_max" value="90" min="0" max="120" aria-label="Oldest normal age"><span>years</span></div>
+              <div class="hint">The SQL and Flink rules in this repository check 18 to 90. Change both together.</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card pad">
+          <div class="card-top"><div><h2>What you will get</h2><p id="mixTitle"></p></div></div>
+          <div class="mix-big"><b id="mixClean">–</b><span>of the customers are clean</span></div>
+          <div class="mixbar" id="mixbar" role="img" aria-label="Share of clean and defective customers"></div>
+          <div class="legend" id="legend"></div>
+        </div>
+
+        <div class="card hero gen-hero">
+          <div class="hero-top"><h2>Your dataset</h2><span class="hero-tag" id="heroLocale">English</span></div>
+          <div class="hero-nums two">
+            <div class="n-ok"><b id="hCust">2,000</b><span>customers</span></div>
+            <div class="n-warn"><b id="hBad">0</b><span>with a defect</span></div>
+          </div>
+          <div class="hero-actions">
+            <button type="submit" class="btn hero-btn" id="genBtn">Generate</button>
+            <button type="button" class="btn hero-ghost" id="pvBtn" onclick="startGeneration(true)">Try with 10</button>
+          </div>
+          <div id="progress" hidden><div class="progress"><i id="bar"></i></div></div>
+          <p class="hero-meta" id="progressText">Files are written first. You choose the target afterwards.</p>
+        </div>
       </div>
-      <h2>Data quality rules (% of customers with the issue)</h2>
-      <div class="grid">
-        <div><label for="missing_emails">Missing e-mail</label><input type="number" id="missing_emails" value="5" min="0" max="100" step="0.5"><div class="hint">Governance flag <code>missingmail</code></div></div>
-        <div><label for="malformed_emails">Malformed e-mail</label><input type="number" id="malformed_emails" value="2" min="0" max="100" step="0.5"><div class="hint">No top-level domain, flag <code>wrongmail</code></div></div>
-        <div><label for="missing_marital_status">Missing marital status</label><input type="number" id="missing_marital_status" value="3" min="0" max="100" step="0.5"><div class="hint">Flag <code>missingmarital</code></div></div>
-        <div><label for="out_of_range_ages">Out-of-range age</label><input type="number" id="out_of_range_ages" value="1" min="0" max="100" step="0.5"><div class="hint">Younger than 18 or older than 90, flag <code>outofrangeage</code></div></div>
-      </div>
-      <div class="row right"><button type="button" class="btn" onclick="startGeneration(true)">Preview (10 records)</button>
-        <button type="submit" class="btn primary" id="genBtn">Generate all records</button></div>
+
+      <div class="section-title"><h2>Defects to plant</h2><p>One card per rule. The share is applied to the customers; the wrong value sits in the real field.</p></div>
+      <div class="rule-grid" id="rules"></div>
     </form>
-    <div id="progress" class="hidden" style="margin-top:18px"><div class="bar"><div id="bar"></div></div><div class="hint" id="progressText">0%</div></div>
-    <div id="result" class="hidden">
-      <h2>Result</h2>
+
+    <div class="section-title"><h2>Example rows</h2><p id="sampleNote"></p></div>
+    <div class="card">
+      <div class="card-head"><div class="tabs" id="sampleTabs">
+          <button type="button" class="on" data-t="customers">Customers</button><button type="button" data-t="policies">Policies</button>
+          <button type="button" data-t="kafka">Kafka message</button><button type="button" data-t="csv">CSV</button><button type="button" data-t="sql">Database row</button>
+        </div><span class="hint" id="sampleHint"></span></div>
+      <div id="samplePane"></div>
+    </div>
+
+    <div id="result" hidden>
+      <div class="section-title"><h2>Result</h2><p id="resultMeta"></p><span class="grow"></span><div class="row" id="downloads"></div></div>
       <div class="kpis" id="kpis"></div>
-      <div class="row" id="downloads"></div>
-      <h2>Send to</h2>
-      <div class="row">
-        <button class="btn primary" id="sendPostgres" onclick="send('postgres')">Send to PostgreSQL</button>
-        <button class="btn primary" id="sendKafka" onclick="send('kafka')">Send to Kafka</button>
-        <select id="kafkaFormat" style="width:auto" data-configured="{{ kafka_default_format }}" onchange="formatWarn()">
-          <option value="json" {% if kafka_default_format=='json' %}selected{% endif %}>JSON</option>
-          <option value="avro" {% if kafka_default_format=='avro' %}selected{% endif %}>Avro (Schema Registry)</option></select>
-        <button class="btn primary" id="sendOracle" onclick="send('oracle')">Send to Oracle</button>
+      <div class="section-title"><h2>Send to</h2><p>Each target can be used as often as you like. A click on the gear opens its settings.</p></div>
+      <div class="targets" id="sendTargets"></div>
+      <div id="formatWarn" class="note note-warn" hidden style="margin-top:12px">This deployment is set up for <b>Avro</b>. JSON messages cannot be read by Avro based Flink tables and Connect converters and end up as errors there.</div>
+      <div class="log" id="sendLog" style="margin-top:12px"></div>
+      <div class="section-title"><h2>First rows of this dataset</h2><p>Click a row to see every field and the policy.</p></div>
+      <div class="card">
+        <div class="card-head"><div class="tabs" id="pvTabs"><button type="button" class="on" data-t="c">Customers</button><button type="button" data-t="p">Policies</button></div></div>
+        <div id="pvPane"></div>
       </div>
-      <div id="formatWarn" class="msg warn hidden">The platform is set up for <b>Avro</b>. JSON messages cannot be read by the Avro-based Flink tables and Connect converters, they end up as errors there.</div>
-      <div id="sendLog"></div>
-      <h2>Preview</h2>
-      <div class="hint">Customers</div><div class="scroll"><table id="pvC"></table></div>
-      <div class="hint" style="margin-top:10px">Policies</div><div class="scroll"><table id="pvP"></table></div>
     </div>
   </section>
 
   <!-- ============ Live stream ============ -->
-  <section class="panel" id="tab-stream">
-    <h2>Continuous generation</h2>
-    <p>On OpenShift a <b>CronJob</b> runs every minute and loops with a 10 second interval inside the run, so new rows reach the sinks every 10 seconds
-      (Kubernetes cannot schedule faster than once a minute). This page runs the same code once, on this pod.</p>
-    <div class="grid">
-      <div><label for="sCust">New customers per round</label><input type="number" id="sCust" value="5" min="0" max="5000"></div>
-      <div><label for="sUpd">Updates per round (PostgreSQL)</label><input type="number" id="sUpd" value="3" min="0" max="5000"><div class="hint">Policy status/claims and customer contact data: these become CDC <code>update</code> events</div></div>
+  <section class="view" id="view-stream">
+    <header class="page-head"><div><h1>Live stream</h1><p class="tagline">New customers and updates, one round at a time.</p></div></header>
+    <div class="stream-top">
+      <div class="card pad">
+        <div class="card-top"><div><h2>One round</h2><p>What a single round writes</p></div></div>
+        <div class="stack">
+          <div class="fields">
+            <div><label class="lbl" for="sCust">New customers</label><input type="number" id="sCust" value="{{ stream.customers }}" min="0" max="5000">
+              <div class="hint">Inserted with one policy each. In the change stream these are <code>c</code> events.</div></div>
+            <div><label class="lbl" for="sUpd">Updates in PostgreSQL</label><input type="number" id="sUpd" value="{{ stream.updates }}" min="0" max="5000">
+              <div class="hint">Policy status, claims, contact data, repaired e-mails: <code>u</code> events.</div></div>
+          </div>
+          <div><div class="lbl">Write to</div><div class="row" id="streamSinks"></div></div>
+          <div class="row"><button class="btn btn-primary" type="button" id="streamBtn" onclick="streamOnce()">Run one round now</button></div>
+        </div>
+      </div>
+
+      <div class="card hero stream-hero" id="autoCard">
+        <div class="hero-top"><h2>Repeat</h2><span class="hero-tag" id="autoState">stopped</span></div>
+        <div class="hero-nums one"><div class="n-ok"><b id="autoCount">–</b><span id="autoCountLabel">seconds between rounds</span></div></div>
+        <div class="repeat-row">
+          <label for="autoEvery">Every</label>
+          <input type="number" id="autoEvery" value="{{ stream.interval }}" min="1" max="3600" aria-label="Seconds between rounds">
+          <span>seconds</span>
+          <div class="chips" id="autoChips"><button type="button" class="chip" data-s="2">2</button><button type="button" class="chip" data-s="5">5</button><button type="button" class="chip" data-s="10">10</button><button type="button" class="chip" data-s="30">30</button><button type="button" class="chip" data-s="60">60</button></div>
+        </div>
+        <div class="hero-actions"><button class="btn hero-btn" type="button" id="autoBtn" onclick="toggleAuto()">Start repeating</button></div>
+        <p class="hero-meta" id="autoHint">Runs in this browser tab, with the values on the left.</p>
+      </div>
+
+      <div class="card pad">
+        <div class="card-top"><div><h2>This session</h2><p>Since this page was opened</p></div></div>
+        <div class="tiles" id="streamTiles"></div>
+      </div>
     </div>
-    <div class="row"><label style="margin:0"><input type="checkbox" class="ssink" value="postgres" checked> PostgreSQL</label>
-      <label style="margin:0"><input type="checkbox" class="ssink" value="kafka"> Kafka</label>
-      <label style="margin:0"><input type="checkbox" class="ssink" value="oracle"> Oracle</label></div>
-    <div class="row"><button class="btn primary" onclick="streamOnce()">Run one round now</button>
-      <button class="btn" id="autoBtn" onclick="toggleAuto()">Start auto-run every 10 s (this browser)</button></div>
-    <div id="streamLog"></div>
+
+    <div class="section-title"><h2>Activity</h2><p>Newest first, the last 30 rounds from this browser. Every round is also stored under <a href="#runs">History</a>.</p></div>
+    <div class="card pad"><div class="log" id="streamLog"><p class="muted">No round yet.</p></div></div>
+
+    <div class="section-title"><h2>The scheduled stream on OpenShift</h2><p>Independent of this page. It reads its values from the environment.</p></div>
+    <div class="card pad">
+      <div class="facts">
+        <div><span>Starts</span><b>every minute</b><small>Kubernetes CronJob</small></div>
+        <div><span>Round every</span><b>{{ stream.interval }} s</b><small><code>STREAM_INTERVAL_SECONDS</code></small></div>
+        <div><span>Loops for</span><b>{{ stream.duration }} s</b><small><code>STREAM_DURATION_SECONDS</code></small></div>
+        <div><span>Per round</span><b>{{ stream.customers }} new, {{ stream.updates }} updates</b><small><code>STREAM_CUSTOMERS</code>, <code>STREAM_UPDATES</code></small></div>
+        <div><span>Writes to</span><b>{{ stream.sinks|join(', ') or 'nothing' }}</b><small><code>STREAM_SINKS</code></small></div>
+        <div><span>Keeps at most</span><b>{{ '{:,}'.format(stream.max_customers) if stream.max_customers else 'all' }} customers</b><small><code>STREAM_MAX_CUSTOMERS</code></small></div>
+      </div>
+      <p class="hint" style="margin-top:14px">A CronJob cannot start more often than once a minute, so one run loops. To change the pace of the scheduled stream, set the variables in the ConfigMap; the repeat timer above only drives this browser tab.</p>
+    </div>
   </section>
 
   <!-- ============ Validate ============ -->
-  <section class="panel" id="tab-val">
-    <h2>End-to-end validation</h2>
-    <p>PostgreSQL (logical decoding, publication, slot lag) &rarr; Kafka (brokers, replication, produce and consume round trip) &rarr; Schema Registry &rarr; Debezium
-      connector &rarr; Flink SQL statements &rarr; row counts per stage (PostgreSQL vs CDC topic vs curated topic vs governance violations).</p>
-    <div class="row"><button class="btn primary" id="valBtn" onclick="validate()">Run validation</button>
-      <label style="margin:0"><input type="checkbox" id="canary" checked> include produce/consume round trip</label></div>
-    <div id="valSummary" class="kpis" style="margin-top:14px"></div>
-    <div class="scroll" style="max-height:520px;margin-top:12px"><table id="valTable"></table></div>
+  <section class="view" id="view-validate">
+    <header class="page-head"><div><h1>Validate pipeline</h1><p class="tagline">The deep check, from the database to the Flink statements.</p></div>
+      <div class="head-actions"><label class="switch" title="Write one test message and read it back"><input type="checkbox" id="canary" checked><span>Round-trip message</span></label>
+        <button class="btn btn-primary" id="valBtn" type="button" onclick="validate()">Run validation</button></div></header>
+    <div class="val-intro">
+      <div class="card pad">
+        <h2>What this does</h2>
+        <p>Connections tells you whether each service answers. This page goes further and asks whether the <b>whole chain</b> works: is the database set up for change capture, did every row arrive in Kafka, are the schemas registered, is the connector running, are the Flink statements alive, and do the numbers match from stage to stage.</p>
+        <p>Everything is read only, with one exception you can switch off: the round-trip message.</p>
+      </div>
+      <div class="card pad tint-lilac">
+        <h2>What is the round-trip message?</h2>
+        <p>One small test message is written to the topic <code>{{ stream.canary_topic }}</code> and read back with a new consumer group. If it comes back, producing, the listener address the brokers hand out, the access rules and fetching all work. A broker can answer a login and still fail at exactly these points.</p>
+        <p>It never touches the customer or policy topics. Switch it off for a strictly read-only run.</p>
+      </div>
+    </div>
+    <div class="kpis" id="valSummary"></div>
+    <div class="val-grid" id="valAreas"></div>
   </section>
 
-  <!-- ============ Runs ============ -->
-  <section class="panel" id="tab-runs">
-    <h2>Generator runs (all pods)</h2>
+  <!-- ============ History ============ -->
+  <section class="view" id="view-runs">
+    <header class="page-head"><div><h1>History</h1><p class="tagline">What ran, what was generated, and what is in the database now.</p></div>
+      <div class="head-actions"><button class="btn" type="button" id="runsRefresh" onclick="loadHistory()">Refresh</button></div></header>
     <div class="kpis" id="runStats"></div>
-    <div class="row"><button class="btn" onclick="loadRuns()">Refresh</button></div>
-    <div class="scroll" style="max-height:520px;margin-top:12px"><table id="runTable"></table></div>
+
+    <div class="section-title"><h2>Streaming rounds</h2><p>Every round of every pod: the CronJob and the rounds started on the Live stream page. Stored in the table <code>generator_runs</code>.</p></div>
+    <div class="card">
+      <div class="card-pad" id="runChartBox"><div class="runchart" id="runChart"></div><div class="runchart-legend"><span><i class="ok"></i>successful round</span><span><i class="bad"></i>failed round</span><span>bar height: duration</span></div></div>
+      <div id="runTable"></div>
+    </div>
+
+    <div class="section-title"><h2>Generated datasets</h2><p id="jobsNote">Files from the Generate page that are still on the volume.</p></div>
+    <div class="card"><div id="jobTable"></div></div>
+
+    <div class="section-title"><h2>Rows in PostgreSQL</h2><p>The newest customers with their policy, read only. Click a row to see every value.</p><span class="grow"></span>
+      <div class="seg" id="rowFilter"><button type="button" class="on" data-f="">Newest</button><button type="button" data-f="flagged">With a defect</button><button type="button" data-f="changed">Changed by an update</button></div></div>
+    <div class="card"><div id="rowTable"></div></div>
   </section>
+
+  <!-- ============ Guide ============ -->
+  <section class="view" id="view-guide">
+    <header class="page-head"><div><h1>Guide</h1><p class="tagline">What the data looks like, and how to join it.</p></div></header>
+    {% include "_guide.html" %}
+  </section>
+
+{% include "_foot.html" %}
 </div></main>
-<script src="/static/app.js"></script>
+</div>
+
+<!-- ============ connection editor (modal) ============ -->
+<div class="modal" id="drawer" hidden>
+  <div class="scrim" data-close></div>
+  <div class="modal-panel lg" role="dialog" aria-modal="true" aria-labelledby="drawerTitle">
+    <div class="modal-head"><div class="svc-icon" id="drawerIcon"></div><div class="grow"><h2 id="drawerTitle"></h2><p id="drawerRole"></p></div>
+      <span id="drawerPill"></span>
+      <button class="icon-btn flat" type="button" data-close aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="modal-tabs tabs" id="drawerTabs"></div>
+    <div class="modal-body" id="drawerBody"></div>
+    <div class="modal-foot">
+      <button class="btn btn-ghost btn-danger" type="button" id="drawerReset">Reset to environment</button>
+      <span class="grow"></span>
+      <button class="btn" type="button" id="drawerTest">Test connection</button>
+      <button class="btn btn-primary" type="button" id="drawerSave">Save and use</button>
+    </div>
+  </div>
+</div>
+
+<!-- ============ dialog: confirm, record, details ============ -->
+<div class="modal top" id="dlg" hidden>
+  <div class="scrim" data-dlg-close></div>
+  <div class="modal-panel" id="dlgPanel" role="dialog" aria-modal="true" aria-labelledby="dlgTitle">
+    <div class="modal-head"><div class="grow"><h2 id="dlgTitle"></h2><p id="dlgSub"></p></div>
+      <button class="icon-btn flat" type="button" data-dlg-close aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div class="modal-body" id="dlgBody"></div>
+    <div class="modal-foot" id="dlgFoot"></div>
+  </div>
+</div>
+
+<script>window.DATAGEN = {kafkaDefaultFormat: {{ kafka_default_format|tojson }}, stream: {{ stream|tojson }}};</script>
+<script src="/static/app.js?v={{ asset_v }}"></script>
 </body></html>

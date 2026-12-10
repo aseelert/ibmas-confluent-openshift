@@ -26,7 +26,7 @@ cfctl - create, delete and rebuild the Confluent/Flink demo on OpenShift
   cfctl rebuild-if-expired          recreate all when the trial is over (use with --yes)
   cfctl help
 
-components: operator platform postgres connect cdc kafkaui flink monitoring routes flinksql   (aliases: kafka kraft sr c3 -> platform, cmf -> flink)
+components: operator platform postgres connect cdc kafkaui flink monitoring routes flinksql insurance   (aliases: kafka kraft sr c3 -> platform, cmf -> flink)
 flags:      --dry-run  --yes|-y  --crds (delete all: also remove cluster CRDs)  --namespace NS
             --server URL  --user NAME  --password-stdin
 U

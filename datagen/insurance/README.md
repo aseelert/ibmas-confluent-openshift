@@ -55,6 +55,36 @@ datagen/insurance/scripts/validate.sh          # end-to-end check
 `CMF_ENVIRONMENT`, topic names (`CDC_*`, `CURATED_*`, `GOVERNANCE_TOPIC`, `AGGREGATE_TOPIC`), `STREAM_*`.
 Empty values count as unset.
 
+`POSTGRES_JDBC_URL` and `ORACLE_JDBC_URL` are an optional second way to give the address (`jdbc:postgresql://host:5432/db?sslmode=require`,
+`jdbc:oracle:thin:@//host:1521/service`). They are split into the single variables at start; if both are set, the URL wins.
+
+### What is needed, and what is only looked at
+
+| Service | Role | Needed |
+| --- | --- | --- |
+| PostgreSQL, Kafka, Oracle | targets, the generator writes here | each one only if you send to it |
+| Schema Registry | holds the Avro schemas | only for `KAFKA_MESSAGE_FORMAT=avro` |
+| Kafka Connect (`CONNECT_URL`), Flink via CMF (`CMF_URL`) | never written to | only read by "Validate pipeline" |
+
+### Connections page: environment first, changeable in the UI
+
+Every connection value comes from the environment. The Connections page shows the active value and its source and lets you
+replace it (for example another JDBC URL), test it without saving, and reset it. A saved change is written to
+`<OUTPUT_DIR>/connections.json` (mode 0600, on the shared volume) and is used by the UI and the API of every replica.
+The CronJob and the init Job never read that file, so a test against another database does not redirect the continuous stream.
+Secrets can be written but are never returned by the API. `ALLOW_UI_CONNECTIONS=false` makes the page read-only; use that when
+the Route is reachable without login, because otherwise anybody who reaches the page can point the saved credentials at another host.
+
+Each service is checked in four steps and the first failing one is named: variables set, address reachable (DNS and TCP),
+login accepted, objects present (database, schema, tables, topics, subjects, connector, statements). Nothing is written.
+For PostgreSQL the page can create what is missing (database, schema, tables, grants, publication); an existing role keeps its password.
+
+### Apache Kafka, Confluent Platform, Confluent Cloud
+
+The producer is the same for all three; address, security and CA differ. `KAFKA_FLAVOR` (`auto` by default: a `.confluent.cloud`
+address means Cloud, a Connect or CMF URL means Platform) only selects the checks and hints. Examples are in `.env.example` and in
+the Guide inside the application. Connect and Flink validation is not available for Confluent Cloud, which manages both through its own API.
+
 ## Governance and Flink SQL
 
 Select `insurance-demo` in CMF to find the insurance statements. The setup creates `insurance-sql-pool` and `insurance-catalog` for that environment. The catalog points to the same Kafka brokers and Schema Registry used by retail. See [why the demo uses two pools](../../README.md#why-two-pools).
@@ -87,5 +117,12 @@ UI without CDN dependencies and with correct button ids; job state shared betwee
 
 ## Tested and not tested
 
-Tested locally: unit tests, PostgreSQL, Kafka Avro, Oracle Free, Debezium CDC, `validate` (25 pass, 0 fail),
-governance SQL in Flink 2.3 batch mode, UI with Playwright. The current streaming SQL requires live CMF verification. Existing insurance output topics created by legacy KafkaTopic manifests need compatible Schema Registry subjects or a planned migration before starting these statements.
+Tested locally: unit tests (47, including characterization tests that pin the original Kafka and Oracle variables, schemas and
+table names), PostgreSQL, Kafka JSON and Avro with Schema Registry (Apache Kafka in Docker), Oracle Free, Debezium CDC, `validate`,
+governance SQL in Flink 2.3 batch mode. Tested on OpenShift with Confluent Platform (SASL_SSL, private CA): connection checks for
+PostgreSQL, Kafka, Schema Registry, Connect and CMF, an Avro send and a PostgreSQL write from inside the cluster, and database
+creation on a scratch database.
+
+Not tested: Confluent Cloud against a real cluster (only the configuration checks and the client configuration are covered by unit
+tests), and the Oracle path after the Connections page was added (the Oracle sink code itself is unchanged).
+The current streaming SQL requires live CMF verification. Existing insurance output topics created by legacy KafkaTopic manifests need compatible Schema Registry subjects or a planned migration before starting these statements.

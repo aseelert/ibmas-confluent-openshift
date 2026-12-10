@@ -1,4 +1,5 @@
 import asyncio
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal, Optional
 
@@ -9,7 +10,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel, Field
 
-from . import service, validation
+from . import connections, pg_admin, probe, service, validation
 from .config import settings
 from .sinks.postgres import PostgresSink, connect as pg_connect
 
@@ -20,7 +21,18 @@ app = FastAPI(title="Insurance Data Generator API", version="2.0.0",
                           "and validates the pipeline PostgreSQL -> Debezium -> Kafka -> Flink SQL.",
               docs_url="/swagger", redoc_url=None)
 templates = Jinja2Templates(directory=str(BASE / "templates"))
+# A new image must not be served with the script and stylesheet a browser cached from the old one: the URL carries their change time.
+templates.env.globals["asset_v"] = int(max((BASE / "static" / f).stat().st_mtime for f in ("app.js", "app.css")))
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
+
+
+@app.middleware("http")
+async def use_current_connections(request: Request, call_next):
+    # Connection overrides are stored in a file on the shared volume. One stat call per request keeps every replica on the
+    # targets that were saved last, whichever replica saved them.
+    if not request.url.path.startswith("/static"):
+        connections.apply()
+    return await call_next(request)
 
 
 class AgeRangeModel(BaseModel):
@@ -63,6 +75,27 @@ class SendRequest(BaseModel):
     message_format: Optional[str] = Field(default=None, pattern="^(json|avro|JSON|AVRO)$")
 
 
+class ConnectionValues(BaseModel):
+    """Setting name -> value. null removes the override (back to the environment); an empty secret leaves the secret unchanged."""
+    values: dict[str, Optional[str | int | bool]] = Field(default_factory=dict)
+
+
+class ProbeRequest(BaseModel):
+    services: Optional[list[Literal["postgres", "kafka", "schema_registry", "oracle", "connect", "flink"]]] = None
+    values: dict[str, Optional[str | int | bool]] = Field(default_factory=dict)
+    force: bool = False              # also test a service that is switched off (the editor tests before enabling)
+
+
+class ProvisionRequest(BaseModel):
+    admin_user: Optional[str] = Field(default=None, max_length=63)
+    admin_password: Optional[str] = Field(default=None, max_length=256)
+
+
+class SampleRequest(BaseModel):
+    locale: str = Field(default="en_US", pattern="^(en_US|de)$")
+    age_ranges: AgeRangesModel = AgeRangesModel()
+
+
 class StreamRequest(BaseModel):
     sinks: Optional[list[Literal["postgres", "kafka", "oracle"]]] = Field(default=None, min_length=1)
     customers: Optional[int] = Field(default=None, ge=0, le=5000)
@@ -86,8 +119,11 @@ def completed(job_id: str) -> dict:
 # ---- UI and health ---------------------------------------------------------------------------------------------------------
 @app.get("/", response_class=HTMLResponse)
 async def root(request: Request):
-    return templates.TemplateResponse(request, "index.html", {"kafka_default_format": settings.KAFKA_MESSAGE_FORMAT,
-                                                              "pod": settings.POD_NAME})
+    stream = {"interval": settings.STREAM_INTERVAL_SECONDS, "duration": settings.STREAM_DURATION_SECONDS,
+              "customers": settings.STREAM_CUSTOMERS, "updates": settings.STREAM_UPDATES, "sinks": settings.stream_sink_list,
+              "max_customers": settings.STREAM_MAX_CUSTOMERS, "canary_topic": settings.KAFKA_CANARY_TOPIC}
+    return templates.TemplateResponse(request, "index.html", {"kafka_default_format": settings.KAFKA_MESSAGE_FORMAT, "stream": stream,
+                                                              "pod": settings.POD_NAME, "standalone": False})
 
 
 @app.get("/healthz")
@@ -111,6 +147,78 @@ async def targets():
     loop = asyncio.get_running_loop()
     return {"pod": settings.POD_NAME, "targets": await loop.run_in_executor(None, service.sink_status),
             "kafka_default_format": settings.KAFKA_MESSAGE_FORMAT, "stream_sinks": settings.stream_sink_list}
+
+
+# ---- connections: environment defaults, UI overrides, staged check ------------------------------------------------------------
+def _editable():
+    if not settings.ALLOW_UI_CONNECTIONS:
+        raise HTTPException(403, "Connection settings are read-only in this deployment (ALLOW_UI_CONNECTIONS=false)")
+
+
+@app.get("/api/connections")
+async def get_connections():
+    """Effective connection settings per service with their source (ui, env, default). Secrets are never returned."""
+    return connections.describe()
+
+
+@app.put("/api/connections")
+async def put_connections(body: ConnectionValues):
+    """Store overrides. They are used by this UI and API on every replica; Jobs and CronJobs keep the environment."""
+    _editable()
+    try:
+        connections.update(body.values)
+    except connections.ConnectionError_ as e:
+        raise HTTPException(422, str(e)) from None
+    return connections.describe()
+
+
+@app.delete("/api/connections")
+async def delete_connections(service: Optional[str] = None):
+    """Remove the overrides of one service (or all): the environment values apply again."""
+    _editable()
+    try:
+        connections.reset(service)
+    except connections.ConnectionError_ as e:
+        raise HTTPException(422, str(e)) from None
+    return connections.describe()
+
+
+@app.get("/api/probe")
+async def get_probe(service: Optional[str] = None):
+    """Staged check of the active settings: configured -> reachable -> authenticated -> ready. Writes nothing."""
+    names = [n.strip() for n in service.split(",")] if service else None
+    if names and set(names) - probe.PROBES.keys():
+        raise HTTPException(422, f"Unknown service. Choose from {', '.join(probe.PROBES)}.")
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, lambda: probe.run(services=names))
+
+
+@app.post("/api/probe")
+async def post_probe(body: ProbeRequest):
+    """The same check for values that are not saved yet ("Test connection" in the editor)."""
+    if body.values:
+        _editable()
+    try:
+        cfg = connections.candidate(body.values)
+    except connections.ConnectionError_ as e:
+        raise HTTPException(422, str(e)) from None
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, lambda: probe.run(cfg, body.services, body.force))
+
+
+@app.post("/api/postgres/provision")
+async def postgres_provision(body: ProvisionRequest = ProvisionRequest()):
+    """Create what is missing in PostgreSQL: database, schema, tables, grants, publication. Existing roles keep their password.
+    Without administrator credentials the configured user is used."""
+    _editable()
+    loop = asyncio.get_running_loop()
+    return await loop.run_in_executor(None, lambda: pg_admin.provision(settings, body.admin_user or None, body.admin_password))
+
+
+@app.post("/api/sample")
+async def sample(body: SampleRequest = SampleRequest()):
+    """Example records before anything is generated: three clean customers and one per quality rule, so every defect is visible."""
+    return service.sample_records(body.locale, body.age_ranges.model_dump())
 
 
 # ---- generation (same routes as before) -------------------------------------------------------------------------------------
@@ -213,6 +321,12 @@ async def validate(canary: bool = True, scope: Optional[str] = None):
         raise HTTPException(422, str(error)) from error
 
 
+@app.get("/api/validate/catalog")
+async def validate_catalog():
+    """What the validation checks and why, without running it."""
+    return {"areas": validation.catalog(), "canary_topic": settings.KAFKA_CANARY_TOPIC}
+
+
 @app.get("/api/runs")
 async def runs(limit: int = 20):
     pg = PostgresSink()
@@ -238,13 +352,59 @@ async def runs(limit: int = 20):
         return JSONResponse({"runs": [], "stats": None, "error": str(e)})
 
 
+@app.get("/api/jobs")
+async def jobs(limit: int = 20):
+    """The datasets generated on the Generate page that are still on the volume, newest first."""
+    return {"jobs": service.list_jobs(max(1, min(limit, 100))), "keep_hours": settings.MAX_JOB_AGE_HOURS}
+
+
+CUSTOMER_COLS = ["cust_id", "first_name", "last_name", "gender", "date_of_birth", "street_address", "city", "phone_number",
+                 "email_address", "marital_status", "occupation", "date_joined", "annual_income", "health_status",
+                 "preferred_contact", "governance", "locale", "source_system", "created_at", "updated_at"]
+POLICY_COLS = ["contract_id", "cust_id", "policy_type", "policy_start_date", "policy_end_date", "premium_amount", "coverage_amount",
+               "deductible", "policy_status", "claim_count", "last_payment_date", "insurer_name", "payment_frequency",
+               "special_benefits", "locale", "source_system", "created_at", "updated_at"]
+
+
+@app.get("/api/rows")
+async def rows(limit: int = 25, flagged: bool = False, changed: bool = False):
+    """Read-only look at what is in PostgreSQL right now: the newest customers with their policy, for a review by eye.
+    `flagged` keeps the customers the generator planted a defect in, `changed` the ones an update touched after the insert."""
+    pg = PostgresSink()
+    if not pg.enabled:
+        return {"rows": [], "error": None, "enabled": False}
+    s, n = settings.POSTGRES_SCHEMA, max(1, min(limit, 200))
+    where = [w for w, on in (("c.governance <> ''", flagged), ("c.updated_at > c.created_at + interval '1 second'", changed)) if on]
+    loop = asyncio.get_running_loop()
+
+    def q():
+        with pg_connect() as conn:
+            cur = conn.execute(
+                f"""SELECT {', '.join('c.' + c for c in CUSTOMER_COLS)}, {', '.join('p.' + c + ' AS p_' + c for c in POLICY_COLS)}
+                    FROM {s}.customers c LEFT JOIN LATERAL (SELECT * FROM {s}.policies p WHERE p.cust_id = c.cust_id
+                                                            ORDER BY p.contract_id LIMIT 1) p ON true
+                    {'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY c.updated_at DESC, c.cust_id DESC LIMIT %s""", (n,))
+            out = []
+            for r in cur.fetchall():
+                vals = [v.isoformat() if hasattr(v, "isoformat") else float(v) if isinstance(v, Decimal) else v for v in r]
+                out.append({"customer": dict(zip(CUSTOMER_COLS, vals[:len(CUSTOMER_COLS)])),
+                            "policy": dict(zip(POLICY_COLS, vals[len(CUSTOMER_COLS):])) if vals[len(CUSTOMER_COLS)] is not None else None})
+            return out
+
+    try:
+        return JSONResponse({"rows": await loop.run_in_executor(None, q), "enabled": True, "error": None,
+                             "table": f"{s}.customers"})
+    except Exception as e:
+        return JSONResponse({"rows": [], "enabled": True, "error": str(e).splitlines()[0]})
+
+
 # ---- documentation pages (kept) ------------------------------------------------------------------------------------------------
 @app.get("/docs", response_class=HTMLResponse)
 @app.get("/app-docs", response_class=HTMLResponse)
 async def docs(request: Request):
-    return templates.TemplateResponse(request, "docs.html", {})
+    return templates.TemplateResponse(request, "docs.html", {"pod": settings.POD_NAME, "standalone": True})
 
 
 @app.get("/api-docs", response_class=HTMLResponse)
 async def api_docs(request: Request):
-    return templates.TemplateResponse(request, "api-docs.html", {})
+    return templates.TemplateResponse(request, "api-docs.html", {"pod": settings.POD_NAME, "standalone": True})

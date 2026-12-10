@@ -1,269 +1,132 @@
 <!DOCTYPE html>
-<html lang="en" class="h-full">
+<html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>API Documentation - Insurance Data Generator</title>
-    <script src="https://cdn.tailwindcss.com"></script>
-    <link rel="stylesheet" href="https://rsms.me/inter/inter.css">
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    fontFamily: {
-                        sans: ['Inter var', ...defaultTheme.fontFamily.sans],
-                        mono: ['Menlo', 'Monaco', 'Consolas', "Liberation Mono", "Courier New", 'monospace'],
-                    },
-                    colors: {
-                        swagger: {
-                            header: '#1b1b1b',
-                            bg: '#fafafa',
-                            method: {
-                                get: '#61affe',
-                                post: '#49cc90',
-                                put: '#fca130',
-                                delete: '#f93e3e'
-                            }
-                        }
-                    }
-                },
-            },
-        }
-    </script>
-    <style>
-        .method-get { background-color: rgba(97, 175, 254, .1); color: #61affe; border: 1px solid #61affe; }
-        .method-post { background-color: rgba(73, 204, 144, .1); color: #49cc90; border: 1px solid #49cc90; }
-        .endpoint-box:hover { background-color: rgba(0,0,0,.02); }
-        .swagger-section { border: 1px solid #e8e8e8; }
-        .swagger-section:hover { background-color: rgba(0,0,0,.02); }
-    </style>
+{% include "_head.html" %}
+<title>API reference · Insurance Data Generator</title>
 </head>
-<body class="bg-swagger-bg min-h-full">
-    <div class="min-h-full">
-        <!-- Swagger-style header -->
-        <div class="bg-swagger-header">
-            <header class="py-4">
-                <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                    <div class="flex items-center justify-between">
-                        <div>
-                            <h1 class="text-2xl font-semibold text-white">Insurance Data Generator</h1>
-                            <p class="mt-1 text-gray-400 text-sm">API Reference</p>
-                        </div>
-                        <div class="flex items-center gap-4">
-                            <a href="/" class="text-gray-400 hover:text-white text-sm">Generator</a>
-                            <a href="/docs" class="text-gray-400 hover:text-white text-sm">Swagger UI</a>
-                            <a href="https://github.com/therealalex" class="text-gray-400 hover:text-white text-sm">GitHub</a>
-                        </div>
-                    </div>
-                </div>
-            </header>
-        </div>
+<body>
+{% set active = 'api' %}
+<div class="app">
+{% include "_side.html" %}
+<main><div class="wrap">
+{% include "_top.html" %}
+  <header class="page-head">
+    <div><h1>API reference</h1><p class="tagline">Every route of the page. The original routes are unchanged.</p></div>
+    <div class="head-actions"><a class="btn" href="/swagger">OpenAPI (Swagger)</a><a class="btn" href="/openapi.json">openapi.json</a></div>
+  </header>
+{% raw %}
+  <div class="guide">
+    <nav class="toc" aria-label="Contents">
+      <b>Routes</b>
+      <a href="#a-generate">Generate and download</a>
+      <a href="#a-send">Send to a target</a>
+      <a href="#a-conn">Connections and checks</a>
+      <a href="#a-ops">Stream, validate, runs</a>
+      <a href="#a-health">Health</a>
+      <b>Examples</b>
+      <a href="#a-curl">A complete run with curl</a>
+    </nav>
+    <div class="doc">
 
-        <main class="py-8">
-            <div class="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
-                <!-- Base URL -->
-                <div class="mb-8 bg-white rounded-md shadow-sm p-4 border border-gray-200">
-                    <div class="flex items-center gap-2">
-                        <span class="text-sm font-semibold text-gray-700">Server URL:</span>
-                        <code class="text-sm bg-gray-50 px-2 py-1 rounded">http://localhost:8000</code>
-                    </div>
-                </div>
-
-                <!-- Endpoints -->
-                <div class="space-y-4">
-                    <!-- Generate Data -->
-                    <div class="mt-8">
-                        <h3 class="text-xl font-semibold text-gray-900">Generate Data</h3>
-                        <div class="mt-4 bg-gray-50 rounded-lg overflow-hidden">
-                            <div class="px-6 py-4">
-                                <h4 class="text-lg font-semibold text-gray-900">POST /generate</h4>
-                                <p class="mt-2 text-gray-600">Start a new data generation job.</p>
-                            </div>
-                            <div class="border-t border-gray-200 px-6 py-4">
-                                <h5 class="text-md font-semibold text-gray-900">Request Body</h5>
-                                <div class="mt-2">
-                                    <pre class="bg-gray-100 p-4 rounded-lg overflow-x-auto">
-{
-    "locale": "en_US",
-    "record_count": 100,
-    "quality_rules": {
-        "missing_emails": 5,
-        "malformed_emails": 5,
-        "missing_marital_status": 5,
-        "out_of_range_ages": 5
-    },
-    "age_ranges": {
-        "normal": {
-            "min": 18,
-            "max": 65
-        },
-        "senior": {
-            "min": 66,
-            "max": 90
-        },
-        "anomaly": {
-            "min": 0,
-            "max": 120
-        }
-    }
+      <section class="card" id="a-generate"><div class="card-pad">
+        <h2>Generate and download</h2>
+        <div class="ep"><span class="verb post">POST</span><code>/generate</code><span>Start a generation job. Returns <code>job_id</code> at once.</span></div>
+        <pre class="code">{
+  <span class="k">"locale"</span>: <span class="s">"en_US"</span>,                  <span class="c">// or "de"</span>
+  <span class="k">"record_count"</span>: 1000,               <span class="c">// 10 to 100000</span>
+  <span class="k">"quality_rules"</span>: { <span class="k">"missing_emails"</span>: 5, <span class="k">"malformed_emails"</span>: 3, <span class="k">"missing_marital_status"</span>: 2, <span class="k">"out_of_range_ages"</span>: 1 },
+  <span class="k">"age_ranges"</span>: { <span class="k">"normal"</span>: { <span class="k">"min"</span>: 18, <span class="k">"max"</span>: 90 }, <span class="k">"senior"</span>: { <span class="k">"min"</span>: 65, <span class="k">"max"</span>: 90 }, <span class="k">"anomaly"</span>: { <span class="k">"min"</span>: 0, <span class="k">"max"</span>: 120 } }
 }</pre>
-                                </div>
-                            </div>
-                            <div class="border-t border-gray-200 px-6 py-4">
-                                <h5 class="text-md font-semibold text-gray-900">Response</h5>
-                                <div class="mt-2">
-                                    <pre class="bg-gray-100 p-4 rounded-lg overflow-x-auto">
-{
-    "job_id": "job_1",
-    "progress": 0.0,
-    "status": "pending"
-}</pre>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+        <p>Every field is optional; the values above without the quality rules are the defaults (rules default to 0).</p>
+        <div class="ep"><span class="verb get">GET</span><code>/status/{job_id}</code><span><code>status</code> is pending, running, completed or failed; with <code>progress</code>, counts and the number of planted defects per rule.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/preview/{job_id}?limit=10</code><span>The first records as JSON, at most 100.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/download/{job_id}</code><span>ZIP with both CSV files.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/download/{job_id}/customers</code><span>Customers as CSV.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/download/{job_id}/policies</code><span>Policies as CSV.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/api/sample</code><span>Example records without a job: three clean customers and one per quality rule. Body: <code>locale</code>, <code>age_ranges</code>, both optional.</span></div>
+      </div></section>
 
-                    <!-- Check Status -->
-                    <div class="mt-8">
-                        <h3 class="text-xl font-semibold text-gray-900">Check Status</h3>
-                        <div class="mt-4 bg-gray-50 rounded-lg overflow-hidden">
-                            <div class="px-6 py-4">
-                                <h4 class="text-lg font-semibold text-gray-900">GET /status/{job_id}</h4>
-                                <p class="mt-2 text-gray-600">Check the status of a generation job.</p>
-                            </div>
-                            <div class="border-t border-gray-200 px-6 py-4">
-                                <h5 class="text-md font-semibold text-gray-900">Path Parameters</h5>
-                                <div class="mt-2">
-                                    <table class="min-w-full divide-y divide-gray-200">
-                                        <thead class="bg-gray-100">
-                                            <tr>
-                                                <th class="px-4 py-2 text-left text-sm font-semibold text-gray-900">Parameter</th>
-                                                <th class="px-4 py-2 text-left text-sm font-semibold text-gray-900">Description</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody class="divide-y divide-gray-200 bg-white">
-                                            <tr>
-                                                <td class="px-4 py-2 text-sm font-mono text-violet-600">job_id</td>
-                                                <td class="px-4 py-2 text-sm text-gray-900">ID of the generation job</td>
-                                            </tr>
-                                        </tbody>
-                                    </table>
-                                </div>
-                            </div>
-                            <div class="border-t border-gray-200 px-6 py-4">
-                                <h5 class="text-md font-semibold text-gray-900">Response</h5>
-                                <div class="mt-2">
-                                    <pre class="bg-gray-100 p-4 rounded-lg overflow-x-auto">
-{
-    "job_id": "job_1",
-    "progress": 45.5,
-    "status": "running",
-    "download_url": "/download/job_1"
-}</pre>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+      <section class="card" id="a-send"><div class="card-pad">
+        <h2>Send to a target</h2>
+        <p>A finished job can be sent to each enabled target, as often as you like. A target that is switched off or not reachable answers with status 200 and <code>"success": false</code> plus a readable <code>message</code>, never with a stack trace.</p>
+        <div class="ep"><span class="verb post">POST</span><code>/send/{sink}/{job_id}</code><span><code>sink</code> is <code>postgres</code>, <code>kafka</code> or <code>oracle</code>.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/send-to-kafka/{job_id}</code><span>Original route. Optional body <code>{"message_format": "json"}</code> or <code>"avro"</code>; without it <code>KAFKA_MESSAGE_FORMAT</code> applies.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/send-to-oracle/{job_id}</code><span>Original route.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/send-to-postgres/{job_id}</code><span>Same as <code>/send/postgres/…</code>.</span></div>
+        <pre class="code">{ <span class="k">"success"</span>: true, <span class="k">"customers_sent"</span>: 1000, <span class="k">"policies_sent"</span>: 1000, <span class="k">"message_format"</span>: <span class="s">"avro"</span>,
+  <span class="k">"sink"</span>: <span class="s">"kafka"</span>, <span class="k">"ok"</span>: true, <span class="k">"customers"</span>: 1000, <span class="k">"policies"</span>: 1000, <span class="k">"message"</span>: <span class="s">"…"</span>, <span class="k">"errors"</span>: [] }</pre>
+        <p><code>success</code>, <code>customers_sent</code>, <code>policies_sent</code> and <code>message_format</code> are the fields of the original generator; the others were added.</p>
+      </div></section>
 
-                    <!-- Download Files -->
-                    <div class="swagger-section bg-white rounded-md overflow-hidden">
-                        <div class="endpoint-box">
-                            <div class="px-4 py-2 cursor-pointer">
-                                <div class="flex items-center gap-3">
-                                    <span class="method-get px-2 py-1 text-xs font-semibold rounded-md">GET</span>
-                                    <code class="text-sm font-mono text-gray-900">/download/{job_id}</code>
-                                    <span class="text-sm text-gray-600">Download Generated Files</span>
-                                </div>
-                            </div>
-                            <div class="px-4 py-4 border-t border-gray-100">
-                                <div class="prose prose-sm max-w-none">
-                                    <h4 class="text-xs font-semibold text-gray-700 uppercase mt-0">Parameters</h4>
-                                    <table class="min-w-full mt-2">
-                                        <thead class="bg-gray-50">
-                                            <tr>
-                                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Name</th>
-                                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Type</th>
-                                                <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Description</th>
-                                            </tr>
-                                        </thead>
-                                        <tbody>
-                                            <tr>
-                                                <td class="px-4 py-2 text-sm font-mono">job_id</td>
-                                                <td class="px-4 py-2 text-sm">string</td>
-                                                <td class="px-4 py-2 text-sm">The ID of the completed generation job</td>
-                                            </tr>
-                                        </tbody>
-                                    </table>
-                                    <h4 class="text-xs font-semibold text-gray-700 uppercase mt-4">Responses</h4>
-                                    <p class="mt-2 text-sm">Returns a ZIP file containing:</p>
-                                    <ul class="list-disc list-inside text-sm">
-                                        <li>customers.csv - Customer data</li>
-                                        <li>policies.csv - Policy data</li>
-                                    </ul>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
+      <section class="card" id="a-conn"><div class="card-pad">
+        <h2>Connections and checks</h2>
+        <p>Settings come from the environment. An override stored here wins for this page and the API on every replica; scheduled jobs keep the environment. Secrets can be written but are never returned. With <code>ALLOW_UI_CONNECTIONS=false</code> every writing route answers 403.</p>
+        <div class="ep"><span class="verb get">GET</span><code>/api/connections</code><span>Per service: each setting with its value and where it comes from (<code>ui</code>, <code>env</code>, <code>default</code>).</span></div>
+        <div class="ep"><span class="verb put">PUT</span><code>/api/connections</code><span>Store overrides. <code>null</code> removes one; an empty secret keeps the stored secret.</span></div>
+        <pre class="code">{ <span class="k">"values"</span>: {
+    <span class="k">"POSTGRES_ENABLED"</span>: true,
+    <span class="k">"POSTGRES_JDBC_URL"</span>: <span class="s">"jdbc:postgresql://db.example.internal:5432/insurance?sslmode=require"</span>,
+    <span class="k">"POSTGRES_USER"</span>: <span class="s">"datagen"</span>, <span class="k">"POSTGRES_PASSWORD"</span>: <span class="s">"…"</span>
+} }</pre>
+        <div class="ep"><span class="verb del">DELETE</span><code>/api/connections?service=postgres</code><span>Back to the environment for one service; without the parameter for all.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/probe?service=kafka,schema_registry</code><span>Check the active settings in four steps. Without the parameter all six services. Writes nothing.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/api/probe</code><span>Check values that are not saved: <code>{"services": ["postgres"], "values": {…}, "force": true}</code>. <code>force</code> also checks a service that is switched off.</span></div>
+        <pre class="code">{ <span class="k">"services"</span>: [ {
+    <span class="k">"service"</span>: <span class="s">"postgres"</span>, <span class="k">"target"</span>: <span class="s">"jdbc:postgresql://postgres:5432/insurance"</span>,
+    <span class="k">"state"</span>: <span class="s">"attention"</span>,            <span class="c">// ready, attention, down, unconfigured, disabled</span>
+    <span class="k">"headline"</span>: <span class="s">"Login works, but the database \"insurance\" does not exist"</span>,
+    <span class="k">"stages"</span>: [ { <span class="k">"id"</span>: <span class="s">"config"</span>, <span class="k">"label"</span>: <span class="s">"Configured"</span>, <span class="k">"status"</span>: <span class="s">"ok"</span>, <span class="k">"detail"</span>: <span class="s">"…"</span>, <span class="k">"ms"</span>: 0 }, … ],
+    <span class="k">"actions"</span>: [ <span class="s">"provision"</span> ], <span class="k">"facts"</span>: {}
+} ], <span class="k">"counts"</span>: { <span class="k">"ready"</span>: 2, <span class="k">"attention"</span>: 1 }, <span class="k">"ms"</span>: 412 }</pre>
+        <div class="ep"><span class="verb post">POST</span><code>/api/postgres/provision</code><span>Create what is missing: database, schema, tables, grants, publication. Optional <code>admin_user</code> and <code>admin_password</code>, used for this call only and not stored. Nothing existing is dropped or altered.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/targets</code><span>Short status of the three targets, as used by the Generate page.</span></div>
+      </div></section>
 
-                    <!-- Download Individual Files -->
-                    <div class="swagger-section bg-white rounded-md overflow-hidden">
-                        <div class="endpoint-box">
-                            <div class="px-4 py-2 cursor-pointer border-b border-gray-100">
-                                <div class="flex items-center gap-3">
-                                    <span class="method-get px-2 py-1 text-xs font-semibold rounded-md">GET</span>
-                                    <code class="text-sm font-mono text-gray-900">/download/{job_id}/customers</code>
-                                    <span class="text-sm text-gray-600">Download Customer Data</span>
-                                </div>
-                            </div>
-                            <div class="px-4 py-2 cursor-pointer">
-                                <div class="flex items-center gap-3">
-                                    <span class="method-get px-2 py-1 text-xs font-semibold rounded-md">GET</span>
-                                    <code class="text-sm font-mono text-gray-900">/download/{job_id}/policies</code>
-                                    <span class="text-sm text-gray-600">Download Policy Data</span>
-                                </div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
+      <section class="card" id="a-ops"><div class="card-pad">
+        <h2>Stream, validate, runs</h2>
+        <div class="ep"><span class="verb post">POST</span><code>/api/stream/run</code><span>One streaming round, the code the CronJob runs. Optional body: <code>sinks</code>, <code>customers</code>, <code>updates</code> (0 to 5000).</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/validate?canary=true&amp;scope=postgres,kafka</code><span>Check the whole pipeline from the database to the Flink statements. <code>canary=true</code> writes one test message to <code>insurance.ops.healthcheck</code>.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/runs?limit=20</code><span>The last streaming rounds and table counts from PostgreSQL.</span></div>
+      </div></section>
 
-                <!-- Response Codes -->
-                <div class="mt-8">
-                    <h2 class="text-lg font-semibold mb-4">Response Status Codes</h2>
-                    <div class="bg-white rounded-md shadow-sm overflow-hidden border border-gray-200">
-                        <table class="min-w-full divide-y divide-gray-200">
-                            <thead class="bg-gray-50">
-                                <tr>
-                                    <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Code</th>
-                                    <th class="px-4 py-2 text-left text-xs font-medium text-gray-500">Description</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-gray-200">
-                                <tr>
-                                    <td class="px-4 py-2 text-sm font-mono">200</td>
-                                    <td class="px-4 py-2 text-sm">Success</td>
-                                </tr>
-                                <tr>
-                                    <td class="px-4 py-2 text-sm font-mono">400</td>
-                                    <td class="px-4 py-2 text-sm">Bad Request - Invalid parameters</td>
-                                </tr>
-                                <tr>
-                                    <td class="px-4 py-2 text-sm font-mono">404</td>
-                                    <td class="px-4 py-2 text-sm">Not Found - Job or file not found</td>
-                                </tr>
-                                <tr>
-                                    <td class="px-4 py-2 text-sm font-mono">422</td>
-                                    <td class="px-4 py-2 text-sm">Validation Error - Invalid request body</td>
-                                </tr>
-                                <tr>
-                                    <td class="px-4 py-2 text-sm font-mono">500</td>
-                                    <td class="px-4 py-2 text-sm">Internal Server Error</td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-        </main>
+      <section class="card" id="a-health"><div class="card-pad">
+        <h2>Health</h2>
+        <div class="ep"><span class="verb get">GET</span><code>/healthz</code><span>The process is alive.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/readyz</code><span>The output directory is writable. Targets are not part of readiness, so a Kafka outage does not take the page away.</span></div>
+      </div></section>
+
+      <section class="card" id="a-curl"><div class="card-pad">
+        <h2>A complete run with curl</h2>
+        <pre class="code">BASE=http://localhost:8000
+
+<span class="c"># 1. Is Kafka reachable and are the topics there?</span>
+curl -s "$BASE/api/probe?service=kafka" | jq '.services.kafka | {state, summary}'
+
+<span class="c"># 2. Generate 1000 customers, 10 % without e-mail</span>
+JOB=$(curl -s -X POST "$BASE/generate" -H 'Content-Type: application/json' \
+  -d '{"record_count":1000,"quality_rules":{"missing_emails":10}}' | jq -r .job_id)
+
+<span class="c"># 3. Wait for the job</span>
+until [ "$(curl -s "$BASE/status/$JOB" | jq -r .status)" = completed ]; do sleep 1; done
+
+<span class="c"># 4. Send as Avro, then download the same data as CSV</span>
+curl -s -X POST "$BASE/send-to-kafka/$JOB" -H 'Content-Type: application/json' -d '{"message_format":"avro"}' | jq
+curl -sO -J "$BASE/download/$JOB"</pre>
+        <table class="ref">
+          <tr><th>Status</th><th>Meaning</th></tr>
+          <tr><td>200</td><td>Done. For a send route read <code>success</code>: a target that refused the data still answers 200.</td></tr>
+          <tr><td>400</td><td>The job is not completed yet.</td></tr>
+          <tr><td>403</td><td>Connection settings are read-only in this deployment.</td></tr>
+          <tr><td>404</td><td>Unknown job (jobs are removed after a while) or unknown target.</td></tr>
+          <tr><td>422</td><td>A value is out of range or a setting is not valid; <code>detail</code> says which one.</td></tr>
+        </table>
+      </div></section>
+
     </div>
+  </div>
+{% endraw %}
+{% include "_foot.html" %}
+</div></main>
+</div>
 </body>
 </html>

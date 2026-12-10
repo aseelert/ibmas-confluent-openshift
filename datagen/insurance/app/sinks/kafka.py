@@ -44,25 +44,28 @@ STR_FIELDS = {"FirstName", "LastName", "Gender", "DateOfBirth", "StreetAddress",
 OPT_FIELDS = {"EmailAddress", "MaritalStatus", "Governance"}
 
 
-def client_config(client_id: str) -> dict[str, Any]:
-    cfg: dict[str, Any] = {"bootstrap.servers": settings.KAFKA_BOOTSTRAP_SERVERS, "client.id": client_id,
-                           "security.protocol": settings.KAFKA_SECURITY_PROTOCOL, "socket.timeout.ms": 10000}
-    if settings.KAFKA_SASL_USERNAME and settings.KAFKA_SASL_PASSWORD:
-        cfg.update({"sasl.mechanism": settings.KAFKA_SASL_MECHANISM or "PLAIN", "sasl.username": settings.KAFKA_SASL_USERNAME,
-                    "sasl.password": settings.KAFKA_SASL_PASSWORD})
-    if settings.KAFKA_SSL_CA_LOCATION:
-        cfg["ssl.ca.location"] = settings.KAFKA_SSL_CA_LOCATION
+def client_config(client_id: str, s=None) -> dict[str, Any]:
+    """librdkafka configuration from the settings. `s` is only passed by the connection probe (a candidate that is not saved yet)."""
+    s = s or settings
+    cfg: dict[str, Any] = {"bootstrap.servers": s.KAFKA_BOOTSTRAP_SERVERS, "client.id": client_id,
+                           "security.protocol": s.KAFKA_SECURITY_PROTOCOL, "socket.timeout.ms": 10000}
+    if s.KAFKA_SASL_USERNAME and s.KAFKA_SASL_PASSWORD:
+        cfg.update({"sasl.mechanism": s.KAFKA_SASL_MECHANISM or "PLAIN", "sasl.username": s.KAFKA_SASL_USERNAME,
+                    "sasl.password": s.KAFKA_SASL_PASSWORD})
+    if s.KAFKA_SSL_CA_LOCATION:
+        cfg["ssl.ca.location"] = s.KAFKA_SSL_CA_LOCATION
     return cfg
 
 
-def schema_registry_client():
+def schema_registry_client(s=None):
+    s = s or settings
     tls.install()
     from confluent_kafka.schema_registry import SchemaRegistryClient
-    conf = {"url": settings.KAFKA_SCHEMA_REGISTRY_URL}
-    if settings.KAFKA_SSL_CA_LOCATION:
-        conf["ssl.ca.location"] = settings.KAFKA_SSL_CA_LOCATION
-    if settings.schema_registry_auth:
-        conf["basic.auth.user.info"] = settings.schema_registry_auth
+    conf = {"url": s.KAFKA_SCHEMA_REGISTRY_URL}
+    if s.KAFKA_SSL_CA_LOCATION:
+        conf["ssl.ca.location"] = s.KAFKA_SSL_CA_LOCATION
+    if s.schema_registry_auth:
+        conf["basic.auth.user.info"] = s.schema_registry_auth
     return SchemaRegistryClient(conf)
 
 

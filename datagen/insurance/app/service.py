@@ -80,6 +80,21 @@ def new_job() -> str:
     return job_id
 
 
+def list_jobs(limit: int = 20) -> list[dict[str, Any]]:
+    """Jobs that are still on the volume, newest first. Each replica sees the same list (shared volume)."""
+    out = []
+    if not settings.OUTPUT_DIR.exists():
+        return out
+    for d in settings.OUTPUT_DIR.iterdir():
+        if d.is_dir() and (d / "meta.json").exists():
+            meta = read_meta(d.name)
+            if meta:
+                out.append({k: meta.get(k) for k in ("job_id", "created_at", "status", "locale", "record_count", "customers",
+                                                     "policies", "governance", "error", "sent")})
+    out.sort(key=lambda m: m.get("created_at") or 0, reverse=True)
+    return out[:limit]
+
+
 def cleanup_old_jobs() -> int:
     removed, limit = 0, time.time() - settings.MAX_JOB_AGE_HOURS * 3600
     for d in settings.OUTPUT_DIR.iterdir():
@@ -99,6 +114,31 @@ def build_config(locale: str, count: int, rules: dict, ages: Optional[dict] = No
         age_ranges=AgeRanges(normal=AgeRange(**ages.get("normal", {"min": d.normal.min, "max": d.normal.max})),
                              senior=AgeRange(**ages.get("senior", {"min": d.senior.min, "max": d.senior.max})),
                              anomaly=AgeRange(**ages.get("anomaly", {"min": d.anomaly.min, "max": d.anomaly.max}))))
+
+
+SAMPLE_RULES = (("missing_emails", "missingmail"), ("malformed_emails", "wrongmail"),
+                ("missing_marital_status", "missingmarital"), ("out_of_range_ages", "outofrangeage"))
+
+
+def sample_records(locale: str = "en_US", ages: Optional[dict] = None) -> dict[str, Any]:
+    """Example data for the UI before a job runs: three clean customers plus one customer per quality rule (the rule forced to 100 %
+    for that one record). Seeded, so the examples stay the same while the form is edited. Nothing is written anywhere."""
+    off = dict(missing_emails=0, malformed_emails=0, missing_marital_status=0, out_of_range_ages=0)
+    cust, pol = InsuranceDataGenerator(build_config(locale, 3, off, ages, seed=7, id_start=1)).generate_data()
+    rows = [(customer_record(c), policy_record(p), "clean") for c, p in zip(cust, pol)]
+    for i, (rule, flag) in enumerate(SAMPLE_RULES):
+        c, p = InsuranceDataGenerator(build_config(locale, 1, {**off, rule: 100}, ages, seed=20 + i, id_start=4 + i)).generate_data()
+        rows.append((customer_record(c[0]), policy_record(p[0]), flag))
+    customers = [{**c, "_example": kind} for c, _, kind in rows]
+    policies = [{**p, "_example": kind} for _, p, kind in rows]
+    first_c, first_p = rows[0][0], rows[0][1]
+    return {"locale": locale, "customers": customers, "policies": policies,
+            "csv": {kind: {"header": CSV_HEADERS[kind][locale], "row": csv_row(rec, fields, locale)}
+                    for kind, rec, fields in (("customers", first_c, CUSTOMER_FIELDS), ("policies", first_p, POLICY_FIELDS))},
+            "kafka": {"customer_key": str(first_c["CustID"]), "customer_value": first_c,
+                      "policy_key": str(first_p["ContractID"]), "policy_value": first_p,
+                      "customer_topic": settings.KAFKA_CUSTOMER_TOPIC, "policy_topic": settings.KAFKA_POLICY_TOPIC,
+                      "format": settings.KAFKA_MESSAGE_FORMAT}}
 
 
 def run_generation(job_id: str, config: GeneratorConfig) -> None:
@@ -160,7 +200,15 @@ def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None) 
     ok, msg = sink.test_connection()
     if not ok:
         return WriteResult(sink_name, False, message=msg)
-    return sink.write(customers, policies, locale)
+    res = sink.write(customers, policies, locale)
+    try:                                               # remember where a dataset went, for the history page
+        sent = list((read_meta(job_id) or {}).get("sent") or [])
+        sent.append({"sink": sink_name, "ok": res.ok, "at": time.time(), "customers": res.customers,
+                     "format": message_format if sink_name == "kafka" else None})
+        write_meta(job_id, sent=sent[-20:])
+    except Exception as e:                             # the history is a convenience, a send never fails because of it
+        log.warning("send_history_failed", job_id=job_id, error=str(e))
+    return res
 
 
 # ---- streaming round (CronJob / "run now" in the UI) -----------------------------------------------------------------

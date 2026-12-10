@@ -2,7 +2,7 @@
 # Install Confluent Platform (KRaft, small) + Flink on OpenShift in the namespace "confluent". Run in tmux (or via scripts/on-bastion.sh).
 # Needs: oc logged in as cluster-admin (oc whoami), helm 3/4, internet access to packages.confluent.io and Docker Hub.
 # Stops at the first error. Re-runnable (helm upgrade --install, oc apply).
-#   STEP=operator|platform|postgres|connect|cdc|kafkaui|flink|monitoring|routes|flinksql|all   (default all)
+#   STEP=operator|platform|postgres|connect|cdc|kafkaui|flink|monitoring|routes|flinksql|insurance|all   (default all)
 set -euo pipefail
 NS=confluent
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -24,6 +24,12 @@ if [ "$STEP" = all ] || [ "$STEP" = operator ]; then
   helm upgrade --install confluent-operator confluentinc/confluent-for-kubernetes --version $CFK_CHART \
     --namespace $NS --set namespaced=true --set podSecurity.enabled=false --wait --timeout 10m
   oc get pods -n $NS
+fi
+
+if [ "$STEP" = prep ]; then
+  step "1b prep: CA, auth secrets, zone labels, ServiceAccount and NetworkPolicy (what every other step needs first)"
+  bash "$DIR/scripts/tls-ca.sh"; bash "$DIR/scripts/auth-secrets.sh"; bash "$DIR/scripts/label-zones.sh"
+  oc apply -f "$DIR/manifests/rbac-kafka.yaml" -f "$DIR/manifests/networkpolicy.yaml"
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = platform ]; then
@@ -83,7 +89,8 @@ print(json.dumps({"apiVersion":"v1", "kind":"Secret", "metadata":{"name":"kafka-
 ' | oc create -n "$NS" -f -
   fi
   oc apply -f "$DIR/manifests/kafka-ui.yaml"
-  oc rollout status deploy/kafka-ui -n $NS --timeout=300s
+  # PAR=1 (parallel create): Kafka is not up yet, so the pod may restart a few times; it connects when Kafka is ready
+  oc rollout status deploy/kafka-ui -n $NS --timeout=300s || [ "${PAR:-0}" = 1 ]
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = flink ]; then

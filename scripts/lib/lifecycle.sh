@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # create / delete / recreate / scale for cfctl. Source it after ui.sh; uses DRY_RUN, ASSUME_YES, NS, CRDS, ROOT set by cfctl.
-COMPONENTS="operator platform postgres connect cdc kafkaui flink monitoring routes flinksql"   # create order; delete runs it reversed
+COMPONENTS="operator platform postgres connect cdc kafkaui flink monitoring routes flinksql insurance"   # create order; delete runs it reversed
 
 # run <cmd...>: execute, or print when --dry-run
 run() {
@@ -13,7 +13,7 @@ soft() { run "$@" || ui_warn "failed (ignored): $*"; }
 norm_component() {
   case "$1" in
     all|"") echo all;;
-    operator|platform|postgres|connect|cdc|kafkaui|flink|monitoring|routes|flinksql) echo "$1";;
+    operator|platform|postgres|connect|cdc|kafkaui|flink|monitoring|routes|flinksql|insurance) echo "$1";;
     kraft|kafka|sr|schemaregistry|c3|controlcenter) echo platform;;
     cmf) echo flink;;
     *) return 1;;
@@ -90,14 +90,91 @@ helm_rm() {
 }
 cmf() { NS=$NS run bash "$ROOT/scripts/cmf-api.sh" "$@"; }
 
+
+# ---------------------------------------------------------------- parallel create (cfctl create all)
+# Every job starts at once and waits ONLY for what it really needs (marker files in $LD). A pod that starts before its neighbour is ready just
+# retries, so Kafka, Connect (8 minutes of plugin download), Flink, PostgreSQL, Kafbat UI and the insurance app come up side by side.
+#   operator -> prep -> { platform | connect | kafkaui | routes }      flink, monitoring, postgres start at once after the operator
+#   postgres -> insurance secret, topics, app          connect + postgres -> cdc          connect + postgres + app + platform -> insurance connector
+#   cdc + flink + routes + platform -> Flink SQL (retail)              insurance connector + flink + routes -> Flink SQL (insurance)
+_stamp() { printf '[%02d:%02d] ' $(( ($(date +%s)-T0)/60 )) $(( ($(date +%s)-T0)%60 )); }
+_job() { # _job <name> <cmd...>: run in the background, log to $LD/<name>.log, write the result to $LD/<name>.rc
+  local n=$1; shift
+  ( s=$(date +%s); "$@" >"$LD/$n.log" 2>&1; rc=$?; echo $rc >"$LD/$n.rc"
+    printf '%s\t%s\t%s\t%s\n' "$n" $((s-T0)) $(( $(date +%s)-T0 )) $rc >>"$LD/times.tsv" ) &
+  _stamp; ui_info "start  $n"
+}
+_after() { # _after <job...>: wait for the jobs; fail when one of them failed
+  local n
+  for n in "$@"; do
+    until [ -f "$LD/$n.rc" ]; do sleep 3; done
+    [ "$(cat "$LD/$n.rc")" = 0 ] || { echo "dependency $n failed"; return 1; }
+  done
+}
+_gate() { # _gate <kind> <name>: wait until the custom resource exists (the operator creates the pods later)
+  local i; for i in $(seq 1 60); do oc get "$1" "$2" -n "$NS" >/dev/null 2>&1 && return 0; sleep 3; done; echo "$1/$2 never appeared"; return 1
+}
+_inst() { STEP=$1 PAR=1 bash "$ROOT/scripts/install.sh"; }
+_ins() { STEP=$1 bash "$ROOT/datagen/insurance/scripts/deploy.sh"; }
+j_platform() { _after prep && _inst platform; }
+j_flink() { _inst flink; }
+j_monitoring() { _inst monitoring; }
+j_routes() { _after prep && _inst routes; }
+j_postgres() { _inst postgres; }
+j_kafkaui() { _after prep && _inst kafkaui; }
+j_connect() { _after prep && _gate kafka kafka && _inst connect; }
+j_ins_app() { _after postgres prep && _ins secret && _ins topics && _ins app; }
+j_cdc() { _after connect postgres && _inst cdc; }
+j_ins_conn() { _after connect postgres ins_app platform && _ins connector; }
+j_flinksql() { _after cdc flink routes platform && _inst flinksql; }
+j_ins_flink() { _after ins_conn flink routes && _ins flink; }
+
+create_all_parallel() {
+  LD=$(mktemp -d -t cfctl-create.XXXXXX); T0=$(date +%s); export LD T0 PAR=1
+  local n failed=
+  helm repo add confluentinc https://packages.confluent.io/helm >/dev/null 2>&1 || true
+  helm repo update confluentinc >/dev/null
+  _stamp; ui_info "operator"; STEP=operator bash "$ROOT/scripts/install.sh" >"$LD/operator.log" 2>&1 || { tail -20 "$LD/operator.log"; return 1; }
+  printf 'operator\t0\t%s\t0\n' $(( $(date +%s)-T0 )) >>"$LD/times.tsv"
+  _stamp; ui_info "prep"; STEP=prep bash "$ROOT/scripts/install.sh" >"$LD/prep.log" 2>&1 || { tail -20 "$LD/prep.log"; return 1; }
+  echo 0 >"$LD/prep.rc"; printf 'prep\t0\t%s\t0\n' $(( $(date +%s)-T0 )) >>"$LD/times.tsv"
+  for n in platform flink monitoring routes postgres kafkaui connect ins_app cdc ins_conn flinksql ins_flink; do _job "$n" "j_$n"; done
+  for n in platform flink monitoring routes postgres kafkaui connect ins_app cdc ins_conn flinksql ins_flink; do
+    until [ -f "$LD/$n.rc" ]; do sleep 5; done
+    if [ "$(cat "$LD/$n.rc")" = 0 ]; then _stamp; ui_ok "done   $n"; else _stamp; ui_fail "FAILED $n (log $LD/$n.log)"; tail -15 "$LD/$n.log" | sed 's/^/      /'; failed="$failed $n"; fi
+  done
+  echo; ui_title "time per task (start, end, seconds)"
+  sort -t$'\t' -k2,2n "$LD/times.tsv" | awk -F'\t' '{printf "  %-12s %5ds -> %5ds  = %4ds  %s\n",$1,$2,$3,$3-$2,($4==0?"ok":"FAILED")}'
+  _stamp; ui_info "total $(( $(date +%s)-T0 )) s, logs in $LD"
+  [ -z "$failed" ] || { ui_fail "failed:$failed"; return 1; }
+  ui_ok "create all done"
+}
+
 # ---------------------------------------------------------------- create
 create_component() {
   local c; c=$(norm_component "${1:-all}") || { ui_fail "unknown component: $1 (${COMPONENTS// /|}|all)"; return 2; }
   [ "$NS" = confluent ] || { ui_fail "install.sh is fixed to namespace confluent"; return 2; }
   ui_title "create $c"
-  if [ "${DRY_RUN:-0}" = 1 ]; then ui_dim "+ STEP=$c bash $ROOT/scripts/install.sh"; return 0; fi
+  if [ "${DRY_RUN:-0}" = 1 ]; then
+    if [ "$c" = insurance ]; then ui_dim "+ datagen/insurance/scripts/deploy.sh for STEP in secret topics app connector flink"; return 0; fi
+    if [ "$c" = all ] && [ "${SERIAL:-0}" != 1 ]; then ui_dim "+ parallel: operator, prep, then platform flink monitoring routes postgres kafkaui connect insurance... each waits only for its dependencies"; return 0; fi
+    ui_dim "+ STEP=$c bash $ROOT/scripts/install.sh"; return 0
+  fi
   if [ "$c" = all ] && [ ! -s "${TRIAL_FILE:-/nonexistent}" ] && type trial_start >/dev/null 2>&1; then trial_start; fi
+  if [ "$c" = insurance ]; then create_insurance; return $?; fi
+  if [ "$c" = all ]; then
+    if [ "${SERIAL:-0}" = 1 ]; then STEP=all bash "$ROOT/scripts/install.sh" || return $?; create_insurance; return $?; fi
+    create_all_parallel; return $?
+  fi
   STEP=$c bash "$ROOT/scripts/install.sh"
+}
+# insurance app (datagen/insurance): secret, topics, web app + route, Debezium connector, Flink SQL. The image is pulled from Docker Hub (no build here).
+create_insurance() {
+  local s
+  ui_title "create insurance"
+  for s in secret topics app connector flink; do
+    STEP=$s bash "$ROOT/datagen/insurance/scripts/deploy.sh" || return $?
+  done
 }
 
 # ---------------------------------------------------------------- delete, one component each
@@ -159,6 +236,41 @@ for subject in sys.argv[2:]:
             if code not in (40401, 40404, 40406):
                 raise
 ' "$NS" "$@"
+}
+# insurance app: Flink statements (CMF environment insurance-demo), connector, all insurance.* topics and subjects, web app, route, secret
+del_insurance() {
+  local n t path status route topics
+  ui_info "insurance: statements, connector, topics, subjects, app"
+  if [ "${DRY_RUN:-0}" != 1 ]; then route=$(oc get route cmf -n "$NS" --ignore-not-found -o name) || return 1; fi
+  if [ "${DRY_RUN:-0}" = 1 ] || [ -n "${route:-}" ]; then
+    for n in insurance-aggregate insurance-policies insurance-violations-postgres insurance-violations-kafka insurance-customers-postgres insurance-customers-kafka \
+             insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations insurance-create-aggregate; do
+      path="/environments/insurance-demo/statements/$n"
+      CMF_ALLOW_NOT_FOUND=1 cmf DELETE "$path" >/dev/null || true
+      if [ "${DRY_RUN:-0}" != 1 ]; then
+        for _ in $(seq 1 30); do
+          status=$(CMF_ALLOW_NOT_FOUND=1 cmf GET "$path" | tail -1) || break
+          [ "$status" = "HTTP 404" ] && break
+          sleep 5
+        done
+      fi
+    done
+  fi
+  run oc delete -f "$ROOT/datagen/insurance/openshift/datagen.yaml" --ignore-not-found --wait=true --timeout=180s || return 1
+  run oc delete job insurance-datagen-init -n "$NS" --ignore-not-found
+  run oc delete connectors.platform.confluent.io cfk-connect-insurance-postgres -n "$NS" --ignore-not-found --wait=true --timeout=120s || return 1
+  run oc delete -f "$ROOT/datagen/insurance/openshift/flink-topics.yaml" --ignore-not-found --wait=true --timeout=180s || return 1
+  if [ "${DRY_RUN:-0}" != 1 ] && [ -n "$(oc get kafka kafka -n "$NS" --ignore-not-found -o name)" ]; then
+    run bash "$ROOT/scripts/kafka-admin.sh" || return 1
+    topics=$(oc exec -n "$NS" kafka-0 -c kafka -- kafka-topics --bootstrap-server "kafka-0.kafka.$NS.svc.cluster.local:9092" --command-config /tmp/admin.properties --list | grep '^insurance\.' || true)
+    for t in $topics; do
+      run oc exec -n "$NS" kafka-0 -c kafka -- kafka-topics --bootstrap-server "kafka-0.kafka.$NS.svc.cluster.local:9092" --command-config /tmp/admin.properties --delete --if-exists --topic "$t" || return 1
+    done
+    for t in $topics; do set -- "$@" "$t-value" "$t-key"; done
+    [ $# -gt 0 ] && sr_subjects "$@"
+  fi
+  soft oc delete secret datagen-credentials -n "$NS" --ignore-not-found
+  soft oc delete pvc datagen-output -n "$NS" --ignore-not-found
 }
 del_routes() { soft oc delete route controlcenter kafka-ui cmf -n "$NS" --ignore-not-found; }
 del_kafkaui() { soft oc delete -f "$ROOT/manifests/kafka-ui.yaml" --ignore-not-found --wait=true --timeout=120s; }
@@ -241,7 +353,7 @@ delete_component() {
   ui_title "delete $c"
   if [ "$c" = all ]; then
     local x
-    for x in flinksql flink routes kafkaui cdc; do ui_title "delete $x"; "del_$x" || return 1; done
+    for x in insurance flinksql flink routes kafkaui cdc; do ui_title "delete $x"; "del_$x" || return 1; done
     purge connectors.platform.confluent.io 120 || return 1
     purge kafkatopics.platform.confluent.io 180 || return 1
     for x in connect postgres platform; do ui_title "delete $x"; "del_$x" || return 1; done

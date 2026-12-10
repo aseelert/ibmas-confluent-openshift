@@ -43,12 +43,14 @@ ALTER TABLE {schema}.policies REPLICA IDENTITY FULL;
 """
 
 
-def conninfo(admin: bool = False, dbname: str | None = None) -> dict[str, Any]:
-    return dict(host=settings.POSTGRES_HOST, port=settings.POSTGRES_PORT, dbname=dbname or settings.POSTGRES_DB,
-                user=settings.POSTGRES_ADMIN_USER if admin else settings.POSTGRES_USER,
-                password=settings.POSTGRES_ADMIN_PASSWORD if admin else settings.POSTGRES_PASSWORD,
-                sslmode=settings.POSTGRES_SSLMODE, connect_timeout=settings.POSTGRES_CONNECT_TIMEOUT,
-                application_name=f"datagen-{settings.POD_NAME}")
+def conninfo(admin: bool = False, dbname: str | None = None, s=None) -> dict[str, Any]:
+    """`s` is only passed by the connection probe and the provisioning (a candidate that is not saved yet)."""
+    s = s or settings
+    return dict(host=s.POSTGRES_HOST, port=s.POSTGRES_PORT, dbname=dbname or s.POSTGRES_DB,
+                user=s.POSTGRES_ADMIN_USER if admin else s.POSTGRES_USER,
+                password=s.POSTGRES_ADMIN_PASSWORD if admin else s.POSTGRES_PASSWORD,
+                sslmode=s.POSTGRES_SSLMODE, connect_timeout=s.POSTGRES_CONNECT_TIMEOUT,
+                application_name=f"datagen-{s.POD_NAME}")
 
 
 def connect(admin: bool = False, dbname: str | None = None, autocommit: bool = False) -> psycopg.Connection:
@@ -59,9 +61,10 @@ def schema_ident() -> sql.Identifier:
     return sql.Identifier(settings.POSTGRES_SCHEMA)
 
 
-def ensure_schema(conn: psycopg.Connection) -> None:
+def ensure_schema(conn: psycopg.Connection, schema: str | None = None) -> None:
+    schema = schema or settings.POSTGRES_SCHEMA          # validated as an identifier in config.py
     conn.execute(sql.SQL(DDL.replace("'{schema}.", "'{schema_lit}.")).format(
-        schema=schema_ident(), schema_lit=sql.SQL(settings.POSTGRES_SCHEMA)))
+        schema=sql.Identifier(schema), schema_lit=sql.SQL(schema)))
     conn.commit()
 
 

@@ -15,12 +15,18 @@ def _relaxed(*a, **kw):
 
 
 class _Adapter(HTTPAdapter):
+    def __init__(self, ca: str | None = None, **kw):
+        self._ca = ca
+        super().__init__(**kw)
+
     def init_poolmanager(self, *a, **kw):
         import os
         ctx = _relaxed()
         ca = os.environ.get("REQUESTS_CA_BUNDLE")
         if ca:
             ctx.load_verify_locations(ca)
+        if self._ca and self._ca != ca:
+            ctx.load_verify_locations(self._ca)
         kw["ssl_context"] = ctx
         super().init_poolmanager(*a, **kw)
 
@@ -29,7 +35,8 @@ def install() -> None:
     ssl.create_default_context = _relaxed          # httpx (Schema Registry client) and others
 
 
-def session() -> requests.Session:
+def session(ca: str | None = None) -> requests.Session:
+    """`ca`: an additional CA file (KAFKA_SSL_CA_LOCATION), on top of REQUESTS_CA_BUNDLE."""
     s = requests.Session()
-    s.mount("https://", _Adapter())
+    s.mount("https://", _Adapter(ca))
     return s

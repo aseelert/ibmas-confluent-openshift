@@ -8,7 +8,11 @@ from typing import Optional
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from . import jdbc
+
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,29}$")
+ORACLE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]{0,127}$")     # Oracle allows $ and # (common users: C##CDCDEMO)
+PG_USER_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_.@$-]{0,62}$")          # only ever passed as a parameter or a quoted identifier
 TOPIC_RE = re.compile(r"^[A-Za-z0-9._-]{1,249}$")
 
 
@@ -20,9 +24,11 @@ class Settings(BaseSettings):
     OUTPUT_DIR: Path = Path("output")
     MAX_JOB_AGE_HOURS: int = 24
     POD_NAME: str = Field(default="local", validation_alias="HOSTNAME")
+    ALLOW_UI_CONNECTIONS: bool = True        # false: the Connections page is read-only, targets come from the environment only
 
     # --- Kafka (direct producer) ---
     KAFKA_ENABLED: bool = False
+    KAFKA_FLAVOR: str = "auto"               # auto | kafka | confluent_platform | confluent_cloud: only drives checks and hints
     KAFKA_BOOTSTRAP_SERVERS: str = "localhost:9092"
     KAFKA_CUSTOMER_TOPIC: str = "insurance.bronze.customers_direct"
     KAFKA_POLICY_TOPIC: str = "insurance.bronze.policies_direct"
@@ -46,6 +52,7 @@ class Settings(BaseSettings):
 
     # --- PostgreSQL ---
     POSTGRES_ENABLED: bool = False
+    POSTGRES_JDBC_URL: Optional[str] = None  # optional: jdbc:postgresql://host:5432/db?sslmode=..; wins over HOST/PORT/DB/SSLMODE
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "insurance"
@@ -65,6 +72,7 @@ class Settings(BaseSettings):
 
     # --- Oracle ---
     ORACLE_ENABLED: bool = False
+    ORACLE_JDBC_URL: Optional[str] = None    # optional: jdbc:oracle:thin:@//host:1521/service; wins over ORACLE_CONNECTION_STRING
     ORACLE_CONNECTION_STRING: str = "localhost:1521/XEPDB1"
     ORACLE_USERNAME: str = "SYSTEM"
     ORACLE_PASSWORD: str = "oracle"
@@ -115,6 +123,14 @@ class Settings(BaseSettings):
             raise ValueError("KAFKA_MESSAGE_FORMAT must be 'json' or 'avro'")
         return v
 
+    @field_validator("KAFKA_FLAVOR")
+    @classmethod
+    def _flavor(cls, v):
+        v = v.lower().replace("-", "_")
+        if v not in {"auto", "kafka", "confluent_platform", "confluent_cloud"}:
+            raise ValueError("KAFKA_FLAVOR must be auto, kafka, confluent_platform or confluent_cloud")
+        return v
+
     @field_validator("KAFKA_CUSTOMER_TOPIC", "KAFKA_POLICY_TOPIC", "KAFKA_CANARY_TOPIC", "CDC_CUSTOMER_TOPIC", "CDC_POLICY_TOPIC",
                      "CURATED_CUSTOMER_TOPIC", "CURATED_POLICY_TOPIC", "GOVERNANCE_TOPIC", "AGGREGATE_TOPIC")
     @classmethod
@@ -124,12 +140,49 @@ class Settings(BaseSettings):
             raise ValueError(f"invalid Kafka topic name {v!r} (letters, digits, '.', '_' and '-' only)")
         return v
 
-    @field_validator("POSTGRES_SCHEMA", "ORACLE_SCHEMA", "DEBEZIUM_ROLE", "PUBLICATION_NAME", "SLOT_NAME", "POSTGRES_USER")
+    @field_validator("POSTGRES_SCHEMA", "DEBEZIUM_ROLE", "PUBLICATION_NAME", "SLOT_NAME")
     @classmethod
     def _ident(cls, v):
         if not IDENT_RE.match(v):
             raise ValueError(f"{v!r} is not a safe SQL identifier (letters, digits, '_', max 30)")
         return v
+
+    @field_validator("ORACLE_SCHEMA", "ORACLE_CUSTOMERS_TABLE", "ORACLE_POLICIES_TABLE")
+    @classmethod
+    def _oracle_ident(cls, v):
+        # Checked on its own: a PostgreSQL rule must never reject a valid Oracle name (C##CDCDEMO, APP$DATA).
+        if not ORACLE_IDENT_RE.match(v):
+            raise ValueError(f"{v!r} is not a safe Oracle identifier (letters, digits, '_', '$', '#')")
+        return v
+
+    @field_validator("POSTGRES_USER")
+    @classmethod
+    def _pg_user(cls, v):
+        if not PG_USER_RE.match(v):
+            raise ValueError(f"{v!r} is not a valid PostgreSQL user name")
+        return v
+
+    @model_validator(mode="after")
+    def _jdbc_urls(self):
+        # Runs before _cross. The JDBC form is a convenience: it is split into the classic variables, which every sink reads.
+        if self.POSTGRES_JDBC_URL:
+            p = jdbc.parse_postgres(self.POSTGRES_JDBC_URL)
+            self.POSTGRES_HOST, self.POSTGRES_PORT, self.POSTGRES_DB = p["host"], p["port"], p["db"]
+            for key, attr in (("sslmode", "POSTGRES_SSLMODE"), ("user", "POSTGRES_USER"), ("password", "POSTGRES_PASSWORD")):
+                if p.get(key):
+                    setattr(self, attr, p[key])
+            if p.get("schema"):
+                if not IDENT_RE.match(p["schema"]):
+                    raise ValueError(f"currentSchema {p['schema']!r} is not a safe SQL identifier")
+                self.POSTGRES_SCHEMA = p["schema"]
+        if self.ORACLE_JDBC_URL:
+            o = jdbc.parse_oracle(self.ORACLE_JDBC_URL)
+            self.ORACLE_CONNECTION_STRING = o["dsn"]
+            if o.get("user"):
+                self.ORACLE_USERNAME = o["user"]
+            if o.get("password"):
+                self.ORACLE_PASSWORD = o["password"]
+        return self
 
     @model_validator(mode="after")
     def _sasl_file(self):
@@ -154,6 +207,19 @@ class Settings(BaseSettings):
     @property
     def stream_sink_list(self) -> list[str]:
         return [s.strip().lower() for s in self.STREAM_SINKS.split(",") if s.strip()]
+
+    @property
+    def kafka_flavor(self) -> str:
+        """The kind of Kafka behind the bootstrap servers. 'auto' reads it from the addresses: *.confluent.cloud is Confluent Cloud,
+        a Schema Registry, Connect or CMF URL means Confluent Platform, everything else is plain Apache Kafka. The producer code is
+        the same for all three; the flavour only selects which mistakes the connection check looks for."""
+        if self.KAFKA_FLAVOR != "auto":
+            return self.KAFKA_FLAVOR
+        if ".confluent.cloud" in self.KAFKA_BOOTSTRAP_SERVERS.lower():
+            return "confluent_cloud"
+        if self.KAFKA_SCHEMA_REGISTRY_URL or self.CONNECT_URL or self.CMF_URL:
+            return "confluent_platform"
+        return "kafka"
 
     @property
     def schema_registry_auth(self) -> Optional[str]:

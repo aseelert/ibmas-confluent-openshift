@@ -30,6 +30,75 @@ def guarded(name: str, fn: Callable[[], list[Check]]) -> list[Check]:
         return [_c(name, "fail", f"{type(e).__name__}: {e}")]
 
 
+# ---- what every check means (shown in the UI before and after a run, and returned by the API) ---------------------------
+# (name or name prefix ending in ".", short title, what it proves and why it matters). The first match wins.
+AREAS: list[dict[str, Any]] = [
+    {"id": "postgres", "label": "PostgreSQL", "needs": "POSTGRES_ENABLED",
+     "about": "Is the database ready to be the source of the change stream?"},
+    {"id": "kafka", "label": "Kafka", "needs": "KAFKA_ENABLED",
+     "about": "Are the brokers healthy, do the topics exist, and does a message really get through?"},
+    {"id": "schema_registry", "label": "Schema Registry", "needs": "KAFKA_SCHEMA_REGISTRY_URL",
+     "about": "Are the schemas of the topics registered and protected against breaking changes?"},
+    {"id": "connect", "label": "Kafka Connect", "needs": "CONNECT_URL",
+     "about": "Is the Debezium connector running that copies the changes from PostgreSQL into Kafka?"},
+    {"id": "flink", "label": "Flink SQL", "needs": "CMF_URL",
+     "about": "Are the statements running that merge, check and aggregate the data?"},
+    {"id": "reconcile", "label": "Numbers across the stages", "needs": "PostgreSQL and Kafka",
+     "about": "Did every row arrive? Counts in the database are compared with the events in each topic."},
+]
+CATALOG: list[tuple[str, str, str, str]] = [
+    ("postgres", "postgres.connect", "Login", "The generator can log in with the configured user."),
+    ("postgres", "postgres.wal_level", "Logical decoding",
+     "wal_level must be logical. Otherwise PostgreSQL does not write the row changes that Debezium reads."),
+    ("postgres", "postgres.replica_identity", "Old row in updates",
+     "REPLICA IDENTITY FULL puts the row as it was before the change into every update and delete event. "
+     "Without it a consumer sees the new values but not what changed."),
+    ("postgres", "postgres.publication", "Publication", "The publication lists the tables Debezium is allowed to read."),
+    ("postgres", "postgres.slot", "Replication slot",
+     "The slot remembers how far Debezium has read. An inactive slot makes PostgreSQL keep its log on disk until the disk is full."),
+    ("postgres", "postgres.counts", "Rows", "How many customers and policies are in the tables right now."),
+    ("postgres", "postgres.integrity", "Every policy has a customer", "A policy without its customer would break every join."),
+    ("postgres", "generator.last_run", "Last streaming round",
+     "A successful round less than two minutes ago means the CronJob is alive."),
+    ("kafka", "kafka.connect", "Login", "The producer can reach the brokers and log in."),
+    ("kafka", "kafka.brokers", "Brokers", "There are enough brokers for the configured replication factor."),
+    ("kafka", "topic.", "Topic health", "The topic exists, has its replicas, and no partition is under-replicated."),
+    ("kafka", "kafka.canary", "Round-trip message",
+     "Writes one small test message to the health-check topic and reads it back with a new consumer group. This proves "
+     "producing, the listener address the brokers hand out, the access rules and fetching in one go. "
+     "It is the only check that writes something; switch it off for a strictly read-only validation."),
+    ("schema_registry", "schema_registry.reachable", "Reachable", "The registry answers and lists its subjects."),
+    ("schema_registry", "schema_registry.compatibility", "Compatibility mode",
+     "With NONE a producer could register any schema and break every reader. BACKWARD is the usual protection."),
+    ("schema_registry", "schema.", "Registered schema", "The value schema of the topic, with its version and id."),
+    ("connect", "connect.connector", "Debezium connector", "The connector and all of its tasks are RUNNING."),
+    ("flink", "flink.", "Statement", "Table definitions must be COMPLETED, the continuous INSERT statements RUNNING."),
+    ("reconcile", "reconcile.cdc.", "Database rows and change topic",
+     "The change topic must hold at least as many events as the table has rows: the first snapshot, every insert and every "
+     "update is one event. Fewer events means Debezium is behind or lost data."),
+    ("reconcile", "reconcile.curated.", "Database rows and curated topic",
+     "The merged topic that Flink writes should hold about as many events as there are rows."),
+    ("reconcile", "reconcile.governance", "Planted defects and found violations",
+     "The generator knows how many customers it planted a defect in. Flink finds violations with its own rules on the real "
+     "fields. The two counts are compared here: the answer key against the result."),
+    ("reconcile", "reconcile.freshness", "End-to-end delay",
+     "How many seconds the newest change in PostgreSQL is ahead of the newest event in Kafka."),
+]
+
+
+def explain(name: str) -> tuple[str, str]:
+    for _, key, title, why in CATALOG:
+        if name == key or (key.endswith(".") and name.startswith(key)):
+            return title, why
+    return name, ""
+
+
+def catalog() -> list[dict[str, Any]]:
+    """The areas with their checks, for the page before a validation has run."""
+    return [{**a, "checks": [{"name": key, "title": title, "why": why} for area, key, title, why in CATALOG if area == a["id"]]}
+            for a in AREAS]
+
+
 # ---- PostgreSQL ------------------------------------------------------------------------------------------------------
 def check_postgres() -> list[Check]:
     pg = PostgresSink()
@@ -216,7 +285,9 @@ def run_all(canary: bool = True, scope: set[str] | None = None) -> dict[str, Any
         if name in scope:
             for c in guarded(name, fn):
                 c["group"] = name
+                c["title"], c["why"] = explain(c["name"])
                 checks.append(c)
     counts = {k: sum(1 for c in checks if c["status"] == k) for k in ("pass", "warn", "fail", "skip")}
-    return {"ok": counts["pass"] > 0 and counts["fail"] == 0, "counts": counts, "checks": checks,
+    return {"ok": counts["pass"] > 0 and counts["fail"] == 0, "counts": counts, "checks": checks, "canary": canary,
+            "canary_topic": settings.KAFKA_CANARY_TOPIC,
             "duration_ms": int((time.time() - t0) * 1000), "pod": settings.POD_NAME}
