@@ -8,9 +8,9 @@
    reads the customers in PostgreSQL and the events in four topics. Those numbers are marked as measured. */
 (function () {
   const stage = document.getElementById('flowStage'); if (!stage) return;
-  const W = 1200, H = 585, STEP = 560;
+  const W = 1400, H = 448, STEP = 560;
   const P = {gen: [92, 195], pg: [300, 100], dbz: [440, 100], d1: [300, 290], g1: [566, 100], g2: [566, 290], k1: [690, 100], k2: [690, 290],
-    or: [300, 385], f1: [800, 140], f2: [800, 250], fl: [880, 195], o1: [985, 140], o2: [985, 330], ok: [1085, 80], gold: [1085, 270], bad: [1085, 470]};
+    or: [300, 385], f1: [800, 140], f2: [800, 250], fl: [880, 195], o1: [985, 140], o2: [985, 250], ok: [1085, 80], gold: [1305, 80], bad: [1085, 310]};
   const RULE = {missingmail: ['e-mail missing', 'EmailAddress'], wrongmail: ['e-mail malformed', 'EmailAddress'],
     missingmarital: ['marital status missing', 'MaritalStatus'], outofrangeage: ['age outside 18 to 90', 'DateOfBirth']};
   const all = [], slots = {ok: [], bad: []}, totals = {ok: 0, bad: 0, pg: 0, k1: 0, k2: 0, blocked: 0, rules: {}};
@@ -106,7 +106,7 @@
       <path class="lane" d="M152 195C215 195 205 100 245 100H615M765 100C815 100 790 140 800 140S820 195 822 195"/>
       <path class="lane" d="M152 195C200 195 195 385 248 385"/>
       <path class="lane" d="M152 195C215 195 205 290 300 290H615M765 290C815 290 790 250 800 250S820 195 822 195"/>
-      <path class="lane" d="M938 195C965 195 965 140 985 140S990 80 1000 80M938 195C965 195 965 270 1000 270M938 195C960 195 960 470 1000 470"/>
+      <path class="lane" d="M938 195C965 195 965 140 985 140S990 80 1000 80M938 195C965 195 965 250 985 250S990 310 1000 310M1173 80H1230"/>
       ${box('gen', P.gen, 120, 66, 'Generator', 'this round', true, 16, 'gen')}
       ${box('', P.pg, 104, 54, 'PostgreSQL', 'tables', on.pg, 16, 'pg')}
       ${box('', P.or, 104, 40, 'Oracle', 'optional target', live('oracle'), 14, 'or')}
@@ -116,11 +116,12 @@
         <text class="ft" x="566" y="18">Schema Registry</text><text class="fsub" x="604" y="373" style="text-anchor:end">${avro ? 'checks the shape of every message' : 'the wall for Avro, not used for JSON here'}</text></g>
       ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26)}
       ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2')}
-      ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks the four rules, splits the result', on.flink, 22)}
+      ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22)}
       ${box('bin good', P.ok, 176, 112, 'Curated, compliant', 'rows that pass every rule', true, 20)}
-      ${box('bin gold', P.gold, 176, 64, 'Gold, quality by source', 'one row per source, always current', true, 20)}
+      ${box('bin gold', P.gold, 150, 112, 'Gold', 'one row per source', true, 20)}
+      <text class="fsub fgl" x="1201" y="68">aggregate</text>
       ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20)}
- ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('gold', 32)}${mark('bad', 56)}
+ ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('gold', 56)}${mark('bad', 56)}
       <text class="fc" id="fcPg" x="342" y="${P.pg[1] + 5}"></text><text class="fc" id="fcK1" x="752" y="${P.k1[1] + 5}"></text><text class="fc" id="fcK2" x="752" y="${P.k2[1] + 5}"></text>
       <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text>
       <g class="fl-in ${on.flink ? '' : 'ghost'}" pointer-events="none">
@@ -182,15 +183,15 @@
         totals[lane === 'pg' ? 'k1' : 'k2']++;
         travel(el, [lane === 'pg' ? P.f1 : P.f2, P.fl], () => {
           el.classList.add('joined');
-          later(() => { v.forEach(k => { totals.rules[k] = (totals.rules[k] || 0) + 1; }); travel(el, [bad ? P.o2 : P.o1], () => { rest(el, bad ? 'bad' : 'ok'); counters(); }); toGold(); }, still ? 0 : 420);
+          later(() => { v.forEach(k => { totals.rules[k] = (totals.rules[k] || 0) + 1; }); travel(el, [bad ? P.o2 : P.o1], () => { rest(el, bad ? 'bad' : 'ok'); counters(); if (!bad) toGold(); }); }, still ? 0 : 420);
         });
       });
     }, delay);
   }
-  /* Every row that went through Flink also updates the gold row of its source system: a small gold dot runs to the gold box, which lights up. */
+  /* Gold is aggregated from the curated topic: a compliant row that lands in Curated sends a small gold dot on to the Gold box, which lights up. */
   function pulseGold() { const g = stage.querySelector('.fs.gold'); if (!g) return; g.classList.remove('pulse'); void g.getBoundingClientRect(); g.classList.add('pulse'); }
   function toGold() {
-    const el = bubble('gold', '', 'Flink updates the gold row of this source system', '', null); at(el, P.fl);
+    const el = bubble('gold', '', 'The aggregate job updates the gold row of this source system', '', null); at(el, P.ok);
     later(() => travel(el, [P.gold], () => { el.classList.add('gone'); later(() => el.remove(), 500); pulseGold(); }), 30);
   }
   function sendOdd(test, lane, delay) {

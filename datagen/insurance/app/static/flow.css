@@ -1,6 +1,6 @@
 /* Insurance Bublex: the bubble view on the Live stream page. Loaded after app.css, uses its tokens. */
 .flow-card{padding:20px 22px 16px}
-.flow-stage{position:relative;width:100%;max-width:1240px;margin:0 auto;aspect-ratio:1200/585}
+.flow-stage{position:relative;width:100%;max-width:1440px;margin:0 auto;aspect-ratio:1400/448}
 .flow-stage svg{position:absolute;inset:0;width:100%;height:100%;display:block}
 .flow-stage .lane{fill:none;stroke:var(--line-2);stroke-width:2.5;stroke-dasharray:1 9;stroke-linecap:round}
 .fs rect{fill:var(--surface-2);stroke:var(--line-2);stroke-width:1.5}
@@ -103,3 +103,4 @@
 @keyframes gold-pulse{0%{stroke:#e0a52e;stroke-width:4;filter:drop-shadow(0 0 8px rgba(224,165,46,.65))}100%{stroke-width:1;filter:none}}
 .bub.gold{width:18px;height:18px;margin:-9px 0 0 -9px;background:radial-gradient(circle at 32% 26%,#fff 0,#ffe9a3 35%,#e8b33c 100%);box-shadow:0 3px 8px rgba(200,150,30,.4);pointer-events:none}
 .bub.gold .sat{display:none}
+.fgl{font:600 11px var(--sans);fill:var(--ink-3);text-anchor:middle}
