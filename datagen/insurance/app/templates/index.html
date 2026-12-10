@@ -252,7 +252,7 @@
     <div class="kpis" id="runStats"></div>
     {% include "_charts.html" %}
 
-    <div class="section-title"><h2>Streaming rounds</h2><p>Every round of every pod: the CronJob and the rounds started on the Live stream page. Stored in the table <code>generator_runs</code>.</p></div>
+    <div class="section-title"><h2>Streaming rounds</h2><p>Every round of every pod: the CronJob and the rounds started on the Live stream page. Kept in the memory of the pod that ran them (the last 2000 rounds, lost when the pod restarts) and a copy in this browser. Nothing is written to your database.</p></div>
     <div class="card">
       <div class="card-pad" id="runChartBox"><div class="runchart" id="runChart"></div><div class="runchart-legend"><span><i class="ok"></i>successful round</span><span><i class="bad"></i>failed round</span><span>bar height: duration</span></div></div>
       <div id="runTable"></div>

@@ -194,7 +194,7 @@
           <dl>
             <dt>Variables</dt><dd><code>POSTGRES_HOST</code> <code>_PORT</code> <code>_DB</code> <code>_SCHEMA</code> <code>_USER</code> <code>_PASSWORD</code> <code>_SSLMODE</code></dd>
             <dt>JDBC form</dt><dd><code class="g-block">POSTGRES_JDBC_URL=<wbr>jdbc:postgresql:<wbr>//host:5432/insurance<wbr>?sslmode=require<wbr>&amp;currentSchema=insurance</code></dd>
-            <dt>Tables</dt><dd><code>customers</code> <code>policies</code> <code>generator_runs</code>, snake case columns, REPLICA IDENTITY FULL for Debezium</dd>
+            <dt>Tables</dt><dd><code>customers</code> <code>policies</code> (nothing else is created; the round history lives in the pod's memory), snake case columns, REPLICA IDENTITY FULL for Debezium</dd>
           </dl>
         </div>
         <div class="g-db">

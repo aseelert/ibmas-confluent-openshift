@@ -110,7 +110,7 @@ A streaming round asks for a number of updates and makes exactly that many when 
 customers. A round with 0 new customers and only updates is valid. While `STREAM_MAX_CUSTOMERS` is set, every round that writes
 to PostgreSQL removes the oldest customers above that number (at most 5,000 per round), also when it was started in the UI.
 
-Endpoints behind the History page: `GET /api/runs` (rounds and totals), `GET /api/jobs` (datasets on the volume and where
+Endpoints behind the History page: `GET /api/runs` (the last rounds of this pod from its memory, plus the totals; nothing is written to your database, the ring buffer keeps 2000 rounds per pod and the browser keeps a copy), `GET /api/jobs` (datasets on the volume and where
 they were sent), `GET /api/rows?limit=&flagged=&changed=` (newest customers with their policy, read only).
 
 ### Apache Kafka, Confluent Platform, Confluent Cloud

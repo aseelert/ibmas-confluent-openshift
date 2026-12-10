@@ -15,7 +15,7 @@ from .config import Settings
 from .sinks import postgres as pgmod
 
 log = structlog.get_logger()
-TABLES = ("customers", "policies", "generator_runs")
+TABLES = ("customers", "policies")
 
 
 def _line(e: Exception) -> str:
@@ -87,7 +87,7 @@ def provision(cfg: Settings, admin_user: Optional[str] = None, admin_password: O
     with conn:
         have = [t for t in TABLES if conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"{schema}.{t}",)).fetchone()[0]]
         if len(have) == len(TABLES):
-            step("schema", "ok", f"Schema {schema} with customers, policies and generator_runs exists")
+            step("schema", "ok", f"Schema {schema} with customers and policies exists")
         else:
             try:
                 pgmod.ensure_schema(conn, schema)

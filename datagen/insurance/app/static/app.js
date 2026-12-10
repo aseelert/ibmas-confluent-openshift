@@ -487,7 +487,7 @@ function openProvision() {
   $('drawerTabs').innerHTML = '';
   $('drawerBody').innerHTML = `<div id="drawerResult" hidden></div>
     <div class="note"><b>What happens.</b> The database is created when it is missing, then the schema <code>${esc(p.facts.schema || '')}</code> with the tables
-      <code>customers</code>, <code>policies</code> and <code>generator_runs</code>, their sequences, and the publication for Debezium.
+      <code>customers</code> and <code>policies</code>, their sequences, and the publication for Debezium.
       Existing objects are kept. A role that already exists keeps its password.</div>
     <div><div class="group-title" style="margin-bottom:8px">Administrator (optional)</div>
       <p class="hint" style="margin:0 0 14px">Leave both empty to try with the configured user <code>${esc(p.facts.user || '')}</code>. Creating a database or a role usually needs an administrator such as <code>postgres</code>. The password is used for this one call and is not stored.</p>
@@ -914,6 +914,17 @@ async function validate() {
 }
 
 /* ---- history: streaming rounds, generated datasets, rows in the database -------------------------------------------------- */
+/* The round history lives in the pod's memory. This browser keeps the last answer (one versioned key), so the page is not empty after a restart. */
+const RUNS_KEY = 'bublex.runs.v1';
+function cachedRuns() {
+  try { const c = JSON.parse(localStorage.getItem(RUNS_KEY) || 'null');
+    return c && c.v === 1 && Array.isArray(c.runs) ? c.runs.filter(r => r && typeof r === 'object' && r.started_at && r.pod != null).slice(0, 200) : []; }
+  catch (e) { return []; }
+}
+function mergeRuns(live) {                       // the pod's own rounds win; browser copies of rounds from before the restart follow
+  const key = r => [r.pod, r.started_at, r.trigger].join('|'), seen = new Set(live.map(key));
+  return live.concat(cachedRuns().filter(r => !seen.has(key(r)))).sort((a, b) => String(b.started_at).localeCompare(String(a.started_at))).slice(0, 200);
+}
 let runs = [], runsAll = false, dbRows = [], rowFilter = '';
 const TRIGGER = {cron: 'CronJob', ui: 'This page', cli: 'Command line'};
 function renderRuns() {
@@ -935,10 +946,13 @@ function showRun(id) {
 }
 async function loadRuns() {
   try {
-    const r = await j('/api/runs?limit=200'); runs = r.runs || [];
+    const r = await j('/api/runs?limit=200'); runs = mergeRuns(r.runs || []);
+    try { localStorage.setItem(RUNS_KEY, JSON.stringify({v: 1, runs: runs.slice(0, 200)})); } catch (e) { /* storage full or off */ }
+    runs.forEach((x, i) => { x.run_id = x.run_id ?? i; });
     $('runStats').innerHTML = r.stats ? `<div class="kpi k1"><b>${fmt(r.stats.customers)}</b><span>customers in PostgreSQL</span></div><div class="kpi k2"><b>${fmt(r.stats.policies)}</b><span>policies in PostgreSQL</span></div>
-      <div class="kpi k3"><b>${fmt(r.stats.runs_last_hour)}</b><span>rounds in the last hour</span></div><div class="kpi ${r.stats.failed_last_hour ? 'k-bad' : 'k4'}"><b>${fmt(r.stats.failed_last_hour)}</b><span>failed in the last hour</span></div>`
-      : `<div class="note" style="grid-column:1/-1">${r.error ? esc(r.error) : 'PostgreSQL is switched off, so there is no run history. Enable it under <a href="#connections">Connections</a>.'}</div>`;
+      <div class="kpi k3"><b>${fmt(r.stats.runs_last_hour)}</b><span>rounds in the last hour</span></div><div class="kpi ${r.stats.failed_last_hour ? 'k-bad' : 'k4'}"><b>${fmt(r.stats.failed_last_hour)}</b><span>failed in the last hour</span></div>
+      <div class="note" style="grid-column:1/-1">Rounds are kept in ${esc(r.source || "this pod's memory")} (last ${fmt(r.ring_size || 2000)} per pod, lost when the pod restarts) and in this browser. Nothing is written to your database.${r.error ? ' ' + esc(r.error) : ''}</div>`
+      : `<div class="note" style="grid-column:1/-1">${r.error ? esc(r.error) : 'No statistics.'}</div>`;
     renderRuns();
   } catch (e) { $('runStats').innerHTML = `<div class="note note-bad" style="grid-column:1/-1">${esc(e.message)}</div>`; }
 }

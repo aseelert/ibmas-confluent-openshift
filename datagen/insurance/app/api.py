@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Any, Literal, Optional
 
 import structlog
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
@@ -22,6 +22,7 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from . import connections, logs, pg_admin, probe, schemas, service, validation
 from .config import settings
+from .redact import scrub
 from .features import cron as f_cron, history as f_history, pipeline as f_pipeline, schema_tools as f_schema_tools
 from .sinks.postgres import CUSTOMER_COLUMNS as CUSTOMER_COLS, POLICY_COLUMNS as POLICY_COLS, PostgresSink, connect as pg_connect
 
@@ -495,26 +496,26 @@ async def validate_catalog():
 
 @app.get("/api/runs")
 async def runs(limit: int = 20):
+    """The newest streaming rounds of THIS pod, from its memory (nothing is stored in the database). The totals of customers and
+    policies are counted in the user's own tables when PostgreSQL is on."""
+    from . import runlog
+    rows = runlog.recent(max(1, min(limit, 200)))
+    n_hour, n_failed = runlog.last_hour_stats()
+    stats: dict[str, Any] = {"customers": None, "policies": None, "runs_last_hour": n_hour, "failed_last_hour": n_failed}
+    err = None
     pg = PostgresSink()
-    if not pg.enabled:
-        return {"runs": [], "stats": None}
-    s = settings.POSTGRES_SCHEMA
+    if pg.enabled:
+        s = settings.POSTGRES_SCHEMA
 
-    def q():
-        with pg_connect() as conn:
-            rows = conn.execute(f"""SELECT run_id, started_at, pod, trigger, sinks, customers, policies, updates, ok, duration_ms, error
-                                    FROM {s}.generator_runs ORDER BY run_id DESC LIMIT %s""", (max(1, min(limit, 200)),)).fetchall()
-            stats = conn.execute(f"""SELECT (SELECT count(*) FROM {s}.customers), (SELECT count(*) FROM {s}.policies),
-                                     (SELECT count(*) FROM {s}.generator_runs WHERE started_at > now() - interval '1 hour'),
-                                     (SELECT count(*) FROM {s}.generator_runs WHERE started_at > now() - interval '1 hour' AND NOT ok)""").fetchone()
-        keys = ["run_id", "started_at", "pod", "trigger", "sinks", "customers", "policies", "updates", "ok", "duration_ms", "error"]
-        return [dict(zip(keys, r)) for r in rows], dict(zip(["customers", "policies", "runs_last_hour", "failed_last_hour"], stats))
-
-    try:
-        rows, stats = await run_in_threadpool(q)
-        return JSONResponse({"runs": [{**r, "started_at": r["started_at"].isoformat()} for r in rows], "stats": stats})
-    except Exception as e:
-        return JSONResponse({"runs": [], "stats": None, "error": str(e)})
+        def q():
+            with pg_connect() as conn:
+                return conn.execute(f"SELECT (SELECT count(*) FROM {s}.customers), (SELECT count(*) FROM {s}.policies)").fetchone()
+        try:
+            stats["customers"], stats["policies"] = await run_in_threadpool(q)
+        except Exception as e:
+            err = scrub(e)[:300]
+    return JSONResponse({"runs": rows, "stats": stats, "source": runlog.SOURCE, "ring_size": runlog.RING_SIZE,
+                         **({"error": err} if err else {})})
 
 
 @app.get("/api/jobs")

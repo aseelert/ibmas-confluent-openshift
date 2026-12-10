@@ -2,7 +2,7 @@
 
 GET /api/history/series?minutes=60 answers zero-filled buckets for two things:
   * the customers created in the period (table customers, by created_at), split into clean and the four defects;
-  * the streaming rounds in the period (table generator_runs, by started_at).
+  * the streaming rounds in the period (this pod's memory, see runlog.py; nothing is stored in the database).
 The defects are judged on the real columns, never on the `governance` column (which is information only).
 """
 from __future__ import annotations
@@ -16,6 +16,7 @@ from psycopg import sql
 from starlette.concurrency import run_in_threadpool
 
 from ..config import settings
+from .. import runlog
 from ..redact import scrub
 from ..sinks.postgres import connect as pg_connect
 
@@ -66,7 +67,7 @@ def build(minutes: int, now: float, customer_rows, round_rows) -> dict:
             rnd["max_ms"][i] = None if mx is None else int(mx)
     rnd["rows"] = [rnd["customers"][i] + rnd["policies"][i] for i in range(n)]
     return {
-        "available": True, "minutes": minutes, "bucket_seconds": step,
+        "available": True, "source": runlog.SOURCE, "minutes": minutes, "bucket_seconds": step,
         "from": _iso(keys[0] * step), "to": _iso((keys[-1] + 1) * step),
         "buckets": [_iso(k * step) for k in keys],
         "counting": "first_matching_rule", "rules": list(RULES), "labels": LABELS,
@@ -77,11 +78,26 @@ def build(minutes: int, now: float, customer_rows, round_rows) -> dict:
     }
 
 
+def round_rows(minutes: int, now: float) -> list[tuple]:
+    """Group the rounds in this pod's memory into the tuples build() takes: (bucket_no, rounds, failed, customers, policies, updates, median_ms, max_ms)."""
+    import statistics
+    step = bucket_seconds(minutes)
+    groups: dict[int, list[dict]] = {}
+    for r in runlog.since((int((now - minutes * 60) // step)) * step):
+        groups.setdefault(int(r["ts"] // step), []).append(r)
+    out = []
+    for k, rs in groups.items():
+        good = [r for r in rs if r["ok"]]
+        durs = [r["duration_ms"] for r in rs]
+        out.append((k, len(rs), len(rs) - len(good), sum(r["customers"] or 0 for r in good), sum(r["policies"] or 0 for r in good),
+                    sum(r["updates"] or 0 for r in good), statistics.median(durs), max(durs)))
+    return out
+
+
 def query(minutes: int) -> dict:
     schema = settings.POSTGRES_SCHEMA
     step = bucket_seconds(minutes)
     customers = sql.Identifier(schema, "customers")
-    runs = sql.Identifier(schema, "generator_runs")
     q_customers = sql.SQL("""
         SELECT k, cls, count(*) FROM (
           SELECT floor(extract(epoch FROM created_at) / %(step)s)::bigint AS k,
@@ -93,19 +109,12 @@ def query(minutes: int) -> dict:
                       ELSE 'clean' END AS cls
           FROM {customers} WHERE created_at >= to_timestamp(%(since)s)) t
         GROUP BY k, cls""").format(customers=customers)
-    q_runs = sql.SQL("""
-        SELECT floor(extract(epoch FROM started_at) / %(step)s)::bigint AS k, count(*), count(*) FILTER (WHERE ok IS FALSE),
-               sum(customers) FILTER (WHERE ok IS NOT FALSE), sum(policies) FILTER (WHERE ok IS NOT FALSE),
-               sum(updates) FILTER (WHERE ok IS NOT FALSE),
-               percentile_cont(0.5) WITHIN GROUP (ORDER BY duration_ms), max(duration_ms)
-        FROM {runs} WHERE started_at >= to_timestamp(%(since)s) GROUP BY k""").format(runs=runs)
     with pg_connect() as conn:
         now = float(conn.execute("SELECT extract(epoch FROM now())").fetchone()[0])
         since = (int((now - minutes * 60) // step)) * step
         params = {"step": step, "email_re": EMAIL_RE, "since": since}
         c_rows = conn.execute(q_customers, params).fetchall()
-        r_rows = conn.execute(q_runs, params).fetchall()
-    return build(minutes, now, c_rows, r_rows)
+    return build(minutes, now, c_rows, round_rows(minutes, now))
 
 
 @router.get("/api/history/series")

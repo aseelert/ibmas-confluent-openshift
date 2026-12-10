@@ -106,7 +106,6 @@ def test_live_database_matches_a_direct_count(client):
             pytest.skip("series not available")
         since = dt.datetime.fromisoformat(d["from"].replace("Z", "+00:00"))
         n_c = conn.execute(f"SELECT count(*) FROM {settings.POSTGRES_SCHEMA}.customers WHERE created_at >= %s", (since,)).fetchone()[0]
-        n_r = conn.execute(f"SELECT count(*) FROM {settings.POSTGRES_SCHEMA}.generator_runs WHERE started_at >= %s", (since,)).fetchone()[0]
     # rows written in the meantime can only add to the later answer
-    assert d["totals"]["customers"] <= n_c and d["totals"]["rounds"] <= n_r
+    assert d["totals"]["customers"] <= n_c
     assert sum(d["customers"][k][i] for k in ("clean", *history.RULES) for i in range(len(d["buckets"]))) == d["totals"]["customers"]

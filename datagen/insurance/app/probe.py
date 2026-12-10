@@ -201,7 +201,7 @@ def probe_postgres(cfg: Settings, force: bool = False) -> dict[str, Any]:
             ver = conn.execute("SHOW server_version").fetchone()[0].split(" ")[0]
             p.facts.update(version=ver, wal_level=conn.execute("SHOW wal_level").fetchone()[0])
             tables = {t: conn.execute("SELECT to_regclass(%s) IS NOT NULL", (f"{s}.{t}",)).fetchone()[0]
-                      for t in ("customers", "policies", "generator_runs")}
+                      for t in ("customers", "policies")}
             absent = [t for t, there in tables.items() if not there]
             if absent:
                 p.actions.append("provision")
@@ -229,12 +229,10 @@ def probe_postgres(cfg: Settings, force: bool = False) -> dict[str, Any]:
             p.facts.update(customers=counts[0], policies=counts[1],
                            publication=bool(conn.execute("SELECT 1 FROM pg_publication WHERE pubname = %s",
                                                          (cfg.PUBLICATION_NAME,)).fetchone()))
-            runs = conn.execute(f"SELECT count(*) FROM {s}.generator_runs").fetchone()[0]
             slot = conn.execute("SELECT active FROM pg_replication_slots WHERE slot_name = %s", (cfg.SLOT_NAME,)).fetchone()
-            p.facts.update(items_label="objects", items_total=5, items=[
+            p.facts.update(items_label="objects", items_total=4, items=[
                 {"name": f"{s}.customers", "state": f"{counts[0]:,} rows", "status": "ok", "detail": "table, written by the generator", "mine": True},
                 {"name": f"{s}.policies", "state": f"{counts[1]:,} rows", "status": "ok", "detail": "table, one policy per customer", "mine": True},
-                {"name": f"{s}.generator_runs", "state": f"{runs:,} rows", "status": "ok", "detail": "history of the streaming rounds", "mine": True},
                 {"name": cfg.PUBLICATION_NAME, "state": "exists" if p.facts["publication"] else "missing",
                  "status": "ok" if p.facts["publication"] else "warn", "detail": "publication Debezium reads from", "mine": False},
                 {"name": cfg.SLOT_NAME, "state": "missing" if slot is None else "active" if slot[0] else "inactive",

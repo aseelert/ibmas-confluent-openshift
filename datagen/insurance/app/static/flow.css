@@ -90,3 +90,9 @@
 .flow-errors .fe-more{display:block;font-size:12px;opacity:.85;overflow-wrap:anywhere}
 .flow-errors[hidden]{display:none}
 @media(prefers-reduced-motion:reduce){.fs.err{animation:none}}
+
+/* the Flink box: two steps, the four rule colours, and the split into two outputs */
+.fm-h{font:600 13px var(--sans)}.fm-s{font:500 11px var(--sans);fill:#c9cbe6}
+.fm-line{stroke:#4a4d7a;stroke-width:1.2;fill:none}
+.fm-dot{fill:var(--rc);stroke:rgba(255,255,255,.35);stroke-width:1}
+.fl-in.ghost .fm{fill:var(--ink-2)}.fl-in.ghost .fm-s{fill:var(--ink-3)}.fl-in.ghost .fm-line{stroke:var(--line-2)}.fl-in.ghost .fm-dot{opacity:.5}

@@ -171,13 +171,16 @@ def check_postgres() -> list[Check]:
         cnt = conn.execute(f"SELECT (SELECT count(*) FROM {s}.customers), (SELECT count(*) FROM {s}.policies)").fetchone()
         out.append(_c("postgres.counts", "pass" if cnt[0] else "warn", f"customers={cnt[0]}, policies={cnt[1]}", customers=cnt[0], policies=cnt[1]))
         out.append(integrity_check(*_integrity_facts(conn, s)))
-        last = conn.execute(f"SELECT started_at, ok, pod, error, extract(epoch from now()-started_at) FROM {s}.generator_runs ORDER BY run_id DESC LIMIT 1").fetchone()
-        if last:
-            age = round(last[4])
-            out.append(_c("generator.last_run", "pass" if last[1] and age < 120 else "warn",
-                          f"{age} s ago on {last[2]}, ok={last[1]}" + (f", error: {last[3]}" if last[3] else "")))
+        from . import runlog
+        rec = runlog.recent(1)
+        if rec:
+            last = rec[0]
+            age = round(time.time() - last["ts"])
+            out.append(_c("generator.last_run", "pass" if last["ok"] and age < 120 else "warn",
+                          f"{age} s ago on {last['pod']}, ok={last['ok']}" + (f", error: {last['error']}" if last["error"] else "")
+                          + " (this pod's memory)"))
         else:
-            out.append(_c("generator.last_run", "warn", "no generator run recorded yet"))
+            out.append(_c("generator.last_run", "warn", "no round recorded in this pod's memory yet"))
     return out
 
 

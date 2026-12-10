@@ -116,13 +116,19 @@
         <text class="ft" x="566" y="18">Schema Registry</text><text class="fsub" x="604" y="373" style="text-anchor:end">${avro ? 'checks the shape of every message' : 'the wall for Avro, not used for JSON here'}</text></g>
       ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26)}
       ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2')}
-      ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22)}
+      ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks the four rules, splits the result', on.flink, 22)}
       ${box('bin good', P.ok, 176, 112, 'Curated, compliant', 'rows that pass every rule', true, 20)}
       ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20)}
  ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('bad', 56)}
       <text class="fc" id="fcPg" x="342" y="${P.pg[1] + 5}"></text><text class="fc" id="fcK1" x="752" y="${P.k1[1] + 5}"></text><text class="fc" id="fcK2" x="752" y="${P.k2[1] + 5}"></text>
       <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text>
-      <text class="fm" x="${P.fl[0]}" y="${P.fl[1] - 6}">join</text><text class="fm" x="${P.fl[0]}" y="${P.fl[1] + 14}">+ check</text>
+      <g class="fl-in ${on.flink ? '' : 'ghost'}" pointer-events="none">
+        <text class="fm fm-h" x="${P.fl[0]}" y="${P.fl[1] - 30}">1 join</text><text class="fm fm-s" x="${P.fl[0]}" y="${P.fl[1] - 16}">customer + policy</text>
+        <path class="fm-line" d="M${P.fl[0] - 36} ${P.fl[1] - 6}H${P.fl[0] + 36}"/>
+        <text class="fm fm-h" x="${P.fl[0]}" y="${P.fl[1] + 12}">2 check</text>
+        ${Object.keys(RULE).map((k, i) => `<rect class="fm-dot r-${k}" x="${P.fl[0] - 33 + i * 18}" y="${P.fl[1] + 20}" width="14" height="14" rx="4"><title>${esc(RULE[k][0])}</title></rect>`).join('')}
+        <text class="fm fm-s" x="${P.fl[0]}" y="${P.fl[1] + 46}">4 rules</text>
+      </g>
     </svg>`);
     const ghosts = [['PostgreSQL', on.pg], ['Debezium', on.dbz], ['Kafka', on.kafka], ['Schema Registry check', avro], ['Flink SQL', on.flink]];
     const there = ghosts.filter(g => g[1]).map(g => g[0]), not = ghosts.filter(g => !g[1]).map(g => g[0]);

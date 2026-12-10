@@ -198,12 +198,28 @@
       box.appendChild(band); groups.push(g); bind(g);
     });
     foot.textContent = !groups.length ? '' : 'A customer with several defects is counted once, under the first rule that matches, in the order of the legend. ' +
-      'Defects are judged on e-mail, marital status and age at the time the customer was created. Failed rounds are marked and not counted in the rows written. The newest bar is still filling.';
+      'Defects are judged on e-mail, marital status and age at the time the customer was created. Failed rounds are marked and not counted in the rows written. The newest bar is still filling. Rounds come from the pod\'s memory and this browser, nothing is stored in your database.';
+  }
+
+  /* The rounds are kept in the pod's memory. This browser keeps the last answer per period (one versioned key) and shows its rounds
+     for the buckets the pod has no rounds for, e.g. after a restart. */
+  const KEY = 'bublex.series.v1';
+  function cache() { try { const c = JSON.parse(localStorage.getItem(KEY) || 'null'); return c && c.v === 1 && c.by && typeof c.by === 'object' ? c.by : {}; } catch (e) { return {}; } }
+  function keep(d) {
+    if (!d || !d.available || !d.rounds) return;
+    const by = cache(), old = by[d.minutes];
+    if (old && old.rounds && !d.totals.rounds) {                                    // the pod forgot its rounds: show the browser's copy
+      const at = new Map(old.buckets.map((b, i) => [b, i]));
+      d.buckets.forEach((b, i) => { if (at.has(b)) for (const k of Object.keys(d.rounds)) if (Array.isArray(d.rounds[k]) && Array.isArray(old.rounds[k])) d.rounds[k][i] = old.rounds[k][at.get(b)]; });
+      d.totals.rounds = d.rounds.rounds.reduce((a, b) => a + (b || 0), 0); d.totals.failed_rounds = d.rounds.failed.reduce((a, b) => a + (b || 0), 0);
+      d.totals.rows_written = d.rounds.rows.reduce((a, b) => a + (b || 0), 0); d.from_browser = true;
+    } else if (d.totals.rounds) by[d.minutes] = {buckets: d.buckets, rounds: d.rounds};
+    try { localStorage.setItem(KEY, JSON.stringify({v: 1, by})); } catch (e) { /* storage full or off */ }
   }
 
   async function load() {
     const my = ++seq;
-    try { const d = await j('/api/history/series?minutes=' + minutes); if (my !== seq) return; data = d; }
+    try { const d = await j('/api/history/series?minutes=' + minutes); if (my !== seq) return; data = d; keep(d); }
     catch (e) { if (my !== seq) return; data = {available: false, reason: e.message}; }
     render();
   }

@@ -114,7 +114,11 @@ def test_stream_round_rejects_requests_that_cannot_do_anything(client):
 
 
 def test_history_endpoints_answer_without_a_database(client):
-    assert client.get("/api/runs?limit=-1").json() == {"runs": [], "stats": None}
+    from app import runlog
+    runlog.clear()
+    d = client.get("/api/runs?limit=-1").json()
+    assert d["runs"] == [] or len(d["runs"]) == 1          # limit is clamped to at least 1; the buffer is this pod's memory
+    assert d["source"] == "this pod's memory" and d["stats"]["customers"] is None
     rows = client.get("/api/rows?flagged=true&changed=true&limit=100000").json()
     assert rows["rows"] == [] and rows["enabled"] is False
 
@@ -215,7 +219,6 @@ def test_stream_round_sinks_are_independent(monkeypatch, combo, broken):
             return WriteResult(self.name, True, customers=len(c), policies=len(p))
         def apply_updates(self, m): return 0
         def trim(self, n): return 0
-        def log_run(self, *a, **k): pass
 
     monkeypatch.setattr(service, "get_sink", lambda name, **kw: Fake(name))
     monkeypatch.setattr(service, "PostgresSink", lambda: Fake("postgres-log"))

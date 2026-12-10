@@ -53,7 +53,7 @@ SERVICES: list[dict[str, Any]] = [
          _f("POSTGRES_HOST", "Host", placeholder="postgres.confluent.svc.cluster.local"),
          _f("POSTGRES_PORT", "Port", "int"),
          _f("POSTGRES_DB", "Database", help="Created by “Create database and tables” when it does not exist."),
-         _f("POSTGRES_SCHEMA", "Schema", help="Holds customers, policies and generator_runs."),
+         _f("POSTGRES_SCHEMA", "Schema", help="Holds customers and policies. Nothing else is created."),
          _f("POSTGRES_USER", "User"),
          _f("POSTGRES_PASSWORD", "Password", "secret", secret=True),
          _f("POSTGRES_SSLMODE", "SSL mode", "select", options=SSLMODES)]},

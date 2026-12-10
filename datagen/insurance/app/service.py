@@ -22,6 +22,7 @@ from .generator import AgeRange, AgeRanges, GeneratorConfig, InsuranceDataGenera
 from .records import (CSV_HEADERS, CUSTOMER_FIELDS, POLICY_FIELDS, csv_row, customer_record, policy_record, read_jsonl,
                       write_jsonl)
 from .sinks.base import WriteResult
+from . import runlog
 from .redact import scrub
 from .sinks.kafka import KafkaSink
 from .sinks.oracle import OracleSink
@@ -327,9 +328,8 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
             log.warning("trim_failed", error=str(e))
     ok = all(r["ok"] for r in results) and (bool(results) or updated > 0)
     ms = int((time.time() - t0) * 1000)
-    if pg.enabled:
-        err = "; ".join(r["message"] for r in results if not r["ok"]) or None
-        pg.log_run(trigger, ",".join(sinks), n, n, updated, ok, ms, err)
+    err = "; ".join(r["message"] for r in results if not r["ok"]) or None
+    runlog.record(trigger, ",".join(sinks), n, n, updated, ok, ms, err[:400] if err else None, ts=t0)
     out = {"ok": ok, "trigger": trigger, "customers": n, "policies": n, "updates": updated, "deleted": trimmed, "duration_ms": ms, "results": results,
            "pod": settings.POD_NAME,
            # what the rows of this round were made with, so the answer says whose settings applied

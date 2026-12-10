@@ -35,9 +35,6 @@ CREATE TABLE IF NOT EXISTS {schema}.policies (
   locale text NOT NULL DEFAULT 'en_US', source_system text NOT NULL DEFAULT 'postgres',
   created_at timestamptz NOT NULL DEFAULT now(), updated_at timestamptz NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS policies_cust_idx ON {schema}.policies(cust_id);
-CREATE TABLE IF NOT EXISTS {schema}.generator_runs (
-  run_id bigserial PRIMARY KEY, started_at timestamptz NOT NULL DEFAULT now(), pod text, trigger text,
-  sinks text, customers int, policies int, updates int, ok boolean, duration_ms int, error text);
 ALTER TABLE {schema}.customers REPLICA IDENTITY FULL;
 ALTER TABLE {schema}.policies REPLICA IDENTITY FULL;
 """
@@ -200,17 +197,6 @@ class PostgresSink:
                 SELECT cust_id FROM {c} ORDER BY cust_id DESC OFFSET %s LIMIT 5000)""").format(c=sql.Identifier(s, "customers")),
                 (max_customers,))
             return cur.rowcount
-
-    def log_run(self, trigger: str, sinks: str, customers: int, policies: int, updates: int, ok: bool, ms: int, error: str | None):
-        if not self.enabled:
-            return
-        try:
-            with connect() as conn:
-                conn.execute(sql.SQL("""INSERT INTO {r} (pod, trigger, sinks, customers, policies, updates, ok, duration_ms, error)
-                    VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)""").format(r=sql.Identifier(settings.POSTGRES_SCHEMA, "generator_runs")),
-                    (settings.POD_NAME or socket.gethostname(), trigger, sinks, customers, policies, updates, ok, ms, error))
-        except Exception as e:  # logging a run must never fail the run
-            log.warning("postgres_log_run_failed", error=str(e))
 
 
 def idmap_errors(skipped: int) -> list[str]:
