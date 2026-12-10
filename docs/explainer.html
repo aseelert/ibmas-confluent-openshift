@@ -316,6 +316,9 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <div class="tile"><span class="tag tg-y">gold</span><h4>Numbers</h4><p>Aggregates for people and dashboards, such as orders and revenue per country.</p><div class="mono">retail.gold.sales_by_country</div></div>
   </div>
 
+  <h2 id="edu">Which edition is this? <a class="a" href="#edu">#</a></h2>
+  <p>This is <b>Confluent Platform</b>, the self-managed edition. How it differs from open source Kafka and from Confluent Cloud, and why that matters to regulated customers, is on the page <a href="#/editions">Editions and why Confluent Platform</a>.</p>
+
   <h2 id="show">A ten-minute walk-through <a class="a" href="#show">#</a></h2>
   <ol>
     <li>Open <b>this page</b> and click through the diagram: sources, connectors, topics, Flink.</li>
@@ -325,6 +328,129 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
     <li>In the cluster: <code>scripts/cfctl status</code> and <code>scripts/cfctl health</code> show that everything really runs.</li>
   </ol>
 
+</section>
+
+
+<section class="page" id="editions" data-title="Editions and why Confluent Platform" data-group="Overview" data-wide="1">
+  <h1>Editions: open source, Confluent Cloud and Confluent Platform</h1>
+  <p class="lede">The same Kafka idea comes in three forms. This guide uses <b>Confluent Platform</b>: the full Confluent software, run by the customer on their own OpenShift cluster. This page explains what that means, what it adds to open source, how it differs from Confluent Cloud, and how it is installed.</p>
+
+  <div class="tiles">
+    <div class="tile"><span class="tag tg-n">open source</span><h4>Apache Kafka and Apache Flink</h4><p>Free code under the Apache 2.0 licence. You build, run, secure and upgrade everything yourself. Great engine, but only the engine.</p></div>
+    <div class="tile"><span class="tag tg-p">this guide</span><h4>Confluent Platform</h4><p>Kafka plus the things around it, as software <b>you run</b>: in your datacenter, your cloud account or on OpenShift. Data and operations stay with you.</p></div>
+    <div class="tile"><span class="tag tg-b">managed</span><h4>Confluent Cloud</h4><p>The same family as a <b>service run by Confluent</b>. Nothing to install, billed by use. Data lives in Confluent’s cloud.</p></div>
+  </div>
+
+  <h2 id="compare">Side by side <a class="a" href="#compare">#</a></h2>
+  <p>Read from Confluent’s documentation on 10 December 2026. <span class="tag tg-y">to confirm</span> marks things not confirmed on the pages read, so check them before quoting.</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>Open source Kafka and Flink</th><th>Confluent Platform (this guide)</th><th>Confluent Cloud</th></tr>
+    <tr><td><b>Who runs it</b></td><td>you</td><td>you, with Confluent support and tools</td><td>Confluent</td></tr>
+    <tr><td><b>Where the data lives</b></td><td>your servers</td><td><b>your servers, your network</b></td><td>Confluent’s cloud regions</td></tr>
+    <tr><td><b>Works without internet</b></td><td>yes</td><td>yes (needs a private image registry, see below)</td><td>no</td></tr>
+    <tr><td><b>Kafka</b></td><td>Apache Kafka</td><td>Confluent Server: Kafka plus enterprise features</td><td>managed, elastic</td></tr>
+    <tr><td><b>Kubernetes operator</b></td><td>community operators</td><td>Confluent for Kubernetes (CFK), supported</td><td>not needed</td></tr>
+    <tr><td><b>Connectors</b></td><td>Kafka Connect, you collect plugins</td><td>Connect plus Confluent Hub connectors, some commercial</td><td>fully managed connectors</td></tr>
+    <tr><td><b>Flink</b></td><td>Flink on your own operator, no SQL gateway or UI from Confluent</td><td>Confluent Platform for Apache Flink: CMF, SQL, UI in Control Center</td><td>serverless Flink</td></tr>
+    <tr><td><b>ksqlDB</b></td><td>no</td><td>yes, community licence (not deployed here)</td><td>yes</td></tr>
+    <tr><td><b>Schema Registry, data contracts</b></td><td>community Karapace or none</td><td>yes</td><td>yes</td></tr>
+    <tr><td><b>Control Center</b></td><td>no, use third-party UIs</td><td>yes</td><td>built in web console</td></tr>
+    <tr><td><b>Tableflow (Kafka topics as Iceberg or Delta tables)</b></td><td>no</td><td><b>not available</b></td><td>yes</td></tr>
+    <tr><td><b>Stream lineage</b></td><td>no</td><td><span class="tag tg-y">to confirm</span> not found in the Platform pages read</td><td>yes (Stream Lineage)</td></tr>
+    <tr><td><b>Self-Balancing Clusters</b></td><td>no (use Cruise Control)</td><td>yes, enterprise licence</td><td>automatic</td></tr>
+    <tr><td><b>Tiered storage</b></td><td>limited</td><td>yes, enterprise licence</td><td>built in</td></tr>
+    <tr><td><b>RBAC and audit logs</b></td><td>ACLs only</td><td>yes, enterprise licence</td><td>yes</td></tr>
+    <tr><td><b>Cluster Linking, Multi-Region</b></td><td>MirrorMaker 2</td><td>yes, enterprise licence</td><td>yes</td></tr>
+    <tr><td><b>Upgrades and patches</b></td><td>you</td><td>you, guided by CFK rolling upgrades</td><td>Confluent</td></tr>
+    <tr><td><b>Cost model</b></td><td>staff only</td><td>subscription per core plus your infrastructure and staff</td><td>usage based</td></tr>
+  </table></div>
+  <div class="adm warn"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div><div class="bd"><p class="ti">Be honest about Tableflow and lineage</p><p><b>Tableflow is a Confluent Cloud feature.</b> Confluent’s own page says it is not available for Confluent Platform. On Platform the equivalent path is a connector that writes Iceberg or Parquet files into your own object store or lakehouse (for example watsonx.data), which is more work to run but keeps the data in your hands. The same care applies to lineage: say it is a Cloud strength unless you have confirmed otherwise for the Platform version you sell.</p></div></div>
+
+  <h2 id="why">What Confluent Platform adds to open source <a class="a" href="#why">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Area</th><th>What you get</th><th>Why it matters</th></tr>
+    <tr><td><b>Security</b></td><td>RBAC, structured audit logs, secrets protection, client-side field encryption (CSFLE), OAuth/OIDC, mTLS</td><td>who may read which topic is an audited rule, not a convention. Fields such as account numbers can be encrypted before they reach Kafka.</td></tr>
+    <tr><td><b>Resilience</b></td><td>Self-Balancing Clusters, Tiered Storage, Cluster Linking, Multi-Region Clusters, Replicator</td><td>brokers heal and rebalance themselves, history can be kept cheaply, and a second site can take over.</td></tr>
+    <tr><td><b>Governance</b></td><td>Schema Registry, data contracts, schema validation on the broker, Schema Linking</td><td>bad data is stopped at the door and every change is checked.</td></tr>
+    <tr><td><b>Stream processing</b></td><td>Flink with SQL, managed by CMF and shown in Control Center. ksqlDB. Kafka Streams.</td><td>one supported way to filter, join and aggregate, under the same security and operations as Kafka.</td></tr>
+    <tr><td><b>Operations</b></td><td>Control Center, Confluent for Kubernetes, Ansible, Health+, metrics reporter</td><td>fewer manual steps, a supported way to roll out and upgrade.</td></tr>
+    <tr><td><b>Support</b></td><td>Confluent support with SLAs, tested combinations of versions</td><td>a named vendor to call when something fails at night.</td></tr>
+  </table></div>
+
+  <h2 id="ksql">Flink and ksqlDB: which and why <a class="a" href="#ksql">#</a></h2>
+  <p>Both let you write SQL over topics. They differ in how far they scale and how they are run.</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>Flink SQL (used here)</th><th>ksqlDB</th></tr>
+    <tr><td><b>What it is</b></td><td>a general stream-processing engine</td><td>a SQL layer built on Kafka Streams, packaged with its own servers</td></tr>
+    <tr><td><b>Runs as</b></td><td>a small cluster per statement, started by CMF on Kubernetes</td><td>a ksqlDB server cluster that runs many queries together</td></tr>
+    <tr><td><b>Strength</b></td><td>big state, large joins and windows, batch and streaming in one engine, many connectors and formats</td><td>quick start, simple filters, transforms and materialised views, queried with a REST call</td></tr>
+    <tr><td><b>Licence on Platform</b></td><td>enterprise (Flink is licensed when it is listed in the order)</td><td>community licence</td></tr>
+    <tr><td><b>Here</b></td><td>deployed: silver and gold jobs, plus insurance</td><td>not deployed. cp-all-in-one includes it for local trials.</td></tr>
+  </table></div>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">How to explain it to a customer</p><p>Flink is the engine for serious, stateful stream processing and is where Confluent invests for Platform. ksqlDB is the lighter option for small teams that want SQL on topics without a separate engine. A customer with existing ksqlDB queries can keep them; new work usually goes to Flink. <span class="tag tg-y">to confirm</span> the current Confluent position on ksqlDB before a customer meeting.</p></div></div>
+  <h2 id="flinkint">How Flink is built into Confluent Platform <a class="a" href="#flinkint">#</a></h2>
+  <ul>
+    <li><b>CMF</b> (Confluent Manager for Apache Flink) is the control point: one place to manage Flink applications, also across several Kubernetes clusters.</li>
+    <li><b>Same security and operations.</b> It runs on the same OpenShift, uses the same Kafka, the same Schema Registry and shows up in the same Control Center.</li>
+    <li><b>Fully compatible with Apache Flink</b>, though Confluent says not every Apache feature is supported.</li>
+    <li><b>Licensing:</b> Flink is an add-on that must be named in the purchase order.</li>
+  </ul>
+
+  <h2 id="install">How Confluent Platform is installed <a class="a" href="#install">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Method</th><th>What it is</th><th>For</th></tr>
+    <tr><td><b>Helm and Confluent for Kubernetes (CFK)</b> <span class="tag tg-p">this guide</span></td><td>Helm installs one <b>operator</b> into the cluster. After that you describe the platform in YAML files (custom resources: <code>Kafka</code>, <code>KRaftController</code>, <code>Connect</code>, <code>Connector</code>, <code>KafkaTopic</code> ...) and the operator creates and repairs the pods, certificates, secrets and rolling upgrades.</td><td>production on Kubernetes and OpenShift, GitOps, repeatable builds</td></tr>
+    <tr><td><b>cp-all-in-one</b></td><td>a GitHub repository (<code>confluentinc/cp-all-in-one</code>) with a Docker Compose file. One command starts broker, Schema Registry, Connect, REST Proxy, ksqlDB, Control Center, Prometheus, Alertmanager and a Flink job and task manager on a laptop.</td><td>learning and demos on one machine. Confluent points to the on-premises install for production.</td></tr>
+    <tr><td><b>Ansible playbooks</b></td><td>Confluent’s playbooks that install packages on virtual machines or bare metal</td><td>customers who run on servers, not Kubernetes</td></tr>
+    <tr><td><b>Packages or archives</b></td><td>RPM, DEB or tar files installed by hand</td><td>custom setups, small tests</td></tr>
+    <tr><td><b>confluent local</b></td><td>a single-node developer command</td><td>development only</td></tr>
+  </table></div>
+  <div class="g2">
+    <div class="tile"><span class="tag tg-p">why CFK</span><h4>Declarative and repeatable</h4><p>The whole platform is a folder of YAML in git. Delete and recreate gives the same result, which is exactly what <code>scripts/cfctl recreate all</code> does here.</p></div>
+    <div class="tile"><span class="tag tg-p">what Helm does</span><h4>Installs the operator, not Kafka</h4><p>Helm puts the operator and the Flink operator into the cluster. The operator then builds Kafka from the YAML. CFK 3.4 supports OpenShift 4.15 to 4.22 and Confluent Platform 7.6 to 8.4.</p></div>
+  </div>
+
+  <h2 id="pitch">Selling it to defence and banking customers <a class="a" href="#pitch">#</a></h2>
+  <p>These customers share the same worries: data must not leave their control, access must be provable, and the system must survive the loss of a site. Confluent Platform fits because <b>it runs where the customer decides</b>. The table maps each worry to what exists, and says what this demo already shows and what it does not.</p>
+  <div class="tbl"><table>
+    <tr><th>Customer need</th><th>Confluent Platform answer</th><th>In this demo</th></tr>
+    <tr><td><b>Data stays in our country and our network, possibly air-gapped</b></td><td>runs on the customer’s own OpenShift, no outbound connection needed in production</td><td><span class="tag tg-g">on own OpenShift</span> <span class="tag tg-y">needs a private image registry</span></td></tr>
+    <tr><td><b>Encryption everywhere</b></td><td>TLS between all components, CSFLE for sensitive fields</td><td><span class="tag tg-g">TLS done</span> <span class="tag tg-y">CSFLE not shown</span></td></tr>
+    <tr><td><b>Strong login and least privilege</b></td><td>SASL, OAuth/OIDC, mTLS; RBAC per topic and per team</td><td><span class="tag tg-g">SASL and ACLs</span> <span class="tag tg-y">RBAC not set up</span></td></tr>
+    <tr><td><b>Prove who did what (audit)</b></td><td>structured audit logs</td><td><span class="tag tg-y">not enabled</span></td></tr>
+    <tr><td><b>Survive a site outage</b></td><td>Cluster Linking, Multi-Region Clusters, Replicator</td><td><span class="tag tg-y">single cluster</span></td></tr>
+    <tr><td><b>Protect personal data in analytics</b></td><td>governance rules in Flink SQL, Schema Registry contracts</td><td><span class="tag tg-g">insurance silver removes name and e-mail</span></td></tr>
+    <tr><td><b>Real-time fraud, risk or sensor signals</b></td><td>Flink SQL with state, joins and windows</td><td><span class="tag tg-g">retail and insurance jobs</span></td></tr>
+    <tr><td><b>Old systems stay untouched</b></td><td>Debezium reads the database log, no change to the application</td><td><span class="tag tg-g">PostgreSQL CDC</span></td></tr>
+    <tr><td><b>Compliance, certified crypto (FIPS)</b></td><td><span class="tag tg-y">to confirm</span> ask Confluent for the FIPS statement of the version you sell</td><td>not in scope</td></tr>
+    <tr><td><b>One supported vendor</b></td><td>subscription with support SLAs</td><td>30-day trial licence</td></tr>
+  </table></div>
+  <div class="adm tip"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div class="bd"><p class="ti">One sentence for the customer</p><p><b>“Same Kafka your developers already know, but with the security, resilience and governance a regulated business must prove, running entirely inside your own walls.”</b></p></div></div>
+  <div class="adm warn"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div><div class="bd"><p class="ti">What to say about Confluent Cloud</p><p>Be fair: Cloud is the lowest effort and has features Platform does not, such as Tableflow. For customers who may not put data in a public cloud, or who need full control, Platform is the honest answer. Many large customers use both and connect them with Cluster Linking.</p></div></div>
+  <div class="tbl"><table>
+    <tr><th>Choose</th><th>When</th></tr>
+    <tr><td><b>Open source</b></td><td>a strong platform team, no need for vendor support or the enterprise features</td></tr>
+    <tr><td><b>Confluent Platform</b></td><td>data must stay in your control, regulated industry, on-premises or private cloud, you want support and the enterprise features</td></tr>
+    <tr><td><b>Confluent Cloud</b></td><td>speed and low effort matter most, the data may live in a public cloud, you want Tableflow and managed Flink</td></tr>
+  </table></div>
+
+  <h2 id="lake">From Kafka to lakehouse tables <a class="a" href="#lake">#</a></h2>
+  <p>Tableflow turns a topic into an Apache Iceberg or Delta Lake table automatically, but only in Confluent Cloud. On Confluent Platform the topic is written into table files by a connector or a Flink job, then read by a lakehouse engine. This demo has not built that step; it is listed as open work (an Iceberg sink to watsonx.data).</p>
+  <div class="tbl"><table>
+    <tr><th></th><th>Confluent Cloud</th><th>Confluent Platform</th></tr>
+    <tr><td>Topic to Iceberg or Delta table</td><td>Tableflow, switch it on per topic</td><td>sink connector or Flink job you configure and run</td></tr>
+    <tr><td>Schema changes</td><td>handled for you</td><td>handled by the schema and the connector settings</td></tr>
+    <tr><td>Where files are written</td><td>Confluent storage or your bucket</td><td>your own object store, for example the customer’s on-premises S3-compatible storage</td></tr>
+  </table></div>
+
+  <div class="related"><b>Related content</b><br>
+    <a href="https://docs.confluent.io/platform/current/overview.html" target="_blank" rel="noopener">Confluent Platform overview</a>
+    <a href="https://docs.confluent.io/platform/current/installation/license.html" target="_blank" rel="noopener">Licenses</a>
+    <a href="https://docs.confluent.io/platform/current/get-started/platform-quickstart.html" target="_blank" rel="noopener">Quick start (cp-all-in-one)</a>
+    <a href="https://github.com/confluentinc/cp-all-in-one" target="_blank" rel="noopener">cp-all-in-one on GitHub</a>
+    <a href="https://docs.confluent.io/operator/current/overview.html" target="_blank" rel="noopener">Confluent for Kubernetes</a>
+    <a href="https://docs.confluent.io/cloud/current/topics/tableflow/overview.html" target="_blank" rel="noopener">Tableflow (Cloud)</a>
+    <a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Flink on Platform</a></div>
 </section>
 
 <section class="page" id="arch" data-title="Architecture, left to right" data-group="Overview" data-wide="1">
