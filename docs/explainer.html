@@ -194,6 +194,10 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
 #asvg .ctr{fill:var(--surface2);stroke:var(--border-strong);stroke-opacity:.5;stroke-dasharray:6 5}
 #asvg .nd{cursor:pointer;outline:none}#asvg .nd .box{fill:var(--f);stroke:var(--c);stroke-width:1.2;stroke-opacity:.6;transition:.15s}#asvg .nd .acc{fill:var(--c);opacity:.85}#asvg .nd:hover .box,#asvg .nd:focus-visible .box{stroke-width:2;stroke-opacity:1}#asvg .nd.sel .box{stroke:var(--p60);stroke-width:2.5;stroke-opacity:1}#asvg .nd.dash .box{stroke-dasharray:5 4}
 #asvg path.ar{fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;opacity:.9}#asvg circle.dot{stroke:none}
+.strip{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:-6px 0 22px}.strip a{border:1px solid var(--border);border-radius:999px;padding:4px 13px;font-size:13px;color:var(--text2);background:var(--surface)}.strip a:hover{text-decoration:none;border-color:var(--p30);color:var(--text)}.strip a.on{background:var(--p10);border-color:var(--p30);color:var(--p70);font-weight:600}.strip i{color:var(--text3);font-style:normal;font-size:12px}.strip .sp{width:14px}
+html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:#d7d1ff}
+.uctabs{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0 14px}.uctabs button{border:1px solid var(--border);background:var(--surface);color:var(--text2);border-radius:999px;padding:8px 18px;font:600 14px var(--font);cursor:pointer}.uctabs button:hover{border-color:var(--p30);color:var(--text)}.uctabs button.on{background:var(--p10);border-color:var(--p30);color:var(--p70)}html[data-theme=dark] .uctabs button.on{background:#2a2450;border-color:#332494;color:#d7d1ff}
+.btn:disabled{opacity:.4;cursor:default}
 .legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13.5px;color:var(--text2);padding:10px 16px;border-top:1px solid var(--border)}
 .legend i{display:inline-block;width:12px;height:12px;border-radius:3px;border:2px solid;margin-right:6px;vertical-align:-1px}
 
@@ -257,7 +261,7 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
   </div>
   <nav class="tabs" id="tabs">
     <a data-g="Overview" href="#/overview">Overview</a>
-    <a data-g="Data flow" href="#/connect">Data flow</a>
+    <a data-g="Components" href="#/pg">Components</a>
     <a data-g="Platform" href="#/platform">Platform</a>
     <a data-g="Security and operations" href="#/security">Security and operations</a>
   </nav>
@@ -274,6 +278,7 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
     <div class="crumbs" id="crumbs"></div>
 
 <!-- =============================== OVERVIEW =============================== -->
+
 <section class="page" id="overview" data-title="Overview" data-group="Overview" data-wide="1">
   <h1>Confluent Platform on OpenShift: how this system works</h1>
   <p class="lede">A small, production-shaped Confluent Platform on Red Hat OpenShift. Databases and applications produce data, <b>Kafka Connect</b> moves it into Apache Kafka®, and <b>Apache Flink® SQL</b> cleans, joins and counts it while it flows. This guide follows one piece of data from its source to its result, and every box below can be clicked.</p>
@@ -288,15 +293,17 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
   <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div>
     <div class="bd"><p class="ti">Sample data</p><p>The names “retail” and “insurance” are demo domains with generated data. The platform, the connectors and the SQL shown here are the real ones running in the environment.</p></div></div>
 
-  <h2 id="flowmap">How data flows <a class="a" href="#flowmap">#</a></h2>
-  <p>Read each row from left to right. The numbers on the arrows are the order of the steps, and the moving dots show the direction of the data.</p>
+  <h2 id="flowmap">How data flows, per use case <a class="a" href="#flowmap">#</a></h2>
+  <p>There are four different ways data gets in, so there is one picture for each. Pick a use case, press <b>Next step</b> to walk through it, or click any box.</p>
+  <div class="uctabs" id="ucTabs" role="tablist"></div>
+  <p id="ucIntro" class="lede" style="font-size:16px;margin-bottom:14px"></p>
   <figure id="fig">
-    <div class="fh"><span>Figure 1. Data flow from generators to Flink result topics</span>
-      <span class="row"><button class="btn sec" id="bAnim">Pause arrows</button><button class="btn sec" id="bFull">Full screen</button></span></div>
-    <div class="fb"><svg id="svg" viewBox="0 0 1040 530" role="group" aria-label="Data flow diagram"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--arrow)"/></marker></defs><text x="12" y="30" class="lt" style="fill:var(--lc-pu)">INSURANCE</text><text x="111" y="30" class="lc">app writes to Postgres → CDC → bronze → Flink join + aggregate → topics</text><g class="nd n-gen" role="button" aria-label="igen" data-k="igen" tabindex="0"><rect class="box" x="12" y="44" width="144" height="64" rx="14"/><rect class="acc" x="12" y="44" width="5" height="64" rx="3"/><text x="28" y="67" class="t1">Insurance app</text><text x="28" y="83" class="t2">data gen, cron job</text><text x="28" y="96" class="t2">every minute</text></g><g class="nd n-db" role="button" aria-label="pgi" data-k="pgi" tabindex="0"><rect class="box" x="186" y="44" width="144" height="64" rx="14"/><rect class="acc" x="186" y="44" width="5" height="64" rx="3"/><text x="202" y="67" class="t1">PostgreSQL</text><text x="202" y="83" class="t2">database insurance</text><text x="202" y="96" class="t2">customers, policies</text></g><g class="nd n-con" role="button" aria-label="c2" data-k="c2" tabindex="0"><rect class="box" x="360" y="44" width="144" height="64" rx="14"/><rect class="acc" x="360" y="44" width="5" height="64" rx="3"/><text x="376" y="67" class="t1">Debezium CDC</text><text x="376" y="83" class="t2">connector</text><text x="376" y="96" class="t2">insurance-postgres</text></g><g class="nd n-br" role="button" aria-label="bri" data-k="bri" tabindex="0"><rect class="box" x="534" y="44" width="144" height="64" rx="14"/><rect class="acc" x="534" y="44" width="5" height="64" rx="3"/><text x="550" y="67" class="t1">insurance.bronze.*</text><text x="550" y="83" class="t2">customers, policies</text><text x="550" y="96" class="t2">raw changes</text></g><g class="nd n-fl" role="button" aria-label="fi" data-k="fi" tabindex="0"><rect class="box" x="708" y="44" width="144" height="64" rx="14"/><rect class="acc" x="708" y="44" width="5" height="64" rx="3"/><text x="724" y="67" class="t1">Flink SQL</text><text x="724" y="83" class="t2">merge, governance</text><text x="724" y="96" class="t2">join, aggregate</text></g><g class="nd n-si" role="button" aria-label="outi" data-k="outi" tabindex="0"><rect class="box" x="882" y="44" width="144" height="64" rx="14"/><rect class="acc" x="882" y="44" width="5" height="64" rx="3"/><text x="898" y="67" class="t1">silver + gold</text><text x="898" y="83" class="t2">customers, policies,</text><text x="898" y="96" class="t2">violations, quality</text></g><path class="ar ar-pu" id="p1" d="M158 76 L183 76" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-pu" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.45s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.45s" repeatCount="indefinite"><mpath href="#p1"/></animateMotion></circle><g><circle class="bg" cx="170" cy="61" r="9"/><text x="170" y="65" class="bd">①</text></g><path class="ar ar-gr" id="p2" d="M332 76 L357 76" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-gr" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.90s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.90s" repeatCount="indefinite"><mpath href="#p2"/></animateMotion></circle><g><circle class="bg" cx="344" cy="61" r="9"/><text x="344" y="65" class="bd">②</text></g><path class="ar ar-bl" id="p3" d="M506 76 L531 76" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-bl" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="1.35s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="1.35s" repeatCount="indefinite"><mpath href="#p3"/></animateMotion></circle><g><circle class="bg" cx="518" cy="61" r="9"/><text x="518" y="65" class="bd">③</text></g><path class="ar ar-or" id="p4" d="M680 76 L705 76" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-or" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="1.80s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="1.80s" repeatCount="indefinite"><mpath href="#p4"/></animateMotion></circle><g><circle class="bg" cx="692" cy="61" r="9"/><text x="692" y="65" class="bd">④</text></g><path class="ar ar-te" id="p5" d="M854 76 L879 76" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-te" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.00s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.00s" repeatCount="indefinite"><mpath href="#p5"/></animateMotion></circle><g><circle class="bg" cx="866" cy="61" r="9"/><text x="866" y="65" class="bd">⑤</text></g><text x="12" y="150" class="lt" style="fill:var(--lc-bl)">RETAIL</text><text x="84" y="150" class="lc">another generator → Postgres → CDC → bronze → Flink silver, then gold</text><g class="nd n-gen" role="button" aria-label="rgen" data-k="rgen" tabindex="0"><rect class="box" x="12" y="164" width="144" height="64" rx="14"/><rect class="acc" x="12" y="164" width="5" height="64" rx="3"/><text x="28" y="187" class="t1">Retail generator</text><text x="28" y="203" class="t2">pod, shell loop</text><text x="28" y="216" class="t2">1 order every 2 s</text></g><g class="nd n-db" role="button" aria-label="pgr" data-k="pgr" tabindex="0"><rect class="box" x="186" y="164" width="144" height="64" rx="14"/><rect class="acc" x="186" y="164" width="5" height="64" rx="3"/><text x="202" y="187" class="t1">PostgreSQL</text><text x="202" y="203" class="t2">database retail</text><text x="202" y="216" class="t2">customers, orders</text></g><g class="nd n-con" role="button" aria-label="c1" data-k="c1" tabindex="0"><rect class="box" x="360" y="164" width="144" height="64" rx="14"/><rect class="acc" x="360" y="164" width="5" height="64" rx="3"/><text x="376" y="187" class="t1">Debezium CDC</text><text x="376" y="203" class="t2">connector</text><text x="376" y="216" class="t2">retail-postgres</text></g><g class="nd n-br" role="button" aria-label="brr" data-k="brr" tabindex="0"><rect class="box" x="534" y="164" width="144" height="64" rx="14"/><rect class="acc" x="534" y="164" width="5" height="64" rx="3"/><text x="550" y="187" class="t1">retail.bronze.*</text><text x="550" y="203" class="t2">customers, orders</text><text x="550" y="216" class="t2">raw changes</text></g><g class="nd n-fl" role="button" aria-label="f1" data-k="f1" tabindex="0"><rect class="box" x="708" y="164" width="144" height="64" rx="14"/><rect class="acc" x="708" y="164" width="5" height="64" rx="3"/><text x="724" y="187" class="t1">Flink silver</text><text x="724" y="203" class="t2">flatten, label</text><text x="724" y="216" class="t2">adds order_size</text></g><g class="nd n-si" role="button" aria-label="sir" data-k="sir" tabindex="0"><rect class="box" x="882" y="164" width="144" height="64" rx="14"/><rect class="acc" x="882" y="164" width="5" height="64" rx="3"/><text x="898" y="187" class="t1">retail.silver</text><text x="898" y="203" class="t2">orders_flat</text><text x="898" y="216" class="t2">one clean row each</text></g><path class="ar ar-pu" id="p6" d="M158 196 L183 196" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-pu" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.45s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.45s" repeatCount="indefinite"><mpath href="#p6"/></animateMotion></circle><g><circle class="bg" cx="170" cy="181" r="9"/><text x="170" y="185" class="bd">①</text></g><path class="ar ar-gr" id="p7" d="M332 196 L357 196" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-gr" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.90s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.90s" repeatCount="indefinite"><mpath href="#p7"/></animateMotion></circle><g><circle class="bg" cx="344" cy="181" r="9"/><text x="344" y="185" class="bd">②</text></g><path class="ar ar-bl" id="p8" d="M506 196 L531 196" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-bl" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="1.35s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="1.35s" repeatCount="indefinite"><mpath href="#p8"/></animateMotion></circle><g><circle class="bg" cx="518" cy="181" r="9"/><text x="518" y="185" class="bd">③</text></g><path class="ar ar-or" id="p9" d="M680 196 L705 196" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-or" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="1.80s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="1.80s" repeatCount="indefinite"><mpath href="#p9"/></animateMotion></circle><g><circle class="bg" cx="692" cy="181" r="9"/><text x="692" y="185" class="bd">④</text></g><path class="ar ar-te" id="p10" d="M854 196 L879 196" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-te" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.00s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.00s" repeatCount="indefinite"><mpath href="#p10"/></animateMotion></circle><g><circle class="bg" cx="866" cy="181" r="9"/><text x="866" y="185" class="bd">⑤</text></g><g class="nd n-fl" role="button" aria-label="f2" data-k="f2" tabindex="0"><rect class="box" x="708" y="246" width="144" height="64" rx="14"/><rect class="acc" x="708" y="246" width="5" height="64" rx="3"/><text x="724" y="269" class="t1">Flink gold</text><text x="724" y="285" class="t2">join customers</text><text x="724" y="298" class="t2">count, sum by country</text></g><g class="nd n-go" role="button" aria-label="gor" data-k="gor" tabindex="0"><rect class="box" x="882" y="246" width="144" height="64" rx="14"/><rect class="acc" x="882" y="246" width="5" height="64" rx="3"/><text x="898" y="269" class="t1">retail.gold</text><text x="898" y="285" class="t2">sales_by_country</text><text x="898" y="298" class="t2">upsert by country</text></g><path class="ar ar-te" id="p11" d="M606 230 V262 Q606 278 622 278 H705" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-te" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.45s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.45s" repeatCount="indefinite"><mpath href="#p11"/></animateMotion></circle><g><circle class="bg" cx="606" cy="263" r="9"/><text x="606" y="267" class="bd">⑤</text></g><path class="ar ar-go" id="p12" d="M854 278 L879 278" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-go" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.90s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.90s" repeatCount="indefinite"><mpath href="#p12"/></animateMotion></circle><text x="12" y="350" class="lt" style="fill:var(--lc-gn)">DIRECT INTO A TOPIC</text><text x="201" y="350" class="lc">no database: forward test of the topic path, or the optional app sink</text><g class="nd n-con" role="button" aria-label="c3" data-k="c3" tabindex="0"><rect class="box" x="360" y="364" width="144" height="64" rx="14"/><rect class="acc" x="360" y="364" width="5" height="64" rx="3"/><text x="376" y="387" class="t1">Datagen connector</text><text x="376" y="403" class="t2">retail-datagen</text><text x="376" y="416" class="t2">is the generator</text></g><g class="nd n-br" role="button" aria-label="top" data-k="top" tabindex="0"><rect class="box" x="534" y="364" width="144" height="64" rx="14"/><rect class="acc" x="534" y="364" width="5" height="64" rx="3"/><text x="550" y="387" class="t1">retail.bronze.</text><text x="550" y="403" class="t2">users_datagen</text><text x="550" y="416" class="t2">Avro, sample users</text></g><g class="nd n-no dash" role="button" aria-label="nof" data-k="nof" tabindex="0"><rect class="box" x="708" y="364" width="144" height="64" rx="14"/><rect class="acc" x="708" y="364" width="5" height="64" rx="3"/><text x="724" y="387" class="t1">no Flink job</text><text x="724" y="403" class="t2">a test feed only</text><text x="724" y="416" class="t2"></text></g><path class="ar ar-bl" id="p13" d="M506 396 L531 396" marker-end="url(#ah)"/><circle r="4.2" class="dot ar-bl" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="1.35s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="1.35s" repeatCount="indefinite"><mpath href="#p13"/></animateMotion></circle><g><circle class="bg" cx="518" cy="381" r="9"/><text x="518" y="385" class="bd">①</text></g><path class="ar ar-mu" id="p14" d="M680 396 L705 396" marker-end="url(#ah)" stroke-dasharray="6 5"/><circle r="4.2" class="dot ar-mu" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="1.80s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="1.80s" repeatCount="indefinite"><mpath href="#p14"/></animateMotion></circle><text x="12" y="394" class="lc">The Datagen plugin</text><text x="12" y="409" class="lc">is the generator.</text><g class="nd n-gen dash" role="button" aria-label="iapp" data-k="iapp" tabindex="0"><rect class="box" x="12" y="444" width="144" height="64" rx="14"/><rect class="acc" x="12" y="444" width="5" height="64" rx="3"/><text x="28" y="467" class="t1">Insurance app</text><text x="28" y="483" class="t2">optional Kafka sink</text><text x="28" y="496" class="t2">(off right now)</text></g><g class="nd n-br dash" role="button" aria-label="dtop" data-k="dtop" tabindex="0"><rect class="box" x="534" y="444" width="144" height="64" rx="14"/><rect class="acc" x="534" y="444" width="5" height="64" rx="3"/><text x="550" y="467" class="t1">*_direct topics</text><text x="550" y="483" class="t2">customers_direct,</text><text x="550" y="496" class="t2">policies_direct</text></g><g class="nd n-fl dash" role="button" aria-label="fk" data-k="fk" tabindex="0"><rect class="box" x="708" y="444" width="144" height="64" rx="14"/><rect class="acc" x="708" y="444" width="5" height="64" rx="3"/><text x="724" y="467" class="t1">Flink SQL</text><text x="724" y="483" class="t2">insurance-*-kafka</text><text x="724" y="496" class="t2">same silver table</text></g><path class="ar ar-gn" id="p15" d="M158 476 L531 476" marker-end="url(#ah)" stroke-dasharray="6 5"/><circle r="4.2" class="dot ar-gn" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.00s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.00s" repeatCount="indefinite"><mpath href="#p15"/></animateMotion></circle><g><circle class="bg" cx="345" cy="461" r="9"/><text x="345" y="465" class="bd">①</text></g><path class="ar ar-te" id="p16" d="M680 476 L705 476" marker-end="url(#ah)" stroke-dasharray="6 5"/><circle r="4.2" class="dot ar-te" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="2.6s" begin="0.45s" repeatCount="indefinite"/><animateMotion dur="2.6s" begin="0.45s" repeatCount="indefinite"><mpath href="#p16"/></animateMotion></circle><g><circle class="bg" cx="692" cy="461" r="9"/><text x="692" y="465" class="bd">②</text></g></svg></div>
-    <div class="legend"><span><i style="border-color:#6047ff;background:#f2f0ff"></i>data generator</span><span><i style="border-color:#656374;background:#fff"></i>PostgreSQL</span><span><i style="border-color:#176ee8;background:#ebf3ff"></i>Kafka Connect</span><span><i style="border-color:#9e4f00;background:#fdf0e3"></i>bronze topics</span><span><i style="border-color:#02838d;background:#dffafc"></i>Flink SQL</span><span><i style="border-color:#656374;background:#eceef4"></i>silver</span><span><i style="border-color:#b28300;background:#f9f0d7"></i>gold</span><span>dashed = optional or test feed</span></div>
+    <div class="fh" style="flex-wrap:wrap;gap:8px"><span id="ucTitle">Figure 1</span>
+      <span class="row" style="gap:6px"><button class="btn sec" id="ucPrev">‹ Back</button><button class="btn" id="ucNext">Next step ›</button><button class="btn sec" id="ucPlay">Play</button><button class="btn sec" id="bAnim">Pause arrows</button><button class="btn sec" id="bFull">Full screen</button></span></div>
+    <div class="fb"><div id="ucSvg"></div></div>
+    <div class="legend"><span><i style="border-color:#6047ff;background:#f7f5ff"></i>generator</span><span><i style="border-color:#656374;background:#fbfbfd"></i>PostgreSQL</span><span><i style="border-color:#176ee8;background:#f3f8ff"></i>Kafka Connect</span><span><i style="border-color:#c9772b;background:#fff7ef"></i>bronze topic</span><span><i style="border-color:#13a3ae;background:#effcfd"></i>Flink SQL</span><span><i style="border-color:#838093;background:#f6f7fa"></i>silver</span><span><i style="border-color:#d9a516;background:#fffaeb"></i>gold</span><span>dashed = optional or test</span></div>
   </figure>
-  <div id="detail"><h4>Click any box in the diagram</h4><p>Each box explains what it is, what it writes and what depends on it. Try <b>Insurance app</b>, then <b>Debezium CDC</b>, then <b>Flink SQL</b>.</p></div>
+  <div id="detail" class="detail"><h4></h4><p></p></div>
 
   <div class="adm tip"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div>
     <div class="bd"><p class="ti">The short version</p><p><b>Two generators fill PostgreSQL</b> (insurance and retail). <b>Change Data Capture</b> copies every change into <b>bronze</b> topics. <b>Flink SQL</b> turns bronze into <b>silver</b> (clean) and <b>gold</b> (numbers). <b>Datagen</b> is the odd one out: it writes straight into a topic, to test the path.</p></div></div>
@@ -317,12 +324,10 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
     <li>Open <a href="#/gold">Live aggregation</a> and add orders: one message per country, compacted to the latest total.</li>
     <li>In the cluster: <code>scripts/cfctl status</code> and <code>scripts/cfctl health</code> show that everything really runs.</li>
   </ol>
+
 </section>
 
-
-
-<!-- =============================== ARCH =============================== -->
-<section class="page" id="arch" data-title="Architecture, left to right" data-group="Data flow" data-wide="1">
+<section class="page" id="arch" data-title="Architecture, left to right" data-group="Overview" data-wide="1">
   <h1>Architecture, left to right</h1>
   <p class="lede">What each component is, whether it is a pod, and how they connect. Read from the left: data starts in a source, travels through Connect into Kafka, is calculated by Flink, and goes back into Kafka. Click any box.</p>
 
@@ -355,35 +360,51 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
     <tr><td><b>CMF</b></td><td>starts and tracks the Flink jobs</td><td>1</td><td><span class="tag tg-n">pod</span></td><td>running jobs keep running</td></tr>
   </table></div>
 
-  <h2 id="connectha">Connect: high availability and performance <a class="a" href="#connectha">#</a></h2>
-  <p>A connector is <b>not a pod</b>. The pods are the <b>workers</b>. Together they form a <b>Connect cluster</b>. When you add a connector, the cluster splits its job into <b>tasks</b> and spreads them over the workers.</p>
-  <div class="g2">
-    <div class="tile"><span class="tag tg-b">availability</span><h4>A worker dies, nothing is lost</h4><p>The remaining worker takes over the tasks of the lost one. Connect saved how far each task had read (offsets, in a Kafka topic), so it continues where it stopped.</p></div>
-    <div class="tile"><span class="tag tg-b">performance</span><h4>More tasks, more speed</h4><p>If a source can be split, <code>tasks.max</code> lets several tasks work in parallel. A Debezium database connector is the exception: it reads one log, so it always has one task.</p></div>
-  </div>
-  <p>Try it: <b>switch a worker off</b> and watch the tasks move.</p>
-  <figure><div class="fh"><span>Connect cluster with two workers</span><span class="row"><button class="btn sec" id="wKill0">Stop worker 0</button><button class="btn sec" id="wKill1">Stop worker 1</button><button class="btn sec" id="wBack">Start both</button></span></div><div class="fb"><div id="wDemo"></div></div></figure>
-
-  <h2 id="kafkabasics">Kafka: from topic to disk <a class="a" href="#kafkabasics">#</a></h2>
-  <p>From the outside you see a <b>topic</b>. Inside, it is cut into <b>partitions</b>, and each partition is stored on <b>three brokers</b>: one <b>leader</b> takes the writes, two <b>followers</b> copy it. In the picture above the leaders are the purple chips. The controllers know where they are. If a broker disappears, the controllers pick a new leader from the followers, which takes a second or two.</p>
-  <div class="tbl"><table>
-    <tr><th>Setting here</th><th>Meaning</th></tr>
-    <tr><td>3 brokers, replication factor 3</td><td>every partition exists three times, one copy per broker</td></tr>
-    <tr><td>min in-sync replicas 2</td><td>a write counts only when two copies have it, so losing one broker loses nothing</td></tr>
-    <tr><td>3 partitions per topic</td><td>up to three readers of one group work in parallel</td></tr>
-    <tr><td>retention 96 hours</td><td>events stay for four days, then they are removed</td></tr>
-  </table></div>
-  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Where KRaft fits</p><p>The controllers are connected to the brokers by the dashed line. Brokers ask them for the map, and report to them. Producers and consumers never talk to the controllers: they get the map from a broker and then talk to the brokers directly.</p></div></div>
-  <div class="related"><b>Related content</b><br>
-    <a href="https://docs.confluent.io/platform/current/connect/index.html" target="_blank" rel="noopener">Kafka Connect</a>
-    <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
-    <a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a></div>
+<div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/platform/current/overview.html" target="_blank" rel="noopener">Confluent Platform overview</a><a href="https://docs.confluent.io/operator/current/overview.html" target="_blank" rel="noopener">Confluent for Kubernetes</a></div>
 </section>
 
-<!-- =============================== BLOCKS =============================== -->
-<section class="page" id="blocks" data-title="The building blocks, by example" data-group="Data flow">
+<section class="page" id="flow" data-title="Follow one change" data-group="Overview">
+  <h1>Follow one change, end to end</h1>
+  <p class="lede">Press a button. It changes a row in PostgreSQL. Watch what Debezium emits into the bronze topic, and what Flink SQL writes into the silver topic.</p>
+  <div class="row">
+    <button class="btn ok" id="bIns">INSERT an order</button>
+    <button class="btn wr" id="bUpd">UPDATE the last order</button>
+    <button class="btn er" id="bDel">DELETE the last order</button>
+    <label class="row" style="gap:8px;margin-left:10px">amount <input type="range" id="amt" min="20" max="2000" step="10" value="450"> <b id="amtv">450</b></label>
+    <button class="btn sec" id="bRst">Reset</button>
+  </div>
+  <div class="pipe">
+    <div class="stg"><div class="hd">1 · PostgreSQL<small>table retail.orders</small></div><div class="bd" id="pgTbl"></div></div>
+    <div class="stg"><div class="hd">2 · Debezium<small>topic retail.bronze.orders</small></div><div class="bd"><pre id="evt">Press a button.</pre></div></div>
+    <div class="stg"><div class="hd">3 · Flink SQL<small>topic retail.silver.orders_flat</small></div><div class="bd" id="silver"><span style="color:var(--text3)">Nothing yet.</span></div></div>
+  </div>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">What happened</p><p id="explain">This is a small simulation of the real pipeline. On the cluster a change travels from PostgreSQL to the silver topic in about a second.</p></div></div>
+
+
+  <h2 id="live">What the numbers do <a class="a" href="#live">#</a></h2>
+  <p>The same clicks, as charts. Left: what is in the <b>database</b> right now. Right: what Flink has <b>written to silver</b> so far. Watch the difference after a delete.</p>
+  <div class="g2">
+    <figure style="margin:0"><div class="fh"><span>PostgreSQL: total order value per size</span><span id="kDb" class="tag tg-n">0 rows</span></div><div class="fb"><div class="bars" id="chDb"></div></div></figure>
+    <figure style="margin:0"><div class="fh"><span>Silver topic: messages per size</span><span id="kSi" class="tag tg-n">0 messages</span></div><div class="fb"><div class="bars" id="chSi"></div></div></figure>
+  </div>
+  <figure><div class="fh"><span>Messages on the bronze topic over time (one bar per click)</span><span class="tag tg-n" id="kBr">0 events</span></div><div class="fb"><div id="chTime" style="display:flex;align-items:flex-end;gap:6px;height:110px;padding:6px 10px"></div></div>
+    <div class="legend"><span><i style="border-color:#107f49;background:#dbfaeb"></i>c = insert</span><span><i style="border-color:#b28300;background:#f9f0d7"></i>u = update</span><span><i style="border-color:#c43b42;background:#ffecee"></i>d = delete</span></div></figure>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Why the two charts differ</p><p>The database always shows the <b>current</b> state: a deleted order is gone. The silver topic is a <b>log of what happened</b>: it keeps the insert, adds a line for each update, and never removes anything. That is why a delete lowers the left chart and leaves the right one unchanged. Downstream jobs that need the current state, such as the gold totals, use the key to keep only the newest value.</p></div></div>
+
+  <h2 id="envelope">How to read the Debezium event <a class="a" href="#envelope">#</a></h2>
+  <dl class="def">
+    <dt><code>op</code></dt><dd><code>c</code> created · <code>u</code> updated · <code>d</code> deleted · <code>r</code> read (the first snapshot)</dd>
+    <dt><code>before</code></dt><dd>The row as it was. Empty for inserts. It is filled because the tables use <code>REPLICA IDENTITY FULL</code>.</dd>
+    <dt><code>after</code></dt><dd>The row as it is now. Empty for deletes.</dd>
+    <dt><code>source</code></dt><dd>Where it came from: database, table and the log position (LSN).</dd>
+    <dt><code>ts_ms</code></dt><dd>When it happened, in milliseconds since 1970.</dd>
+  </dl>
+
+</section>
+
+<section class="page" id="blocks" data-title="The building blocks, by example" data-group="Overview">
   <h1>The building blocks, explained with one example</h1>
-  <p class="lede">Think of a <b>post office</b>. Letters arrive, are sorted into boxes, and several clerks work in parallel. Each part of Confluent Platform has a counterpart in that office. Below the table are two small demos: a broker and controller failure, and a partition sorter.</p>
+  <p class="lede">Think of a <b>post office</b>. Letters arrive, are sorted into boxes, and several clerks work in parallel. Each part of Confluent Platform has a counterpart in that office. The pages in the left menu, one per component, go deeper.</p>
 
   <div class="tbl"><table>
     <tr><th>Post office</th><th>In Confluent Platform</th><th>One sentence</th></tr>
@@ -398,35 +419,6 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
     <tr><td>Analyst at a desk</td><td><b>Flink</b></td><td>Reads the boxes continuously, counts and joins, and writes results into new boxes.</td></tr>
     <tr><td>Wall display in the lobby</td><td><b>Control Center</b></td><td>Shows what is where and whether everything is healthy.</td></tr>
   </table></div>
-
-  <h2 id="kraft">KRaft: the controller, in simple terms <a class="a" href="#kraft">#</a></h2>
-  <p>A common guess is that the controller is a <i>load balancer</i> or <i>proxy</i> in front of Kafka. It is not: <b>your data never passes through it</b>. Producers talk straight to the brokers. The controller is the <b>map and the referee</b>: it keeps the list of what exists and decides who is in charge of what.</p>
-  <div class="g2">
-    <div class="tile"><span class="tag tg-p">what it is</span><h4>The cluster’s memory of itself</h4><p>A small group of three servers that agree on facts with the Raft voting method. One of them is the <b>leader</b> and the other two keep an identical copy.</p></div>
-    <div class="tile"><span class="tag tg-p">what it is not</span><h4>Not in the data path</h4><p>It does not store your events, does not forward them and does not balance traffic. Clients learn the map from it once and then talk to brokers directly.</p></div>
-  </div>
-  <h3>What is metadata, if it is not the topics’ content?</h3>
-  <p>Metadata is data <b>about</b> the data. Not the letters, but the facts that make the post office work:</p>
-  <div class="tbl"><table>
-    <tr><th>Metadata</th><th>Example in this system</th></tr>
-    <tr><td>Which topics exist and how many partitions</td><td><code>retail.bronze.orders</code>: 3 partitions</td></tr>
-    <tr><td>Where each copy lives</td><td>partition 0 on broker 0, 1 and 2</td></tr>
-    <tr><td>Who is the leader of each partition</td><td>broker 1 is the leader of partition 0</td></tr>
-    <tr><td>Which brokers are alive</td><td>broker 0, 1, 2 registered</td></tr>
-    <tr><td>Topic settings</td><td>retention 96 hours, min in-sync replicas 2</td></tr>
-    <tr><td>Access rules (ACLs) and quotas</td><td>user <code>connect</code> may write to bronze topics</td></tr>
-  </table></div>
-  <p>Before KRaft this lived in a separate system called ZooKeeper. Since Confluent Platform 8.0 Kafka keeps it in <b>its own internal topic</b>, <code>__cluster_metadata</code>, managed by the controllers. That is why this system has no ZooKeeper.</p>
-
-  <h3>Try it: kill a broker and a controller</h3>
-  <p>Click a broker or a controller to switch it off. Partition leaders move, and the cluster keeps working as long as most of the voters are alive.</p>
-  <figure><div class="fh"><span>A topic with 3 partitions, each copied 3 times</span><span class="row"><button class="btn sec" id="kReset">Bring everything back</button><span id="kState" class="tag tg-g">healthy</span></span></div>
-    <div class="fb"><div id="kraftDemo"></div></div></figure>
-
-  <h2 id="partition">Partitions and keys <a class="a" href="#partition">#</a></h2>
-  <p>Press <b>Send</b>. Each order goes to a partition chosen from its <b>key</b> (the customer). Orders of one customer always end in the same partition, so their order is never mixed up.</p>
-  <div class="row"><button class="btn" id="pSend">Send an order</button><button class="btn sec" id="pBurst">Send 12</button><button class="btn sec" id="pReset">Reset</button></div>
-  <div class="g2" style="margin-top:14px"><div class="bars" id="pBars"></div><figure style="margin:0"><div class="fh">Last events</div><div class="fb"><div class="log" id="pLog"></div></div></figure></div>
 
   <h2 id="roles">The others in one example <a class="a" href="#roles">#</a></h2>
   <p>One order, <b>“order 17, customer Anna, 450 euro”</b>, passes through every part:</p>
@@ -445,11 +437,37 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
     <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
     <a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a>
     <a href="https://docs.confluent.io/platform/current/schema-registry/index.html" target="_blank" rel="noopener">Schema Registry</a></div>
+
 </section>
 
-<!-- =============================== CONNECT =============================== -->
-<section class="page" id="connect" data-title="Kafka Connect and CDC" data-group="Data flow">
+<section class="page" id="pg" data-title="PostgreSQL and generators" data-group="Components">
+  <h1>PostgreSQL and the data generators</h1>
+  <div class="strip" data-part="pg"></div>
+  <p class="lede">Everything starts here. Two small programs create fake shop and insurance data and write it into PostgreSQL, exactly as a real application would. Nothing in this part knows about Kafka.</p>
+  <div class="tbl"><table>
+    <tr><th>Part</th><th>What it is</th><th>Writes</th></tr>
+    <tr><td><b>Retail generator</b></td><td>a pod running a shell loop (<code>postgres-generator</code>)</td><td>a new order every 2 seconds, and moves older orders from NEW to PAID to SHIPPED</td></tr>
+    <tr><td><b>Insurance data generator</b></td><td>a cron job and a small web page (<code>insurance-datagen</code>)</td><td>fake customers and policies into database <code>insurance</code>, every minute</td></tr>
+    <tr><td><b>PostgreSQL</b></td><td>one pod with databases <code>retail</code> and <code>insurance</code></td><td>the tables, and the log of every change (the WAL)</td></tr>
+  </table></div>
+
+  <h2 id="why">Why PostgreSQL first? <a class="a" href="#why">#</a></h2>
+  <p>Real companies already have systems like this: the shop writes orders into its database. The goal is to get that data into Kafka <b>without changing the shop</b>. That is the job of Debezium on the next page.</p>
+  <h2 id="wal">The database log <a class="a" href="#wal">#</a></h2>
+  <p>Before a database changes a table it writes the change into a log, so it can recover after a crash (PostgreSQL calls it the WAL). Debezium reads this log. For that, the database is prepared once:</p>
+  <div class="tbl"><table>
+    <tr><th>Setting</th><th>Why</th></tr>
+    <tr><td><code>wal_level = logical</code></td><td>the log contains row changes, not only disk blocks</td></tr>
+    <tr><td><b>publication</b> and <b>replication slot</b></td><td>the slot is Debezium’s bookmark. The database keeps log files until the slot has read them.</td></tr>
+    <tr><td><code>REPLICA IDENTITY FULL</code></td><td>updates and deletes carry the full old row (<code>before</code>)</td></tr>
+  </table></div>
+  <div class="adm warn"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Datagen is different</p><p>The third source, the <b>Datagen connector</b>, has no database. It runs inside Kafka Connect and writes sample users straight into a topic. See the Kafka Connect page.</p></div></div>
+  <div class="related"><b>Related content</b><br><a href="https://www.postgresql.org/docs/current/wal-intro.html" target="_blank" rel="noopener">PostgreSQL: write-ahead log</a><a href="https://docs.confluent.io/kafka-connectors/debezium-postgres-source/current/overview.html" target="_blank" rel="noopener">Debezium PostgreSQL source</a></div>
+</section>
+
+<section class="page" id="connect" data-title="Kafka Connect and CDC" data-group="Components">
   <h1>Kafka Connect and Change Data Capture</h1>
+  <div class="strip" data-part="connect"></div>
   <p class="lede">Kafka Connect is a ready-made moving van between Kafka and the outside world. You write a small configuration, not code. It says where to take data from and which topic to put it in. Connect keeps it running, remembers how far it got, and retries when something fails.</p>
 
   <h2 id="terms">Terms <a class="a" href="#terms">#</a></h2>
@@ -479,6 +497,15 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
   </table></div>
   <div class="adm note"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div>
     <div class="bd"><p class="ti">The insurance generator is mainly a PostgreSQL filler</p><p>In this system its job is to write realistic rows into PostgreSQL so that Debezium and Flink have something to process. The direct Kafka sink exists but is switched off. Datagen is the feed that goes directly into a topic.</p></div></div>
+
+  <h2 id="connectha">Connect: high availability and performance <a class="a" href="#connectha">#</a></h2>
+  <p>A connector is <b>not a pod</b>. The pods are the <b>workers</b>. Together they form a <b>Connect cluster</b>. When you add a connector, the cluster splits its job into <b>tasks</b> and spreads them over the workers.</p>
+  <div class="g2">
+    <div class="tile"><span class="tag tg-b">availability</span><h4>A worker dies, nothing is lost</h4><p>The remaining worker takes over the tasks of the lost one. Connect saved how far each task had read (offsets, in a Kafka topic), so it continues where it stopped.</p></div>
+    <div class="tile"><span class="tag tg-b">performance</span><h4>More tasks, more speed</h4><p>If a source can be split, <code>tasks.max</code> lets several tasks work in parallel. A Debezium database connector is the exception: it reads one log, so it always has one task.</p></div>
+  </div>
+  <p>Try it: <b>switch a worker off</b> and watch the tasks move.</p>
+  <figure><div class="fh"><span>Connect cluster with two workers</span><span class="row"><button class="btn sec" id="wKill0">Stop worker 0</button><button class="btn sec" id="wKill1">Stop worker 1</button><button class="btn sec" id="wBack">Start both</button></span></div><div class="fb"><div id="wDemo"></div></div></figure>
 
   <h2 id="cdcvs">CDC compared with writing to Kafka directly <a class="a" href="#cdcvs">#</a></h2>
   <div class="g2">
@@ -516,50 +543,128 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
     <a href="https://docs.confluent.io/platform/current/connect/index.html" target="_blank" rel="noopener">Kafka Connect</a>
     <a href="https://docs.confluent.io/kafka-connectors/debezium-postgres-source/current/overview.html" target="_blank" rel="noopener">Debezium PostgreSQL source</a>
     <a href="https://docs.confluent.io/kafka-connectors/datagen/current/overview.html" target="_blank" rel="noopener">Datagen source</a></div>
+
 </section>
 
-<!-- =============================== FLOW =============================== -->
-<section class="page" id="flow" data-title="Follow one change" data-group="Data flow">
-  <h1>Follow one change, end to end</h1>
-  <p class="lede">Press a button. It changes a row in PostgreSQL. Watch what Debezium emits into the bronze topic, and what Flink SQL writes into the silver topic.</p>
-  <div class="row">
-    <button class="btn ok" id="bIns">INSERT an order</button>
-    <button class="btn wr" id="bUpd">UPDATE the last order</button>
-    <button class="btn er" id="bDel">DELETE the last order</button>
-    <label class="row" style="gap:8px;margin-left:10px">amount <input type="range" id="amt" min="20" max="2000" step="10" value="450"> <b id="amtv">450</b></label>
-    <button class="btn sec" id="bRst">Reset</button>
+<section class="page" id="kafka" data-title="Kafka brokers, topics, partitions" data-group="Components">
+  <h1>Kafka: brokers, topics and partitions</h1>
+  <div class="strip" data-part="kafka"></div>
+  <p class="lede">Kafka is the middle of the system. It receives events from Connect, keeps them safely for four days, and serves them to Flink and anybody else. It is a <b>cluster of three broker pods</b>. A broker is a server that stores data on disk.</p>
+  <div class="stats">
+    <div class="stat"><b>3</b><span>broker pods</span></div><div class="stat"><b>3</b><span>partitions per topic</span></div><div class="stat"><b>3</b><span>copies of each partition</span></div><div class="stat"><b>96 h</b><span>retention</span></div>
   </div>
-  <div class="pipe">
-    <div class="stg"><div class="hd">1 · PostgreSQL<small>table retail.orders</small></div><div class="bd" id="pgTbl"></div></div>
-    <div class="stg"><div class="hd">2 · Debezium<small>topic retail.bronze.orders</small></div><div class="bd"><pre id="evt">Press a button.</pre></div></div>
-    <div class="stg"><div class="hd">3 · Flink SQL<small>topic retail.silver.orders_flat</small></div><div class="bd" id="silver"><span style="color:var(--text3)">Nothing yet.</span></div></div>
-  </div>
-  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">What happened</p><p id="explain">This is a small simulation of the real pipeline. On the cluster a change travels from PostgreSQL to the silver topic in about a second.</p></div></div>
+  <div class="tbl"><table>
+    <tr><th>Word</th><th>Plain meaning</th></tr>
+    <tr><td><b>Event</b></td><td>one record: “order 17, 450 euro”</td></tr>
+    <tr><td><b>Topic</b></td><td>a named list of events. New events go on the end, old ones never change.</td></tr>
+    <tr><td><b>Partition</b></td><td>a slice of a topic, so several readers can work in parallel</td></tr>
+    <tr><td><b>Offset</b></td><td>the line number of an event inside its partition. A reader remembers its offset.</td></tr>
+    <tr><td><b>Leader and follower</b></td><td>each partition has one copy that takes writes (leader) and two that copy it (followers)</td></tr>
+    <tr><td><b>Consumer group</b></td><td>readers that share the partitions of a topic. Flink is one.</td></tr>
+  </table></div>
+  <h2 id="kafkabasics">From topic to disk <a class="a" href="#kafkabasics">#</a></h2>
+  <p>From the outside you see a <b>topic</b>. Inside, it is cut into <b>partitions</b>, and each partition is stored on <b>three brokers</b>: one <b>leader</b> takes the writes, two <b>followers</b> copy it. In the picture above the leaders are the purple chips. The controllers know where they are. If a broker disappears, the controllers pick a new leader from the followers, which takes a second or two.</p>
+  <div class="tbl"><table>
+    <tr><th>Setting here</th><th>Meaning</th></tr>
+    <tr><td>3 brokers, replication factor 3</td><td>every partition exists three times, one copy per broker</td></tr>
+    <tr><td>min in-sync replicas 2</td><td>a write counts only when two copies have it, so losing one broker loses nothing</td></tr>
+    <tr><td>3 partitions per topic</td><td>up to three readers of one group work in parallel</td></tr>
+    <tr><td>retention 96 hours</td><td>events stay for four days, then they are removed</td></tr>
+  </table></div>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Where KRaft fits</p><p>The controllers are connected to the brokers by the dashed line. Brokers ask them for the map, and report to them. Producers and consumers never talk to the controllers: they get the map from a broker and then talk to the brokers directly.</p></div></div>
+  <div class="related"><b>Related content</b><br>
+    <a href="https://docs.confluent.io/platform/current/connect/index.html" target="_blank" rel="noopener">Kafka Connect</a>
+    <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
+    <a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a></div>
+  <h2 id="partition">Partitions and keys <a class="a" href="#partition">#</a></h2>
+  <p>Press <b>Send</b>. Each order goes to a partition chosen from its <b>key</b> (the customer). Orders of one customer always end in the same partition, so their order is never mixed up.</p>
+  <div class="row"><button class="btn" id="pSend">Send an order</button><button class="btn sec" id="pBurst">Send 12</button><button class="btn sec" id="pReset">Reset</button></div>
+  <div class="g2" style="margin-top:14px"><div class="bars" id="pBars"></div><figure style="margin:0"><div class="fh">Last events</div><div class="fb"><div class="log" id="pLog"></div></div></figure></div>
 
 
-  <h2 id="live">What the numbers do <a class="a" href="#live">#</a></h2>
-  <p>The same clicks, as charts. Left: what is in the <b>database</b> right now. Right: what Flink has <b>written to silver</b> so far. Watch the difference after a delete.</p>
+  <h2 id="setup">In this setup <a class="a" href="#setup">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>Value</th></tr>
+    <tr><td>Pods</td><td>3 brokers, one per node (hard anti-affinity), rack awareness by zone</td></tr>
+    <tr><td>Size per pod</td><td>2 CPU, 4 GiB memory (heap 1 GiB), 20 Gi disk. Far below the official 24 cores and 64 GB for production.</td></tr>
+    <tr><td>Safety</td><td>replication factor 3, min in-sync replicas 2, unclean leader election off, automatic topic creation off</td></tr>
+    <tr><td>Listeners</td><td>TLS with SASL/PLAIN on 9071 (inside the cluster) and 9092 (external)</td></tr>
+    <tr><td>Topic names</td><td><code>domain.layer.entity</code>, for example <code>retail.bronze.orders</code></td></tr>
+  </table></div>
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/kafka/introduction.html" target="_blank" rel="noopener">Kafka introduction</a><a href="https://docs.confluent.io/platform/current/installation/system-requirements.html#hardware" target="_blank" rel="noopener">Hardware requirements</a></div>
+</section>
+
+<section class="page" id="kraft" data-title="KRaft controllers" data-group="Components">
+  <h1>KRaft controllers</h1>
+  <div class="strip" data-part="kraft"></div>
+  <p class="lede">The controllers are Kafka’s <b>map and referee</b>. They are three pods that know which topics exist, where every copy lives, and who leads each partition. Your data does not pass through them.</p>
+  <h2 id="kraft">What they are, in simple terms <a class="a" href="#kraft">#</a></h2>
+  <p>A common guess is that the controller is a <i>load balancer</i> or <i>proxy</i> in front of Kafka. It is not: <b>your data never passes through it</b>. Producers talk straight to the brokers. The controller is the <b>map and the referee</b>: it keeps the list of what exists and decides who is in charge of what.</p>
   <div class="g2">
-    <figure style="margin:0"><div class="fh"><span>PostgreSQL: total order value per size</span><span id="kDb" class="tag tg-n">0 rows</span></div><div class="fb"><div class="bars" id="chDb"></div></div></figure>
-    <figure style="margin:0"><div class="fh"><span>Silver topic: messages per size</span><span id="kSi" class="tag tg-n">0 messages</span></div><div class="fb"><div class="bars" id="chSi"></div></div></figure>
+    <div class="tile"><span class="tag tg-p">what it is</span><h4>The cluster’s memory of itself</h4><p>A small group of three servers that agree on facts with the Raft voting method. One of them is the <b>leader</b> and the other two keep an identical copy.</p></div>
+    <div class="tile"><span class="tag tg-p">what it is not</span><h4>Not in the data path</h4><p>It does not store your events, does not forward them and does not balance traffic. Clients learn the map from it once and then talk to brokers directly.</p></div>
   </div>
-  <figure><div class="fh"><span>Messages on the bronze topic over time (one bar per click)</span><span class="tag tg-n" id="kBr">0 events</span></div><div class="fb"><div id="chTime" style="display:flex;align-items:flex-end;gap:6px;height:110px;padding:6px 10px"></div></div>
-    <div class="legend"><span><i style="border-color:#107f49;background:#dbfaeb"></i>c = insert</span><span><i style="border-color:#b28300;background:#f9f0d7"></i>u = update</span><span><i style="border-color:#c43b42;background:#ffecee"></i>d = delete</span></div></figure>
-  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Why the two charts differ</p><p>The database always shows the <b>current</b> state: a deleted order is gone. The silver topic is a <b>log of what happened</b>: it keeps the insert, adds a line for each update, and never removes anything. That is why a delete lowers the left chart and leaves the right one unchanged. Downstream jobs that need the current state, such as the gold totals, use the key to keep only the newest value.</p></div></div>
+  <h3>What is metadata, if it is not the topics’ content?</h3>
+  <p>Metadata is data <b>about</b> the data. Not the letters, but the facts that make the post office work:</p>
+  <div class="tbl"><table>
+    <tr><th>Metadata</th><th>Example in this system</th></tr>
+    <tr><td>Which topics exist and how many partitions</td><td><code>retail.bronze.orders</code>: 3 partitions</td></tr>
+    <tr><td>Where each copy lives</td><td>partition 0 on broker 0, 1 and 2</td></tr>
+    <tr><td>Who is the leader of each partition</td><td>broker 1 is the leader of partition 0</td></tr>
+    <tr><td>Which brokers are alive</td><td>broker 0, 1, 2 registered</td></tr>
+    <tr><td>Topic settings</td><td>retention 96 hours, min in-sync replicas 2</td></tr>
+    <tr><td>Access rules (ACLs) and quotas</td><td>user <code>connect</code> may write to bronze topics</td></tr>
+  </table></div>
+  <p>Before KRaft this lived in a separate system called ZooKeeper. Since Confluent Platform 8.0 Kafka keeps it in <b>its own internal topic</b>, <code>__cluster_metadata</code>, managed by the controllers. That is why this system has no ZooKeeper.</p>
 
-  <h2 id="envelope">How to read the Debezium event <a class="a" href="#envelope">#</a></h2>
-  <dl class="def">
-    <dt><code>op</code></dt><dd><code>c</code> created · <code>u</code> updated · <code>d</code> deleted · <code>r</code> read (the first snapshot)</dd>
-    <dt><code>before</code></dt><dd>The row as it was. Empty for inserts. It is filled because the tables use <code>REPLICA IDENTITY FULL</code>.</dd>
-    <dt><code>after</code></dt><dd>The row as it is now. Empty for deletes.</dd>
-    <dt><code>source</code></dt><dd>Where it came from: database, table and the log position (LSN).</dd>
-    <dt><code>ts_ms</code></dt><dd>When it happened, in milliseconds since 1970.</dd>
-  </dl>
+  <h3>Try it: kill a broker and a controller</h3>
+  <p>Click a broker or a controller to switch it off. Partition leaders move, and the cluster keeps working as long as most of the voters are alive.</p>
+  <figure><div class="fh"><span>A topic with 3 partitions, each copied 3 times</span><span class="row"><button class="btn sec" id="kReset">Bring everything back</button><span id="kState" class="tag tg-g">healthy</span></span></div>
+    <div class="fb"><div id="kraftDemo"></div></div></figure>
+
+
+  <h2 id="setup">In this setup <a class="a" href="#setup">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>Value</th></tr>
+    <tr><td>Pods</td><td>3 dedicated controllers, one per node. A majority of 2 must be alive.</td></tr>
+    <tr><td>Size per pod</td><td>1 CPU, 2 GiB, 5 Gi disk (official: 4 cores, 4 GB, 64 GB SSD)</td></tr>
+    <tr><td>Replaces</td><td>ZooKeeper, which no longer exists in Confluent Platform 8</td></tr>
+    <tr><td>Security</td><td>TLS between controllers. Their peers appear as <code>User:ANONYMOUS</code>, which is therefore a super user (see Security).</td></tr>
+  </table></div>
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft overview</a></div>
 </section>
 
-<!-- =============================== FLINK =============================== -->
-<section class="page" id="flink" data-title="Flink SQL transforms" data-group="Data flow">
+<section class="page" id="sr" data-title="Schema Registry" data-group="Components">
+  <h1>Schema Registry</h1>
+  <div class="strip" data-part="sr"></div>
+  <p class="lede">A Kafka event is only bytes. Schema Registry stores the <b>agreed shape</b> of each event (its schema), so a reader that never met the writer still understands the data. It is a small service of <b>two pods</b>.</p>
+  <h2 id="how">How it works <a class="a" href="#how">#</a></h2>
+  <ol>
+    <li>A writer (Debezium, Datagen or Flink) <b>registers</b> the schema of its topic once. The registry gives it a number, the schema id.</li>
+    <li>Each event is written as <b>a few bytes with the id, then the data</b>. The schema itself is not repeated, so events stay small.</li>
+    <li>A reader sees the id, <b>asks the registry</b> for the schema once, remembers it, and decodes every following event.</li>
+  </ol>
+  <figure><div class="fh"><span>One event on the wire (Avro)</span></div><div class="fb"><div class="row" style="padding:10px 14px;gap:0">
+    <span class="tag tg-n" style="border-radius:6px 0 0 6px">magic byte 0</span><span class="tag tg-p" style="border-radius:0">schema id 42</span><span class="tag tg-b" style="border-radius:0 6px 6px 0;padding:2px 40px">order data: id 17, amount 450, ...</span></div></div></figure>
+  <h2 id="evolve">Changing a schema safely <a class="a" href="#evolve">#</a></h2>
+  <p>Schemas change over time. The registry checks every new version against the old ones. The setting here is the default, <b>BACKWARD</b>: readers with the new schema must still read old data. Pick a change:</p>
+  <div class="row"><button class="btn sec sc" data-c="addd">Add a field with a default</button><button class="btn sec sc" data-c="addn">Add a field without default</button><button class="btn sec sc" data-c="rem">Remove a field</button><button class="btn sec sc" data-c="ren">Rename a field</button><button class="btn sec sc" data-c="typ">Change int to string</button></div>
+  <div id="scRes" class="detail"><h4>Pick a change above</h4><p>The registry answers: accepted or rejected, and why.</p></div>
+  <h2 id="setup">In this setup <a class="a" href="#setup">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Item</th><th>Value</th></tr>
+    <tr><td>Pods</td><td>2, one per node. Each has 0.2 CPU request, 1 GiB limit.</td></tr>
+    <tr><td>Storage</td><td>schemas live in the Kafka topic <code>_schemas</code> (replication factor 3), so the pods hold no disk</td></tr>
+    <tr><td>Format</td><td>Avro, written by Debezium, Datagen and Flink</td></tr>
+    <tr><td>Access</td><td>TLS inside the namespace, no login (NetworkPolicy protects it)</td></tr>
+  </table></div>
+  <div class="adm warn"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Flink creates its own schemas</p><p>Never create a Flink output topic by hand. Flink creates the topic and registers its schema in one step. A hand-made topic has no schema and the job fails.</p></div></div>
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/platform/current/schema-registry/index.html" target="_blank" rel="noopener">Schema Registry</a><a href="https://docs.confluent.io/platform/current/schema-registry/fundamentals/schema-evolution.html" target="_blank" rel="noopener">Schema evolution and compatibility</a></div>
+</section>
+
+<section class="page" id="flink" data-title="Flink SQL transforms" data-group="Components">
   <h1>How Flink SQL changes values</h1>
+  <div class="strip" data-part="flink"></div>
   <p class="lede">It is normal SQL with one big difference: the query <b>never finishes</b>. It sits on a topic and processes every new event as it arrives. The statements are sent to Confluent Manager for Apache Flink (CMF), which runs each one as a small Flink cluster on OpenShift.</p>
 
 
@@ -624,11 +729,12 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
   <div class="related"><b>Related content</b><br>
     <a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Confluent Platform for Apache Flink</a>
     <a href="https://docs.confluent.io/platform/current/schema-registry/index.html" target="_blank" rel="noopener">Schema Registry</a></div>
+
 </section>
 
-<!-- =============================== GOLD =============================== -->
-<section class="page" id="gold" data-title="Live aggregation" data-group="Data flow">
+<section class="page" id="gold" data-title="Live aggregation (Flink)" data-group="Components">
   <h1>Counting live: the gold job</h1>
+  <div class="strip" data-part="flink"></div>
   <p class="lede">A new order arrives. Flink looks up the customer’s country, then <b>updates a running total</b>. Add orders and watch the changelog topic.</p>
 <pre><span class="k">INSERT INTO</span> `retail.gold.sales_by_country`
 <span class="k">SELECT</span> c.`country`, <span class="k">COUNT</span>(*) <span class="k">AS</span> `orders`, <span class="k">SUM</span>(o.`amount`) <span class="k">AS</span> `revenue`
@@ -644,9 +750,32 @@ html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
 
   <h2 id="state">Why this needs state <a class="a" href="#state">#</a></h2>
   <p>To add one more order to Germany, Flink must <b>remember</b> the current count and sum, and hold the customers table for the join. This memory is Flink state, saved by checkpoints every 60 seconds. If the job restarts from nothing, it re-reads bronze (4 days are kept) and rebuilds the totals.</p>
+
 </section>
 
-<!-- =============================== PLATFORM =============================== -->
+<section class="page" id="c3" data-title="Control Center and monitoring" data-group="Components">
+  <h1>Control Center and monitoring</h1>
+  <div class="strip" data-part="c3"></div>
+  <p class="lede">The window into the system. <b>Control Center</b> is the Confluent web interface: topics, messages, connectors, consumer lag and Flink statements. OpenShift’s own <b>Prometheus</b> collects the numbers and raises alerts.</p>
+  <div class="tiles">
+    <div class="tile"><span class="tag tg-p">pod</span><h4>Control Center</h4><p>One pod with its own small Prometheus and Alertmanager for its own screens. Login <code>admin</code> and the lab password.</p></div>
+    <div class="tile"><span class="tag tg-b">route</span><h4>https, re-encrypt</h4><p>Published as <code>controlcenter-confluent.apps...</code> and encrypted all the way to the pod.</p></div>
+    <div class="tile"><span class="tag tg-t">Flink</span><h4>Statements visible</h4><p>Switched on with <code>confluent.controlcenter.cmf.enable=true</code>: environments, statements, compute pools and catalogs.</p></div>
+    <div class="tile"><span class="tag tg-g">alerts</span><h4>OpenShift Prometheus</h4><p>A PodMonitor scrapes the JMX port 7778 of every pod. A PrometheusRule holds the 14 alerts.</p></div>
+  </div>
+  <h2 id="see">What to click <a class="a" href="#see">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Question</th><th>Where</th></tr>
+    <tr><td>Is the cluster healthy?</td><td>Control Center, Overview. Brokers, partitions, under-replicated count.</td></tr>
+    <tr><td>What is inside a topic?</td><td>Topics, then the topic, then Messages. Or use Kafbat UI.</td></tr>
+    <tr><td>Are the connectors running?</td><td>Connect, then the cluster, then the connector and its task state.</td></tr>
+    <tr><td>Is Flink running?</td><td>Flink, then the environment, then Statements.</td></tr>
+    <tr><td>Did an alert fire?</td><td>OpenShift console, Observe, Alerting.</td></tr>
+  </table></div>
+  <p>Routes, TLS modes and the full alert list are on the page <a href="#/integration">Flink, dashboards and routes</a>.</p>
+  <div class="related"><b>Related content</b><br><a href="https://docs.confluent.io/platform/current/control-center/index.html" target="_blank" rel="noopener">Control Center</a><a href="https://docs.confluent.io/operator/current/co-monitor-cp.html" target="_blank" rel="noopener">CFK: monitor Confluent Platform</a></div>
+</section>
+
 <section class="page" id="platform" data-title="Platform and repository" data-group="Platform">
   <h1>The platform and the repository</h1>
   <p class="lede">Everything runs in the namespace <code>confluent</code> on OpenShift 4.20. It has production node counts with small pods, so it fits a trial. Everything is code in git: it can be deleted and rebuilt with one command.</p>
@@ -700,10 +829,9 @@ scripts/cfctl delete all --yes    <span class="c"># remove everything, namespace
     <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
     <a href="https://docs.confluent.io/platform/current/control-center/index.html" target="_blank" rel="noopener">Control Center</a>
     <a href="https://docs.confluent.io/platform/current/installation/system-requirements.html" target="_blank" rel="noopener">System requirements</a></div>
+
 </section>
 
-
-<!-- =============================== REQUIREMENTS =============================== -->
 <section class="page" id="requirements" data-title="Requirements: ours and official" data-group="Platform">
   <h1>Requirements: this setup compared with the official ones</h1>
   <p class="lede">Confluent publishes hardware and software requirements for production. This environment is a <b>trial layout</b>: the same node counts as production, but much smaller pods. The tables show both, so you can say clearly what is production-grade and what is not.</p>
@@ -775,10 +903,9 @@ scripts/cfctl delete all --yes    <span class="c"># remove everything, namespace
     <tr><td>Kafka Connect and Debezium PostgreSQL source</td><td><a href="https://docs.confluent.io/platform/current/connect/index.html" target="_blank" rel="noopener">connect</a>, <a href="https://docs.confluent.io/kafka-connectors/debezium-postgres-source/current/overview.html" target="_blank" rel="noopener">debezium-postgres-source</a></td></tr>
   </table></div>
   <p style="color:var(--text3);font-size:14px">Official figures were read from docs.confluent.io on 10 December 2026. Pages change, so check the current version before quoting numbers to a customer.</p>
+
 </section>
 
-
-<!-- =============================== SECURITY =============================== -->
 <section class="page" id="security" data-title="Security and hardening" data-group="Security and operations">
   <h1>Security and hardening</h1>
   <p class="lede">What was switched on, why, and what is still open. Everything is set in the manifests, so a rebuild gives the same result. Details and sources are in <code>docs/HARDENING.md</code>.</p>
@@ -848,9 +975,9 @@ scripts/cfctl delete all --yes    <span class="c"># remove everything, namespace
     <a href="https://docs.confluent.io/operator/current/co-network-encryption.html" target="_blank" rel="noopener">CFK: network encryption</a>
     <a href="https://docs.confluent.io/operator/current/co-authorize.html" target="_blank" rel="noopener">CFK: authorization</a>
     <a href="https://docs.confluent.io/platform/current/security/overview.html" target="_blank" rel="noopener">Security overview</a></div>
+
 </section>
 
-<!-- =============================== INTEGRATION =============================== -->
 <section class="page" id="integration" data-title="Flink, dashboards and routes" data-group="Security and operations">
   <h1>Flink integration, dashboards and routes</h1>
   <p class="lede">Where to click to see the system working: the web addresses (OpenShift routes), what each screen shows, how Flink is wired into Control Center, and which alerts exist.</p>
@@ -902,7 +1029,9 @@ scripts/cfctl health   <span class="c"># 3 controllers, 3 brokers, no under-repl
     <a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Confluent Platform for Apache Flink</a>
     <a href="https://docs.confluent.io/platform/current/control-center/index.html" target="_blank" rel="noopener">Control Center</a>
     <a href="https://docs.confluent.io/operator/current/co-monitor-cp.html" target="_blank" rel="noopener">CFK: monitor Confluent Platform</a></div>
+
 </section>
+
 
     <div class="pager" id="pager"></div>
     <div class="foot"><span>Solution guide for the demo environment in this repository. It is not official Confluent documentation; follow the Related content links for that.</span><span>Confluent Platform 8.4 · CFK 3.4 · OpenShift 4.20</span></div>
@@ -930,6 +1059,7 @@ function go(id){
   if(!order.includes(id)) id='overview';
   cur=pages.find(p=>p.id===id);
   pages.forEach(p=>p.el.classList.toggle('on',p===cur));
+  fillStrip();
   $('#shell').classList.toggle('wide',cur.wide);
   $$('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.g===cur.group));$$('#tabs a').forEach(a=>{if(a.classList.contains('on'))a.scrollIntoView({block:'nearest',inline:'nearest'})});
   $('#sideTitle').textContent='Solution Guide';
@@ -950,7 +1080,7 @@ function buildToc(){
   spy=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){$$('#toc a').forEach(a=>a.classList.toggle('on',a.dataset.h===e.target.id));}})},{rootMargin:'-140px 0px -70% 0px'});
   hs.forEach(h=>spy.observe(h));
 }
-function route(){const m=location.hash.match(/^#\/([a-z]+)/); go(m?m[1]:'overview');}
+function route(){const m=location.hash.match(/^#\/([a-z0-9-]+)/); go(m?m[1]:'overview');}
 addEventListener('hashchange',route);
 $$('#toc,#sideNav').forEach(t=>t.addEventListener('click',e=>{const a=e.target.closest('a[data-h]');if(a){e.preventDefault();document.getElementById(a.dataset.h).scrollIntoView({behavior:'smooth'});}}));
 document.addEventListener('click',e=>{const a=e.target.closest('h2 .a,h3 .a');if(a){e.preventDefault();a.parentElement.scrollIntoView({behavior:'smooth'});}});
@@ -977,36 +1107,120 @@ document.addEventListener('click',e=>{if(!e.target.closest('.search'))$('#sres')
 /* ---------- code copy ---------- */
 $$('pre').forEach(p=>{if(p.id)return;const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(p.innerText.replace(/^Copy\n?/,'')).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)})};p.appendChild(b);});
 
-/* ---------- diagram ---------- */
-const D={
- igen:['Insurance data generator','The generator of this repo is <b>mainly a PostgreSQL filler</b>: a cron job (<code>insurance-datagen-stream</code>) that inserts fake customers and policies into the <code>insurance</code> database every minute. In this mode it does not talk to Kafka.'],
- pgi:['PostgreSQL · insurance','Tables <code>customers</code> and <code>policies</code>. The system of record. Every insert, update and delete goes into the database log, and that log is what Debezium reads.'],
- c2:['Debezium · insurance-postgres','A Connect connector. It reads the PostgreSQL log through slot <code>debezium_insurance</code> and turns every change into an event. First a snapshot, then live changes. The application does not know it exists.'],
- bri:['insurance.bronze.*','<code>insurance.bronze.customers</code> and <code>.policies</code>: raw change events with <code>before</code>, <code>after</code>, <code>op</code>. Kept 4 days, 3 copies.'],
- fi:['Flink SQL · insurance','Several statements: <b>merge</b> customers from every source, apply the governance rules (violations), <b>left join</b> policies with customers, and <b>aggregate</b> data quality per source system.'],
- outi:['Result topics','<code>insurance.silver.customers</code> (no name or e-mail, only <code>has_email</code>, <code>email_domain</code>, <code>age</code>), <code>silver.violations</code>, <code>silver.policies_enriched</code> and <code>gold.quality_by_source</code>.'],
- rgen:['Retail generator','<b>A different generator</b>, not the insurance one. A pod (<code>postgres-generator</code>) with a shell loop that inserts an order every 2 seconds and moves orders along (NEW, PAID, SHIPPED). It writes only to PostgreSQL.'],
- pgr:['PostgreSQL · retail','Tables <code>customers</code> and <code>orders</code> in database <code>retail</code>. Read by Debezium through slot <code>debezium_retail</code>.'],
- c1:['Debezium · retail-postgres','Same kind of connector as for insurance, writing <code>retail.bronze.customers</code> and <code>retail.bronze.orders</code>.'],
- brr:['retail.bronze.*','Raw change events. Open <a href="#/flow">Follow one change</a> to see one.'],
- f1:['Flink silver (retail)','Flattens <code>after</code>, adds <code>order_size</code> and <code>change_type</code>, drops deletes. Writes <code>retail.silver.orders_flat</code>.'],
- sir:['retail.silver.orders_flat','One clean row per insert or update. A Flink table is also a Kafka topic.'],
- f2:['Flink gold (retail)','Takes orders from bronze, <b>joins</b> them with customers to find the country, keeps a running <code>COUNT</code> and <code>SUM</code> per country.'],
- gor:['retail.gold.sales_by_country','Compacted upsert topic, one row per country, key = <code>country</code>. This is what a dashboard reads.'],
- c3:['Datagen connector','The <b>Datagen plugin is the generator</b>: it invents sample users and writes them <b>straight into a topic</b>. No database, no Debezium.'],
- top:['retail.bronze.users_datagen','Avro sample users, for <b>forward testing</b> of the topic path (Connect, Avro, Schema Registry). Nothing reads it downstream.'],
- nof:['No Flink job','On purpose: this topic is a test feed. Nothing depends on it, so it is safe to drop.'],
- iapp:['Insurance app, Kafka sink (optional)','The same insurance app can also publish rows <b>itself</b> into Kafka. It is switched off in the current manifest (<code>STREAM_SINKS: postgres</code>).'],
- dtop:['*_direct topics','<code>insurance.bronze.customers_direct</code> and <code>policies_direct</code>: Avro straight from the app, no database. <b>Cannot be rebuilt</b> if lost.'],
- fk:['Flink on the direct topics','The statements ending in <code>-kafka</code> read the direct topics and write the <b>same silver tables</b> as the PostgreSQL path, so both sources end up merged.']
+/* ---------- use-case diagrams (data driven) ---------- */
+const NW=146,NH=70;
+const UC={
+ ins:{tab:'Insurance',title:'Figure 1. Insurance: application to Postgres, CDC, Flink',
+  intro:'The insurance data generator is mainly a filler for PostgreSQL. Debezium copies every change into bronze topics, and Flink merges, checks and aggregates them into result topics.',
+  w:1100,h:300,
+  nodes:{
+   gen:{x:10,y:70,c:'gen',t:'Insurance app',l:['data generator','cron job, every minute'],d:'A cron job (<code>insurance-datagen-stream</code>) with a small web page. It inserts fake customers and policies into the <code>insurance</code> database. In this mode it <b>does not talk to Kafka</b>.'},
+   pg:{x:190,y:70,c:'db',t:'PostgreSQL',l:['database insurance','customers, policies'],d:'The system of record. Every insert, update and delete is first written to the database log (WAL). That log is what Debezium reads.'},
+   cdc:{x:370,y:70,c:'con',t:'Debezium CDC',l:['connector','insurance-postgres'],d:'A Connect connector (one task in a worker pod). It reads the log through the slot <code>debezium_insurance</code>. First a snapshot of existing rows, then live changes. The application does not know it exists.'},
+   br:{x:550,y:70,c:'br',t:'insurance.bronze.*',l:['customers, policies','raw change events'],d:'Topics <code>insurance.bronze.customers</code> and <code>.policies</code>. Raw events with <code>before</code>, <code>after</code> and <code>op</code>. 3 partitions, 3 copies, kept 4 days.'},
+   fl:{x:730,y:70,c:'fl',t:'Flink SQL',l:['merge, govern,','join, aggregate'],d:'Several statements: merge customers from every source, apply governance rules, left join policies with customers, and count data quality per source system.'},
+   o1:{x:900,y:20,w:190,h:46,c:'si',t:'silver.customers',l:['no name or e-mail'],d:'<code>insurance.silver.customers</code>: one merged customer. Only <code>has_email</code>, <code>email_domain</code> and <code>age</code> survive, no personal data.'},
+   o2:{x:900,y:76,w:190,h:46,c:'si',t:'silver.violations',l:['one row per rule broken'],d:'<code>insurance.silver.violations</code>: an append-only audit trail of broken governance rules.'},
+   o3:{x:900,y:132,w:190,h:46,c:'si',t:'silver.policies_enriched',l:['policy + customer'],d:'<code>insurance.silver.policies_enriched</code>: left join of policies and customers, with an <code>orphan</code> flag when the customer is unknown.'},
+   o4:{x:900,y:188,w:190,h:46,c:'go',t:'gold.quality_by_source',l:['counters per source'],d:'<code>insurance.gold.quality_by_source</code>: data quality counters per source system. Compacted, one row per source.'}
+  },
+  edges:[['gen','pg','pu'],['pg','cdc','gr'],['cdc','br','bl'],['br','fl','or'],['fl','o1','te'],['fl','o2','te'],['fl','o3','te'],['fl','o4','go']],
+  steps:[[0,'<b>1. The app writes.</b> The generator inserts customers and policies into PostgreSQL, like a real business application.'],
+         [1,'<b>2. The database logs it.</b> Every change lands in the write-ahead log. Debezium watches that log, the application is not touched.'],
+         [2,'<b>3. CDC makes events.</b> Debezium turns each change into an event with <code>op</code>, <code>before</code> and <code>after</code> and sends it to Kafka.'],
+         [3,'<b>4. Flink reads bronze.</b> The Flink statements consume the raw events and keep state, for example which customer belongs to which policy.'],
+         [[4,5,6,7],'<b>5. Results go back into Kafka.</b> Flink writes four new topics: clean customers, a violation log, enriched policies, and quality counters.']]},
+ ret:{tab:'Retail',title:'Figure 1. Retail: generator to Postgres, CDC, Flink silver and gold',
+  intro:'A separate retail generator writes orders into PostgreSQL. After CDC, one Flink job cleans the orders (silver) and another joins and counts them per country (gold).',
+  w:1100,h:330,
+  nodes:{
+   gen:{x:10,y:40,c:'gen',t:'Retail generator',l:['pod with a shell loop','1 order every 2 s'],d:'A pod (<code>postgres-generator</code>) running a shell loop. It inserts an order every 2 seconds and moves older orders from NEW to PAID to SHIPPED. It writes only to PostgreSQL.'},
+   pg:{x:190,y:40,c:'db',t:'PostgreSQL',l:['database retail','customers, orders'],d:'Tables <code>customers</code> and <code>orders</code>, read through slot <code>debezium_retail</code>.'},
+   cdc:{x:370,y:40,c:'con',t:'Debezium CDC',l:['connector','retail-postgres'],d:'The Connect connector for the retail database. One task, running in one of the two worker pods.'},
+   br:{x:550,y:40,c:'br',t:'retail.bronze.*',l:['customers, orders','raw change events'],d:'<code>retail.bronze.customers</code> and <code>retail.bronze.orders</code>. Debezium envelopes, exactly as the database changed.'},
+   f1:{x:730,y:40,c:'fl',t:'Flink silver',l:['flatten, label','adds order_size'],d:'Takes <code>after</code> out of the envelope, adds <code>order_size</code> (SMALL, MEDIUM, LARGE) and <code>change_type</code>, and drops deletes.'},
+   s:{x:900,y:40,w:190,c:'si',t:'retail.silver.orders_flat',l:['one clean row per event'],d:'A Flink table is also a Kafka topic. Avro schema registered in Schema Registry.'},
+   f2:{x:730,y:200,c:'fl',t:'Flink gold',l:['join customers','count, sum per country'],d:'Joins each new order with its customer to find the country, and keeps a running <code>COUNT</code> and <code>SUM</code> per country in Flink state.'},
+   g:{x:900,y:200,w:190,c:'go',t:'retail.gold.sales_by_country',l:['upsert, key = country'],d:'Compacted topic with one row per country. Every order sends the new total with the same key, Kafka keeps the latest. A dashboard reads this.'}
+  },
+  edges:[['gen','pg','pu'],['pg','cdc','gr'],['cdc','br','bl'],['br','f1','or'],['f1','s','te'],['br','f2','or','elbow'],['f2','g','go']],
+  steps:[[0,'<b>1. The generator writes.</b> A new order row appears in PostgreSQL every two seconds.'],
+         [1,'<b>2. The database logs it.</b> The change goes into the write-ahead log.'],
+         [2,'<b>3. CDC makes an event</b> and sends it into <code>retail.bronze.orders</code>.'],
+         [[3,5],'<b>4. Two Flink jobs read bronze.</b> One is the silver job, the other the gold job. They work independently.'],
+         [4,'<b>5. Silver.</b> A clean, flat row with <code>order_size</code> is written to <code>retail.silver.orders_flat</code>.'],
+         [6,'<b>6. Gold.</b> Flink adds the order to its running total for the customer’s country and upserts one row in <code>retail.gold.sales_by_country</code>.']]},
+ gen:{tab:'Datagen direct',title:'Figure 1. Datagen: a connector writes straight into a topic',
+  intro:'No database, no Debezium, no Flink. The Datagen connector invents sample users and writes them into a topic. This is a forward test of the topic and schema path.',
+  w:800,h:270,
+  nodes:{
+   c:{x:10,y:60,c:'con',t:'Datagen connector',l:['retail-datagen','is the generator'],d:'A Connect connector with the Datagen plugin. It <b>is</b> the data generator: it creates sample users itself, one task in a worker pod.'},
+   sr:{x:10,y:170,c:'br',t:'Schema Registry',l:['Avro schema of','the users'],d:'The connector registers the Avro schema once. Every reader then understands the events.'},
+   top:{x:240,y:60,w:210,c:'br',t:'retail.bronze.users_datagen',l:['Avro sample users','3 partitions, 3 copies'],d:'The target topic. Created by a <code>KafkaTopic</code> resource, because Kafka has automatic topic creation switched off.'},
+   ui:{x:540,y:20,w:210,c:'si',t:'Control Center / Kafbat',l:['look at messages','and schema'],d:'Use the web UIs to see the messages arrive. This is how you check the path works.'},
+   nf:{x:540,y:130,w:210,c:'no',t:'No Flink job',l:['a test feed only'],dash:true,d:'On purpose: nothing depends on this topic, so it is safe to drop or recreate.'}
+  },
+  edges:[['c','top','bl'],['c','sr','mu','down'],['top','ui','or'],['top','nf','mu']],
+  steps:[[0,'<b>1. The connector generates users</b> and sends them straight to the Kafka brokers. It never touches a database.'],
+         [1,'<b>2. The schema is registered</b> the first time, so the events can be decoded.'],
+         [2,'<b>3. You look at it.</b> Open the topic in Control Center or Kafbat UI and read the messages.'],
+         [3,'<b>4. Nothing else uses it.</b> There is no Flink job on this topic by design.']]},
+ app:{tab:'Insurance app → Kafka (optional)',title:'Figure 1. Optional: the insurance app writes into Kafka itself',
+  intro:'The same insurance app can also publish rows straight into Kafka. This is switched off in the current manifest (<code>STREAM_SINKS: postgres</code>). It is the only feed that cannot be rebuilt if the topic is lost.',
+  w:1060,h:230,
+  nodes:{
+   app:{x:10,y:50,c:'gen',t:'Insurance app',l:['Kafka sink','(switched off now)'],dash:true,d:'The app produces to Kafka itself with an Avro producer. Switched on by <code>STREAM_SINKS: postgres,kafka</code>.'},
+   top:{x:230,y:50,c:'br',t:'*_direct topics',l:['customers_direct,','policies_direct'],dash:true,d:'<code>insurance.bronze.customers_direct</code> and <code>policies_direct</code>: Avro straight from the app. <b>Cannot be rebuilt</b> if lost, there is no database behind them.'},
+   fl:{x:450,y:50,c:'fl',t:'Flink SQL',l:['statements ending','in -kafka'],dash:true,d:'These statements read the direct topics and write the <b>same silver tables</b> as the PostgreSQL path.'},
+   out:{x:670,y:50,c:'si',t:'insurance.silver.*',l:['same tables as the','Postgres path'],dash:true,d:'Both paths end in the same silver tables, so downstream users cannot tell where the data came from, except by the source column.'}
+  },
+  edges:[['app','top','pu'],['top','fl','or'],['fl','out','te']],
+  steps:[[0,'<b>1. The app publishes.</b> No database and no CDC: the application sends each row to Kafka itself.'],
+         [1,'<b>2. Flink reads the direct topics.</b> Separate <code>-kafka</code> statements consume them.'],
+         [2,'<b>3. Same result tables.</b> Rows from both paths are merged into the same silver topics.']]}
 };
-const sel=n=>{$$('#svg .nd').forEach(x=>x.classList.remove('sel'));n.classList.add('sel');const d=D[n.dataset.k];if(d)$('#detail').innerHTML='<h4>'+d[0]+'</h4><p>'+d[1]+'</p>';};
-$$('#svg .nd').forEach(n=>{n.onclick=()=>sel(n);n.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();sel(n);}};});
-let paused=false;const svg=$('#svg');
-function anim(p){paused=p;p?svg.pauseAnimations():svg.unpauseAnimations();$('#bAnim').textContent=p?'Play arrows':'Pause arrows';}
-$('#bAnim').onclick=()=>anim(!paused);
-if(matchMedia('(prefers-reduced-motion: reduce)').matches)setTimeout(()=>anim(true),0);
+let ucKey='ins',ucStep=0,ucTimer=null,ucPaused=false;
+function ucEdgePath(u,e){const A=u.nodes[e[0]],B=u.nodes[e[1]];const aw=A.w||NW,ah=A.h||NH,bw=B.w||NW,bh=B.h||NH;
+  const ax=A.x+aw,ay=A.y+ah/2,bx=B.x,by=B.y+bh/2;
+  if(e[3]==='elbow'){const sx=A.x+aw/2,sy=A.y+ah;return 'M'+sx+' '+sy+' V'+(by-14)+' Q'+sx+' '+by+' '+(sx+14)+' '+by+' H'+(bx-2);}
+  if(e[3]==='down'){return 'M'+(A.x+aw/2)+' '+(A.y+ah)+' V'+(B.y-2)+' ';}
+  if(Math.abs(ay-by)<2)return 'M'+(ax+2)+' '+ay+' H'+(bx-4);
+  const mx=(ax+bx)/2;return 'M'+(ax+2)+' '+ay+' H'+(mx-12)+' Q'+mx+' '+ay+' '+mx+' '+(ay+(by>ay?12:-12))+' V'+(by+(by>ay?-12:12))+' Q'+mx+' '+by+' '+(mx+12)+' '+by+' H'+(bx-4);}
+function ucRender(){
+  const u=UC[ucKey];const st=ucStep>0?u.steps[ucStep-1]:null;const act=st?[].concat(st[0]):[];
+  const actNodes=new Set();act.forEach(i=>{actNodes.add(u.edges[i][0]);actNodes.add(u.edges[i][1]);});
+  let h='<svg id="svg" viewBox="0 0 '+u.w+' '+u.h+'" role="group" aria-label="'+u.tab+' data flow"><defs><marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" style="fill:var(--arrow)" stroke="none"/></marker></defs>';
+  u.edges.forEach((e,i)=>{const d=ucEdgePath(u,e),on=!st||act.includes(i),dim=st&&!on;
+    h+='<path class="ar ar-'+e[2]+'" id="ue'+i+'" d="'+d+'" marker-end="url(#ah)" style="'+(dim?'opacity:.18':'')+(st&&on?';stroke-width:3':'')+'"/>';
+    if(on)h+='<circle r="'+(st?5:4.2)+'" class="dot ar-'+e[2]+'" opacity="0"><animate attributeName="opacity" values="0;1;1;0" keyTimes="0;0.08;0.92;1" dur="'+(st?1.6:2.8)+'s" begin="'+(st?0:(i*0.35))+'s" repeatCount="indefinite"/><animateMotion dur="'+(st?1.6:2.8)+'s" begin="'+(st?0:(i*0.35))+'s" repeatCount="indefinite"><mpath href="#ue'+i+'"/></animateMotion></circle>';});
+  u.steps.forEach((s,si)=>{[].concat(s[0]).forEach(i=>{const e=u.edges[i],A=u.nodes[e[0]],B=u.nodes[e[1]];const aw=A.w||NW;let bx,by;
+    if(e[3]==='elbow'){bx=A.x+aw/2;by=A.y+(A.h||NH)+((B.y+(B.h||NH)/2)-(A.y+(A.h||NH)))/2;}else if(e[3]==='down'){bx=A.x+aw/2;by=A.y+(A.h||NH)+(B.y-A.y-(A.h||NH))/2;}else{bx=(A.x+aw+B.x)/2;by=(A.y+(A.h||NH)/2+B.y+(B.h||NH)/2)/2;}
+    if(i===[].concat(s[0])[0])h+='<g class="ubad" data-s="'+(si+1)+'" style="cursor:pointer"><circle class="bg" cx="'+bx+'" cy="'+(by-(e[3]?0:15))+'" r="10" style="'+(st&&!act.includes(i)?'opacity:.35':'')+'"/><text x="'+bx+'" y="'+(by-(e[3]?0:15)+4)+'" class="bd">'+(si+1)+'</text></g>';});});
+  Object.keys(u.nodes).forEach(k=>{const n=u.nodes[k],w=n.w||NW,hh=n.h||NH;const cls='nd n-'+n.c+(n.dash?' dash':'')+(actNodes.has(k)?' sel':'');const dim=st&&!actNodes.has(k);
+    h+='<g class="'+cls+'" data-k="'+k+'" tabindex="0" role="button" aria-label="'+n.t+'" style="'+(dim?'opacity:.6':'')+'"><rect class="box" x="'+n.x+'" y="'+n.y+'" width="'+w+'" height="'+hh+'" rx="14"/><rect class="acc" x="'+n.x+'" y="'+n.y+'" width="5" height="'+hh+'" rx="3"/>';
+    h+='<text x="'+(n.x+16)+'" y="'+(n.y+(hh<60?19:25))+'" class="t1">'+n.t+'</text>';
+    n.l.forEach((s,j)=>{h+='<text x="'+(n.x+16)+'" y="'+(n.y+(hh<60?34:42)+j*13)+'" class="t2">'+s+'</text>';});h+='</g>';});
+  h+='</svg>';
+  $('#ucSvg').innerHTML=h;
+  $('#ucTitle').textContent=u.title;$('#ucIntro').innerHTML=u.intro;
+  $('#detail').innerHTML=st?'<h4>Step '+ucStep+' of '+u.steps.length+'</h4><p>'+st[1]+'</p>':'<h4>Click any box, or press Next step</h4><p>'+u.intro+'</p>';
+  $('#ucPrev').disabled=ucStep===0;$('#ucNext').textContent=ucStep>=u.steps.length?'Start again':(ucStep===0?'Start walk-through ›':'Next step ›');
+  $$('#ucTabs button').forEach(b=>b.classList.toggle('on',b.dataset.k===ucKey));
+  $$('#svg .nd').forEach(n=>{const f=()=>{const d=u.nodes[n.dataset.k];$$('#svg .nd').forEach(x=>x.classList.remove('sel'));n.classList.add('sel');$('#detail').innerHTML='<h4>'+d.t+'</h4><p>'+d.d+'</p>';};n.onclick=f;n.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();f();}};});
+  $$('#svg .ubad').forEach(b=>b.onclick=()=>{ucStep=+b.dataset.s;ucRender();});
+  if(ucPaused)$('#svg').pauseAnimations();
+}
+function ucGo(k){ucKey=k;ucStep=0;ucStop();ucRender();}
+function ucStop(){if(ucTimer){clearInterval(ucTimer);ucTimer=null;}$('#ucPlay').textContent='Play';}
+$('#ucTabs').innerHTML=Object.keys(UC).map(k=>'<button role="tab" data-k="'+k+'">'+UC[k].tab+'</button>').join('');
+$$('#ucTabs button').forEach(b=>b.onclick=()=>ucGo(b.dataset.k));
+$('#ucNext').onclick=()=>{ucStop();const n=UC[ucKey].steps.length;ucStep=ucStep>=n?0:ucStep+1;ucRender();};
+$('#ucPrev').onclick=()=>{ucStop();if(ucStep>0){ucStep--;ucRender();}};
+$('#ucPlay').onclick=()=>{if(ucTimer){ucStop();return;}$('#ucPlay').textContent='Stop';const n=UC[ucKey].steps.length;if(ucStep>=n)ucStep=0;ucStep++;ucRender();ucTimer=setInterval(()=>{ucStep=ucStep>=n?1:ucStep+1;ucRender();},3800);};
+$('#bAnim').onclick=()=>{ucPaused=!ucPaused;const s=$('#svg');ucPaused?s.pauseAnimations():s.unpauseAnimations();$('#bAnim').textContent=ucPaused?'Play arrows':'Pause arrows';};
 $('#bFull').onclick=()=>{const f=$('#fig');document.fullscreenElement?document.exitFullscreen():(f.requestFullscreen&&f.requestFullscreen());};
+if(matchMedia('(prefers-reduced-motion: reduce)').matches)ucPaused=true;
+ucRender();
 
 /* ---------- follow one change ---------- */
 function jq(v,ind){ind=ind||0;const p='  '.repeat(ind),q='  '.repeat(ind+1);
@@ -1151,6 +1365,20 @@ function wDraw(){
   h+='</svg>';$('#wDemo').innerHTML=h;
 }
 $('#wKill0').onclick=()=>{W[0]=0;wDraw();};$('#wKill1').onclick=()=>{W[1]=0;wDraw();};$('#wBack').onclick=()=>{W=[1,1];wDraw();};wDraw();
+
+
+/* ---------- component strip: where am I in the flow ---------- */
+const STRIP=[['pg','Sources','pg'],['connect','Connect','connect'],['kafka','Kafka','kafka'],['flink','Flink','flink']];
+const SUPPORT=[['kraft','KRaft','kraft'],['sr','Schema Registry','sr'],['c3','Control Center','c3']];
+function fillStrip(){const s=cur.el.querySelector('.strip');if(!s)return;const k=s.dataset.part;
+  s.innerHTML=STRIP.map((x,i)=>(i?'<i>→</i>':'')+'<a href="#/'+x[2]+'" class="'+(x[0]===k?'on':'')+'">'+x[1]+'</a>').join('')+'<span class="sp"></span><i>supported by</i> '+SUPPORT.map(x=>'<a href="#/'+x[2]+'" class="'+(x[0]===k?'on':'')+'">'+x[1]+'</a>').join('');}
+/* ---------- schema evolution demo ---------- */
+const SC={addd:[1,'Accepted','A new field with a default value: new readers fill it in for old events. Old data stays readable.'],
+ addn:[0,'Rejected','A new field without a default: a reader with the new schema has no value for old events, so it could not read them.'],
+ rem:[1,'Accepted','A removed field is ignored by new readers, so old events can still be read (under BACKWARD compatibility).'],
+ ren:[0,'Rejected','A rename counts as “remove one field and add a new required one without a default”. Use an alias, or add the new field and keep the old one for a while.'],
+ typ:[0,'Rejected','int and string are different types. Old events with a number cannot be read as text. Add a new field instead.']};
+$$('.sc').forEach(b=>b.onclick=()=>{const r=SC[b.dataset.c];$('#scRes').innerHTML='<h4><span class="tag '+(r[0]?'tg-g':'tg-o')+'">'+r[1]+'</span> '+b.textContent+'</h4><p>'+r[2]+'</p>';});
 
 /* keep sticky offsets equal to the real header height, keep the active sidebar entry visible */
 function fitHdr(){document.documentElement.style.setProperty('--hh',document.querySelector('.hdr').offsetHeight+'px');}
