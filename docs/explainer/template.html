@@ -1,0 +1,693 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Confluent Platform on OpenShift: Solution Guide</title>
+<meta name="description" content="How data moves through Kafka Connect, Debezium CDC and Flink SQL on Confluent Platform and OpenShift.">
+<style>
+@font-face{font-family:Inter;font-weight:400;font-display:swap;src:url({{FONT_INTER_400}}) format("woff2")}
+@font-face{font-family:Inter;font-weight:600;font-display:swap;src:url({{FONT_INTER_600}}) format("woff2")}
+@font-face{font-family:Inter;font-weight:700;font-display:swap;src:url({{FONT_INTER_700}}) format("woff2")}
+@font-face{font-family:Poppins;font-weight:600;font-display:swap;src:url({{FONT_POPPINS_600}}) format("woff2")}
+
+/* ---- Confluent design tokens (taken from docs.confluent.io confluent-design-system.css) ---- */
+:root{
+  --n100:#131316;--n90:#222127;--n80:#35343d;--n70:#4a4955;--n60:#656374;--n50:#838093;--n40:#a09fad;--n30:#bebdc7;--n20:#d9d8de;--n10:#f5f4f4;
+  --p100:#140f38;--p90:#201371;--p80:#332494;--p70:#4933d7;--p60:#6047ff;--p50:#806cff;--p40:#9e8fff;--p30:#bdb3ff;--p20:#d7d1ff;--p10:#f2f0ff;
+  --b90:#062756;--b70:#0f55b8;--b60:#176ee8;--b10:#ebf3ff;
+  --t60:#02838d;--t10:#dffafc;--g60:#107f49;--g10:#dbfaeb;--y60:#8f6900;--y10:#f9f0d7;--r60:#c43b42;
+  --font:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  --font-h:Poppins,Inter,sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace;
+  --r-sm:4px;--r-md:8px;
+  --bg:var(--n10);--surface:#fff;--surface2:var(--n10);--border:var(--n20);--border-strong:var(--n50);
+  --text:var(--n100);--text2:var(--n70);--text3:var(--n60);--link:var(--p70);--link-h:var(--p60);--btn:var(--p60);
+  --sel:var(--p10);--shadow:0 6px 16px rgba(19,19,22,.10);
+  --code-bg:#faf9fb;--k:#4933d7;--s:#056637;--n:#9e4f00;--c:#838093;--r:#c43b42;
+  --logo-light:block;--logo-dark:none;
+  --lc-pu:#6047ff;--lc-bl:#176ee8;--lc-gn:#107f49;--badge-bg:#131316;--badge-fg:#fff;--arrow:#838093;
+}
+html[data-theme=dark]{
+  --bg:var(--n100);--surface:var(--n90);--surface2:var(--n100);--border:var(--n80);--border-strong:var(--n60);
+  --text:var(--n10);--text2:var(--n30);--text3:var(--n40);--link:var(--p30);--link-h:var(--p20);--btn:var(--p50);
+  --sel:#2a2450;--shadow:0 8px 20px rgba(0,0,0,.5);
+  --code-bg:#17161b;--k:#9e8fff;--s:#67e0a5;--n:#ffa852;--c:#838093;--r:#ff8a8f;
+  --logo-light:none;--logo-dark:block;--lc-pu:#9e8fff;--lc-bl:#71a8f4;--lc-gn:#42bd82;--badge-bg:#f5f4f4;--badge-fg:#131316;--arrow:#a09fad;
+}
+*{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:150px}
+body{margin:0;background:var(--surface);color:var(--text);font:16px/1.5 var(--font);-webkit-font-smoothing:antialiased}
+a{color:var(--link);text-decoration:none}a:hover{color:var(--link-h);text-decoration:underline}
+code,kbd{font-family:var(--mono);font-size:.88em;background:var(--surface2);border:1px solid var(--border);border-radius:var(--r-sm);padding:1px 6px}
+button{font-family:inherit}
+:focus-visible{outline:2px solid var(--p60);outline-offset:2px;border-radius:4px}
+
+/* ---- header ---- */
+.hdr{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--border)}
+.hdr-top{display:flex;align-items:center;gap:24px;padding:10px 16px}
+.logo{display:flex;align-items:center;gap:14px;flex-shrink:0}
+.logo img{height:54px;width:auto;margin:-6px 0}
+.logo .l-light{display:var(--logo-light)}.logo .l-dark{display:var(--logo-dark)}
+.logo .sep{width:1px;height:26px;background:var(--border-strong);opacity:.6}
+.logo .doc{font:600 17px var(--font);color:var(--text)}
+.search{flex:1;max-width:480px;margin:0 auto;position:relative}
+.search input{width:100%;height:40px;border:1px solid var(--border-strong);border-radius:var(--r-md);background:var(--surface);color:var(--text);padding:0 44px 0 40px;font:15px var(--font)}
+.search svg{position:absolute;left:12px;top:12px;color:var(--text3)}
+.search kbd{position:absolute;right:10px;top:9px;font-size:12px;color:var(--text3)}
+#sres{position:absolute;top:46px;left:0;right:0;background:var(--surface);border:1px solid var(--border);border-radius:var(--r-md);box-shadow:var(--shadow);display:none;overflow:hidden;z-index:60}
+#sres a{display:block;padding:10px 14px;color:var(--text);border-bottom:1px solid var(--border);font-size:14px}
+#sres a:last-child{border:0}#sres a:hover,#sres a.on{background:var(--sel);text-decoration:none}
+#sres b{display:block;font-weight:600}#sres span{color:var(--text3);font-size:13px}
+.hdr-r{display:flex;align-items:center;gap:6px;flex-shrink:0}
+.hdr-r a,.hdr-r button{color:var(--text2);font:500 14px var(--font);padding:8px 10px;border-radius:var(--r-md);border:0;background:none;cursor:pointer}
+.hdr-r a:hover,.hdr-r button:hover{background:var(--surface2);text-decoration:none;color:var(--text)}
+.hdr-r .cta{background:var(--btn);color:#fff;padding:9px 16px;font-weight:600}
+.hdr-r .cta:hover{background:#5338ff;color:#fff}
+.tabs{display:flex;gap:4px;padding:0 16px;overflow-x:auto}
+.tabs a{padding:10px 16px;color:var(--text2);font-size:15px;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a:hover{color:var(--text);text-decoration:none}
+.tabs a.on{color:var(--link);border-color:var(--p60);font-weight:500}
+.burger{display:none;border:0;background:none;color:var(--text);padding:6px;cursor:pointer}
+
+/* ---- layout ---- */
+.shell{display:grid;grid-template-columns:288px minmax(0,1fr) 270px;min-height:calc(100vh - 130px)}
+.shell.wide{grid-template-columns:288px minmax(0,1fr)}
+.shell.wide .toc{display:none}
+.side{border-right:1px solid var(--border);position:sticky;top:112px;align-self:start;height:calc(100vh - 112px);overflow:auto;background:var(--surface);padding-bottom:40px}
+.side h6{margin:0;padding:18px 16px 12px;font:600 15px var(--font)}
+.side .ver{margin:0 16px 14px;border:1px solid var(--border-strong);border-radius:var(--r-md);padding:10px 14px;font-size:15px;display:flex;justify-content:space-between;color:var(--text)}
+.side nav{border-top:1px solid var(--border)}
+.side nav a{display:block;padding:9px 16px 9px 28px;color:var(--text);font-size:15px;line-height:1.35;border-left:3px solid transparent}
+.side nav a:hover{background:var(--surface2);text-decoration:none}
+.side nav a.on{background:var(--surface2);border-left-color:var(--p60);font-weight:600}
+.side .grp{padding:14px 16px 6px;font:600 12px var(--font);letter-spacing:.08em;text-transform:uppercase;color:var(--text3)}
+main{padding:28px 48px 40px;min-width:0}
+.inner{max-width:960px;margin:0 auto}
+.toc{border-left:1px solid var(--border);position:sticky;top:112px;align-self:start;height:calc(100vh - 112px);overflow:auto;padding:24px 20px;background:var(--surface)}
+.toc h6{margin:18px 0 12px;font:600 12px var(--font);letter-spacing:.08em;text-transform:uppercase}
+.toc a{display:block;padding:7px 10px;color:var(--text2);font-size:14.5px;line-height:1.35;border-left:3px solid transparent;margin-left:-3px}
+.toc a.sub{padding-left:26px}
+.toc a:hover{text-decoration:none;color:var(--text)}
+.toc a.on{color:var(--text);font-weight:600;border-left-color:var(--p60);background:var(--sel)}
+.toc .fb{font-size:14px;color:var(--text2);display:flex;gap:8px;align-items:center}
+
+/* ---- article ---- */
+.crumbs{display:flex;gap:8px;align-items:center;font-size:14px;color:var(--text2);margin-bottom:26px}
+.crumbs a{color:var(--text2)}.crumbs i{font-style:normal;color:var(--text3)}
+.page{display:none}.page.on{display:block;animation:in .2s ease}
+@keyframes in{from{transform:translateY(4px)}to{transform:none}}
+h1{font:600 38px/1.2 var(--font-h);margin:0 0 22px;letter-spacing:-.01em}
+h2{font:600 26px/1.3 var(--font-h);margin:44px 0 14px}
+h3{font:600 20px/1.4 var(--font-h);margin:30px 0 8px}
+p{margin:0 0 16px}
+.lede{font-size:17.5px;line-height:1.6;color:var(--text2)}
+ul,ol{padding-left:24px;margin:0 0 16px}li{margin:5px 0}
+h2 .a,h3 .a{opacity:0;margin-left:8px;font-size:.7em;color:var(--text3)}h2:hover .a,h3:hover .a{opacity:1}
+
+.adm{display:flex;gap:10px;border:1px solid var(--border);border-radius:var(--r-md);padding:14px 16px;margin:24px 0;background:var(--surface)}
+.adm .ic{flex:0 0 20px;height:24px;display:flex;align-items:center}
+.adm .bd{min-width:0}.adm .ti{font-weight:600;margin:0 0 4px;line-height:24px}.adm p:last-child{margin:0}
+.adm.tip{border-color:#9cf4c9}.adm.tip .ic{color:var(--g60)}
+.adm.warn{border-color:#f9da86;background:color-mix(in srgb,var(--y10) 35%,var(--surface))}.adm.warn .ic{color:var(--y60)}
+.adm.imp{border-color:#c3dcfd}.adm.imp .ic{color:var(--b60)}
+html[data-theme=dark] .adm.tip{border-color:#04522d}html[data-theme=dark] .adm.warn{border-color:#654b01;background:#22190a}html[data-theme=dark] .adm.imp{border-color:#0e3c7c}
+.adm .ic{color:var(--text2)}
+
+.tbl{overflow-x:auto;margin:18px 0 24px;border:1px solid var(--border);border-radius:var(--r-sm)}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{background:var(--surface2);text-align:left;font-weight:600;padding:12px 16px;border-bottom:1px solid var(--border);font-size:14.5px}
+td{padding:12px 16px;border-bottom:1px solid var(--border);vertical-align:top}
+tr:last-child td{border-bottom:0}
+.tag{display:inline-block;font:600 12px var(--font);padding:2px 9px;border-radius:999px;border:1px solid transparent;white-space:nowrap}
+.tg-p{background:var(--p10);color:var(--p70);border-color:var(--p20)}.tg-b{background:var(--b10);color:var(--b70);border-color:#c3dcfd}
+.tg-g{background:var(--g10);color:var(--g60);border-color:#9cf4c9}.tg-o{background:#fdf0e3;color:#9e4f00;border-color:#fbd2a3}
+.tg-t{background:var(--t10);color:var(--t60);border-color:#a8ebf0}.tg-n{background:var(--surface2);color:var(--text2);border-color:var(--border)}
+.tg-y{background:var(--y10);color:var(--y60);border-color:#f9da86}
+html[data-theme=dark] .tg-p{background:#201371;color:#d7d1ff;border-color:#332494}html[data-theme=dark] .tg-b{background:#062756;color:#c3dcfd;border-color:#0e3c7c}
+html[data-theme=dark] .tg-g{background:#07361f;color:#9cf4c9;border-color:#04522d}html[data-theme=dark] .tg-o{background:#402103;color:#ffd0a1;border-color:#5b2e01}
+html[data-theme=dark] .tg-t{background:#003438;color:#a8ebf0;border-color:#054d52}html[data-theme=dark] .tg-y{background:#322501;color:#f9da86;border-color:#654b01}
+
+.tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:20px 0 28px}
+.tile{border:1px solid var(--border);border-radius:var(--r-md);padding:18px 20px;background:var(--surface);transition:.15s}
+.tile:hover{border-color:var(--p60);box-shadow:var(--shadow)}
+.tile h4{margin:10px 0 6px;font:600 17px var(--font-h)}.tile p{margin:0;color:var(--text2);font-size:15px}
+.tile .mono{font:13px var(--mono);color:var(--text2);margin-top:10px;line-height:1.6}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px;margin:22px 0}
+.stat{border:1px solid var(--border);border-radius:var(--r-md);padding:16px 18px;background:var(--surface)}
+.stat b{display:block;font:600 30px var(--font-h);color:var(--link)}.stat span{font-size:14px;color:var(--text2)}
+
+pre{background:var(--code-bg);border:1px solid var(--border);border-radius:var(--r-md);padding:16px 18px;overflow:auto;font:13.5px/1.6 var(--mono);margin:16px 0;position:relative;color:var(--text)}
+pre .k{color:var(--k);font-weight:600}pre .s{color:var(--s)}pre .n{color:var(--n)}pre .c{color:var(--c)}pre .r{color:var(--r)}
+.cp{position:absolute;top:8px;right:8px;border:1px solid var(--border);background:var(--surface);color:var(--text2);border-radius:var(--r-sm);font-size:12px;padding:3px 9px;cursor:pointer;opacity:0;transition:.15s}
+pre:hover .cp{opacity:1}
+dl.def{display:grid;grid-template-columns:150px 1fr;gap:12px 24px;margin:16px 0}
+dl.def dt{font-weight:600}dl.def dd{margin:0;color:var(--text2)}
+.g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:24px}
+details{border:1px solid var(--border);border-radius:var(--r-md);padding:4px 18px;margin:10px 0;background:var(--surface)}
+summary{cursor:pointer;font-weight:600;padding:12px 0}details[open] summary{border-bottom:1px solid var(--border);margin-bottom:12px}
+
+/* ---- buttons, controls ---- */
+.btn{border:1px solid transparent;border-radius:var(--r-md);padding:9px 16px;font:600 14px var(--font);cursor:pointer;background:var(--btn);color:#fff}
+.btn:hover{background:#5338ff}.btn.sec{background:var(--surface);color:var(--link);border-color:var(--p60)}.btn.sec:hover{background:var(--sel)}
+.btn.ok{background:var(--g60)}.btn.ok:hover{background:#056637}.btn.wr{background:#b28300}.btn.wr:hover{background:#8f6900}.btn.er{background:var(--r60)}.btn.er:hover{background:#9f2c32}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+input[type=range]{accent-color:var(--p60);width:220px}
+
+/* ---- figure, diagram ---- */
+figure{margin:20px 0;border:1px solid var(--border);border-radius:var(--r-md);background:var(--surface);overflow:hidden}
+figure .fh{display:flex;justify-content:space-between;align-items:center;padding:10px 16px;border-bottom:1px solid var(--border);background:var(--surface2);font-size:14px;color:var(--text2)}
+figure .fb{padding:12px 8px;overflow-x:auto}
+figure:fullscreen{background:var(--surface);display:flex;flex-direction:column;border:0;border-radius:0}
+figure:fullscreen .fb{flex:1;display:flex;align-items:center}
+figure:fullscreen svg{min-width:0;width:100%}
+#svg{width:100%;min-width:860px;height:auto;display:block}
+#svg .t1{font:600 12.5px var(--font);fill:var(--text)}#svg .t2{font:11.5px var(--font);fill:var(--text2)}
+#svg .lt{font:700 12px var(--font);letter-spacing:.1em}#svg .lc{font:12px var(--font);fill:var(--text2)}
+#svg .bd{font:700 10.5px var(--font);fill:var(--badge-fg);text-anchor:middle}
+#svg .bg{fill:var(--badge-bg)}
+#svg .nd{cursor:pointer;outline:none}
+#svg .nd .box{fill:var(--f);stroke:var(--c);stroke-width:1.8;transition:.15s}
+#svg .nd .acc{fill:var(--c)}
+#svg .nd:hover .box,#svg .nd:focus-visible .box{stroke-width:3;filter:drop-shadow(0 3px 6px rgba(19,19,22,.25))}
+#svg .nd.sel .box{stroke:var(--p60);stroke-width:3.5}
+#svg .nd.dash .box{stroke-dasharray:5 4}
+.n-gen{--c:#6047ff;--f:#f2f0ff}.n-db{--c:#656374;--f:#fff}.n-con{--c:#176ee8;--f:#ebf3ff}.n-br{--c:#9e4f00;--f:#fdf0e3}
+.n-fl{--c:#02838d;--f:#dffafc}.n-si{--c:#656374;--f:#eceef4}.n-go{--c:#b28300;--f:#f9f0d7}.n-no{--c:#a09fad;--f:transparent}
+html[data-theme=dark] .n-gen{--c:#9e8fff;--f:#201371}html[data-theme=dark] .n-db{--c:#a09fad;--f:#35343d}
+html[data-theme=dark] .n-con{--c:#71a8f4;--f:#062756}html[data-theme=dark] .n-br{--c:#ffa852;--f:#402103}
+html[data-theme=dark] .n-fl{--c:#30cbd5;--f:#003438}html[data-theme=dark] .n-si{--c:#bebdc7;--f:#35343d}
+html[data-theme=dark] .n-go{--c:#f4bf2f;--f:#322501}html[data-theme=dark] .n-no{--c:#838093}
+#svg path.ar{fill:none;stroke-width:2.3}#svg .dot{opacity:.95}
+.ar-pu{stroke:#6047ff;fill:#6047ff}.ar-gr{stroke:#656374;fill:#656374}.ar-bl{stroke:#176ee8;fill:#176ee8}.ar-or{stroke:#9e4f00;fill:#9e4f00}
+.ar-te{stroke:#02838d;fill:#02838d}.ar-go{stroke:#b28300;fill:#b28300}.ar-gn{stroke:#107f49;fill:#107f49}.ar-mu{stroke:#a09fad;fill:#a09fad}
+html[data-theme=dark] .ar-pu{stroke:#9e8fff;fill:#9e8fff}html[data-theme=dark] .ar-gr{stroke:#a09fad;fill:#a09fad}html[data-theme=dark] .ar-bl{stroke:#71a8f4;fill:#71a8f4}
+html[data-theme=dark] .ar-or{stroke:#ffa852;fill:#ffa852}html[data-theme=dark] .ar-te{stroke:#30cbd5;fill:#30cbd5}html[data-theme=dark] .ar-go{stroke:#f4bf2f;fill:#f4bf2f}
+html[data-theme=dark] .ar-gn{stroke:#42bd82;fill:#42bd82}
+#svg path.ar{fill:none}#svg circle.dot{stroke:none}
+#detail{border:1px solid var(--border);border-left:4px solid var(--p60);border-radius:var(--r-md);padding:16px 20px;margin:14px 0 6px;background:var(--surface);min-height:96px}
+#detail h4{margin:0 0 6px;font:600 17px var(--font-h)}#detail p{margin:0;color:var(--text2)}
+.legend{display:flex;flex-wrap:wrap;gap:8px 18px;font-size:13.5px;color:var(--text2);padding:10px 16px;border-top:1px solid var(--border)}
+.legend i{display:inline-block;width:12px;height:12px;border-radius:3px;border:2px solid;margin-right:6px;vertical-align:-1px}
+
+/* ---- demos ---- */
+.pipe{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0}
+.stg{border:1px solid var(--border);border-radius:var(--r-md);overflow:hidden;background:var(--surface)}
+.stg .hd{padding:10px 14px;font:600 13px var(--font);border-bottom:1px solid var(--border);background:var(--surface2)}
+.stg .hd small{display:block;font-weight:400;color:var(--text3);font-size:12px}
+.stg .bd{padding:12px 14px;font-size:13.5px;min-height:260px}
+.stg pre{margin:0;font-size:12px;padding:12px;border:0;background:transparent}
+.flash{animation:fl .9s ease}@keyframes fl{0%{background:color-mix(in srgb,var(--y10) 70%,transparent)}100%{background:transparent}}
+.rowt{display:grid;grid-template-columns:30px 1fr 70px;gap:8px;padding:6px 0;border-bottom:1px solid var(--border);font-size:13.5px}
+.rowt.h{font-weight:600;color:var(--text3);font-size:12.5px}
+.pill{display:inline-block;padding:1px 9px;border-radius:999px;font-size:11.5px;font-weight:600;color:#fff;text-align:center}
+.p-small{background:var(--g60)}.p-medium{background:#b28300}.p-large{background:var(--r60)}
+.bars .b{display:grid;grid-template-columns:36px 1fr 150px;gap:12px;align-items:center;margin:10px 0;font-size:14px}
+.bars .tr{height:14px;border-radius:7px;background:var(--surface2);border:1px solid var(--border);overflow:hidden}
+.bars .bar{height:100%;background:var(--p60);transition:width .45s}
+.log{max-height:240px;overflow:auto;font:12.5px/1.5 var(--mono)}.log div{padding:4px 0;border-bottom:1px solid var(--border)}.log b{color:var(--link)}
+.pager{display:flex;justify-content:space-between;gap:16px;margin:56px 0 0;padding-top:24px;border-top:1px solid var(--border)}
+.pager a{display:block;border:1px solid var(--border);border-radius:var(--r-md);padding:14px 18px;min-width:220px;color:var(--text);cursor:pointer}
+.pager a:hover{border-color:var(--p60);text-decoration:none}.pager small{display:block;color:var(--text3);font-size:12.5px;margin-bottom:2px}.pager b{font-weight:600}
+.pager a.r{text-align:right;margin-left:auto}
+.foot{border-top:1px solid var(--border);margin-top:40px;padding:24px 0 0;color:var(--text3);font-size:13px;display:flex;justify-content:space-between;gap:20px;flex-wrap:wrap}
+.related a{display:inline-block;margin:0 16px 8px 0}
+
+@media(max-width:1180px){.shell{grid-template-columns:260px minmax(0,1fr)}.toc{display:none}}
+@media(max-width:860px){
+  .shell,.shell.wide{grid-template-columns:1fr}.side{position:fixed;left:0;top:0;bottom:0;width:300px;z-index:70;height:100vh;transform:translateX(-102%);transition:.2s;box-shadow:var(--shadow)}
+  .side.open{transform:none}.burger{display:block}.search{display:none}.hdr-r a{display:none}
+  main{padding:20px 18px}h1{font-size:30px}.pipe{grid-template-columns:1fr}.logo img{height:44px}.logo .doc,.logo .sep{display:none}
+}
+@media print{
+  .hdr,.side,.toc,.pager,.hdr-r,.btn,.cp{display:none!important}.shell{display:block}main{padding:0}.page{display:block!important;page-break-after:always}
+  figure,pre,.tbl{break-inside:avoid}body{font-size:12pt}
+}
+</style>
+</head>
+<body>
+
+<header class="hdr">
+  <div class="hdr-top">
+    <button class="burger" id="burger" aria-label="Menu"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18M3 12h18M3 18h18"/></svg></button>
+    <a class="logo" href="#/overview" title="Confluent, an IBM Company">
+      <img class="l-light" src="{{LOGO_LIGHT}}" alt="Confluent, an IBM Company">
+      <img class="l-dark" src="{{LOGO_DARK}}" alt="Confluent, an IBM Company">
+      <span class="sep"></span><span class="doc">Solution Guide</span>
+    </a>
+    <div class="search">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="q" type="search" placeholder="Search this guide" autocomplete="off" aria-label="Search this guide"><kbd>/</kbd>
+      <div id="sres"></div>
+    </div>
+    <div class="hdr-r">
+      <a href="https://docs.confluent.io/platform/current/overview.html" target="_blank" rel="noopener">Confluent docs</a>
+      <button id="bPrint" title="Print or save as PDF">Print</button>
+      <button id="bTheme" title="Switch light or dark" aria-label="Switch light or dark theme"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></button>
+      <a class="cta" href="#/flow">Follow one change</a>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <a data-g="Overview" href="#/overview">Overview</a>
+    <a data-g="Data flow" href="#/connect">Data flow</a>
+    <a data-g="Platform" href="#/platform">Platform</a>
+  </nav>
+</header>
+
+<div class="shell" id="shell">
+  <aside class="side" id="side">
+    <h6 id="sideTitle">Solution Guide</h6>
+    <div class="ver"><span>Confluent Platform 8.4 (current)</span><span>▾</span></div>
+    <nav id="sideNav"></nav>
+  </aside>
+
+  <main id="main"><div class="inner">
+    <div class="crumbs" id="crumbs"></div>
+
+<!-- =============================== OVERVIEW =============================== -->
+<section class="page" id="overview" data-title="Overview" data-group="Overview" data-wide="1">
+  <h1>Confluent Platform on OpenShift: how this system works</h1>
+  <p class="lede">A small, production-shaped Confluent Platform on Red Hat OpenShift. Databases and applications produce data, <b>Kafka Connect</b> moves it into Apache Kafka®, and <b>Apache Flink® SQL</b> cleans, joins and counts it while it flows. This guide follows one piece of data from its source to its result, and every box below can be clicked.</p>
+
+  <div class="stats">
+    <div class="stat"><b>3 + 3</b><span>KRaft controllers and Kafka brokers</span></div>
+    <div class="stat"><b>3</b><span>Kafka Connect connectors</span></div>
+    <div class="stat"><b>2</b><span>domains: retail and insurance</span></div>
+    <div class="stat"><b>RF 3</b><span>every topic has three copies</span></div>
+  </div>
+
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div>
+    <div class="bd"><p class="ti">Sample data</p><p>The names “retail” and “insurance” are demo domains with generated data. The platform, the connectors and the SQL shown here are the real ones running in the environment.</p></div></div>
+
+  <h2 id="flowmap">How data flows <a class="a" href="#flowmap">#</a></h2>
+  <p>Read each row from left to right. The numbers on the arrows are the order of the steps, and the moving dots show the direction of the data.</p>
+  <figure id="fig">
+    <div class="fh"><span>Figure 1. Data flow from generators to Flink result topics</span>
+      <span class="row"><button class="btn sec" id="bAnim">Pause arrows</button><button class="btn sec" id="bFull">Full screen</button></span></div>
+    <div class="fb">{{DIAGRAM}}</div>
+    <div class="legend"><span><i style="border-color:#6047ff;background:#f2f0ff"></i>data generator</span><span><i style="border-color:#656374;background:#fff"></i>PostgreSQL</span><span><i style="border-color:#176ee8;background:#ebf3ff"></i>Kafka Connect</span><span><i style="border-color:#9e4f00;background:#fdf0e3"></i>bronze topics</span><span><i style="border-color:#02838d;background:#dffafc"></i>Flink SQL</span><span><i style="border-color:#656374;background:#eceef4"></i>silver</span><span><i style="border-color:#b28300;background:#f9f0d7"></i>gold</span><span>dashed = optional or test feed</span></div>
+  </figure>
+  <div id="detail"><h4>Click any box in the diagram</h4><p>Each box explains what it is, what it writes and what depends on it. Try <b>Insurance app</b>, then <b>Debezium CDC</b>, then <b>Flink SQL</b>.</p></div>
+
+  <div class="adm tip"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div>
+    <div class="bd"><p class="ti">The short version</p><p><b>Two generators fill PostgreSQL</b> (insurance and retail). <b>Change Data Capture</b> copies every change into <b>bronze</b> topics. <b>Flink SQL</b> turns bronze into <b>silver</b> (clean) and <b>gold</b> (numbers). <b>Datagen</b> is the odd one out: it writes straight into a topic, to test the path.</p></div></div>
+
+  <h2 id="layers">Bronze, silver and gold <a class="a" href="#layers">#</a></h2>
+  <p>Every topic is named <code>domain.layer.entity</code>. The layer tells you how far to trust it.</p>
+  <div class="tiles">
+    <div class="tile"><span class="tag tg-o">bronze</span><h4>Raw</h4><p>Exactly what arrived, including the change envelope with <code>before</code> and <code>after</code>. Nothing is thrown away.</p><div class="mono">retail.bronze.orders</div></div>
+    <div class="tile"><span class="tag tg-n">silver</span><h4>Clean</h4><p>One flat, readable row per event. Rules are applied, personal data is removed, wrong rows are filtered.</p><div class="mono">retail.silver.orders_flat</div></div>
+    <div class="tile"><span class="tag tg-y">gold</span><h4>Numbers</h4><p>Aggregates for people and dashboards, such as orders and revenue per country.</p><div class="mono">retail.gold.sales_by_country</div></div>
+  </div>
+
+  <h2 id="show">A ten-minute walk-through <a class="a" href="#show">#</a></h2>
+  <ol>
+    <li>Open <b>this page</b> and click through the diagram: sources, connectors, topics, Flink.</li>
+    <li>Open <a href="#/flow">Follow one change</a> and press <b>INSERT</b>, then <b>UPDATE</b>, then <b>DELETE</b>. Show that a delete never reaches silver.</li>
+    <li>Open <a href="#/flink">Flink SQL</a> and move the slider: the value <code>order_size</code> does not exist in the database, Flink creates it.</li>
+    <li>Open <a href="#/gold">Live aggregation</a> and add orders: one message per country, compacted to the latest total.</li>
+    <li>In the cluster: <code>scripts/cfctl status</code> and <code>scripts/cfctl health</code> show that everything really runs.</li>
+  </ol>
+</section>
+
+<!-- =============================== CONNECT =============================== -->
+<section class="page" id="connect" data-title="Kafka Connect and CDC" data-group="Data flow">
+  <h1>Kafka Connect and Change Data Capture</h1>
+  <p class="lede">Kafka Connect is a ready-made moving van between Kafka and the outside world. You write a small configuration, not code. It says where to take data from and which topic to put it in. Connect keeps it running, remembers how far it got, and retries when something fails.</p>
+
+  <h2 id="terms">Terms <a class="a" href="#terms">#</a></h2>
+  <dl class="def">
+    <dt>Worker</dt><dd>A Connect pod. This system runs two (<code>connect-0</code>, <code>connect-1</code>) so one can fail.</dd>
+    <dt>Connector</dt><dd>The job description: source, target and settings. One per source, defined as YAML in <code>manifests/</code>.</dd>
+    <dt>Task</dt><dd>The part that does the work. A connector can run several tasks.</dd>
+    <dt>Plugin</dt><dd>The code for one kind of source, for example Debezium or Datagen. It is downloaded from Confluent Hub when a worker starts, which is why a start takes 10 to 15 minutes.</dd>
+    <dt>Source / sink</dt><dd>A source reads into Kafka. A sink writes out of Kafka. All three connectors here are sources.</dd>
+  </dl>
+
+  <h2 id="three">The three connectors <a class="a" href="#three">#</a></h2>
+  <div class="tiles">
+    <div class="tile"><span class="tag tg-b">CDC</span><h4>retail-postgres</h4><p>Reads the retail database: tables <code>customers</code> and <code>orders</code>, written by the retail generator.</p><div class="mono">→ retail.bronze.customers<br>→ retail.bronze.orders</div></div>
+    <div class="tile"><span class="tag tg-b">CDC</span><h4>insurance-postgres</h4><p>Reads the insurance database: <code>customers</code> and <code>policies</code>, written by the insurance data generator.</p><div class="mono">→ insurance.bronze.customers<br>→ insurance.bronze.policies</div></div>
+    <div class="tile"><span class="tag tg-p">direct, no database</span><h4>retail-datagen</h4><p>The Datagen plugin invents sample users and writes them straight into a topic. A forward test of the topic path.</p><div class="mono">→ retail.bronze.users_datagen</div></div>
+  </div>
+
+  <h2 id="who">Who writes where <a class="a" href="#who">#</a></h2>
+  <p>Most data is written to <b>PostgreSQL first</b> and copied into Kafka by Debezium. Only two feeds skip the database.</p>
+  <div class="tbl"><table>
+    <tr><th>Feed</th><th>Written by</th><th>Writes to</th><th>Reaches Kafka via</th></tr>
+    <tr><td>insurance customers, policies</td><td>insurance data generator (cron job, every minute)</td><td>PostgreSQL</td><td><span class="tag tg-b">Debezium CDC</span></td></tr>
+    <tr><td>retail customers, orders</td><td>a separate retail generator (pod <code>postgres-generator</code>, one order every 2 s)</td><td>PostgreSQL</td><td><span class="tag tg-b">Debezium CDC</span></td></tr>
+    <tr><td>retail users (sample)</td><td>Datagen connector</td><td>Kafka</td><td><span class="tag tg-p">Connect, no database</span></td></tr>
+    <tr><td>insurance <code>*_direct</code> (optional)</td><td>insurance app, Kafka sink</td><td>Kafka</td><td><span class="tag tg-g">the app itself, no Connect</span></td></tr>
+  </table></div>
+  <div class="adm note"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div>
+    <div class="bd"><p class="ti">The insurance generator is mainly a PostgreSQL filler</p><p>In this system its job is to write realistic rows into PostgreSQL so that Debezium and Flink have something to process. The direct Kafka sink exists but is switched off. Datagen is the feed that goes directly into a topic.</p></div></div>
+
+  <h2 id="cdcvs">CDC compared with writing to Kafka directly <a class="a" href="#cdcvs">#</a></h2>
+  <div class="g2">
+    <div>
+      <span class="tag tg-b">Change Data Capture</span>
+      <h3>Read the database’s own diary</h3>
+      <p>PostgreSQL writes every change to a log (the WAL) so it can recover after a crash. Debezium reads <b>that log</b> through a replication slot and turns each change into an event. The application does not know and does not change.</p>
+      <ul><li>Sees inserts, updates <b>and deletes</b></li><li>Keeps order and loses nothing after a restart</li><li>Starts with a <b>snapshot</b> (<code>op = r</code>) of existing rows</li><li>Cost: the database keeps log files until Debezium has read them</li></ul>
+    </div>
+    <div>
+      <span class="tag tg-g">Application source</span>
+      <h3>The app publishes the event itself</h3>
+      <p>Datagen always works this way. The insurance generator can too (optional <code>customers_direct</code> and <code>policies_direct</code>, in Avro). There is no database behind these topics.</p>
+      <ul><li>Simple and fast, no log reading</li><li>The app must send every event, including deletes</li><li>If the topic is lost, the data is lost</li></ul>
+    </div>
+  </div>
+  <div class="adm warn"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div>
+    <div class="bd"><p class="ti">Rebuild rule</p><p>Everything fed from PostgreSQL can be rebuilt by a new snapshot. The <code>*_direct</code> topics cannot, which is why <code>docs/DATA-MODEL.md</code> marks them as not rebuildable.</p></div></div>
+
+  <h2 id="cfg">What a connector looks like <a class="a" href="#cfg">#</a></h2>
+  <p>The retail connector, shortened (<code>manifests/postgres-cdc.yaml</code>).</p>
+<pre><span class="k">kind</span>: Connector
+<span class="k">spec</span>:
+  <span class="k">class</span>: <span class="s">io.debezium.connector.postgresql.PostgresConnector</span>   <span class="c"># which plugin</span>
+  <span class="k">taskMax</span>: <span class="n">1</span>
+  <span class="k">configs</span>:
+    <span class="k">database.hostname</span>: <span class="s">postgres</span>                     <span class="c"># where to read</span>
+    <span class="k">database.dbname</span>: <span class="s">retail</span>
+    <span class="k">table.include.list</span>: <span class="s">retail.customers,retail.orders</span>
+    <span class="k">slot.name</span>: <span class="s">debezium_retail</span>                    <span class="c"># bookmark in the database log</span>
+    <span class="k">heartbeat.interval.ms</span>: <span class="n">10000</span>                    <span class="c"># keeps the bookmark moving</span>
+    <span class="k">transforms.route.regex</span>: <span class="s">pg\.retail\.(.*)</span>      <span class="c"># rename topics ...</span>
+    <span class="k">transforms.route.replacement</span>: <span class="s">retail.bronze.$1</span>  <span class="c"># ... to the bronze naming</span></pre>
+  <div class="related"><b>Related content</b><br>
+    <a href="https://docs.confluent.io/platform/current/connect/index.html" target="_blank" rel="noopener">Kafka Connect</a>
+    <a href="https://docs.confluent.io/kafka-connectors/debezium-postgres-source/current/overview.html" target="_blank" rel="noopener">Debezium PostgreSQL source</a>
+    <a href="https://docs.confluent.io/kafka-connectors/datagen/current/overview.html" target="_blank" rel="noopener">Datagen source</a></div>
+</section>
+
+<!-- =============================== FLOW =============================== -->
+<section class="page" id="flow" data-title="Follow one change" data-group="Data flow">
+  <h1>Follow one change, end to end</h1>
+  <p class="lede">Press a button. It changes a row in PostgreSQL. Watch what Debezium emits into the bronze topic, and what Flink SQL writes into the silver topic.</p>
+  <div class="row">
+    <button class="btn ok" id="bIns">INSERT an order</button>
+    <button class="btn wr" id="bUpd">UPDATE the last order</button>
+    <button class="btn er" id="bDel">DELETE the last order</button>
+    <label class="row" style="gap:8px;margin-left:10px">amount <input type="range" id="amt" min="20" max="2000" step="10" value="450"> <b id="amtv">450</b></label>
+    <button class="btn sec" id="bRst">Reset</button>
+  </div>
+  <div class="pipe">
+    <div class="stg"><div class="hd">1 · PostgreSQL<small>table retail.orders</small></div><div class="bd" id="pgTbl"></div></div>
+    <div class="stg"><div class="hd">2 · Debezium<small>topic retail.bronze.orders</small></div><div class="bd"><pre id="evt">Press a button.</pre></div></div>
+    <div class="stg"><div class="hd">3 · Flink SQL<small>topic retail.silver.orders_flat</small></div><div class="bd" id="silver"><span style="color:var(--text3)">Nothing yet.</span></div></div>
+  </div>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">What happened</p><p id="explain">This is a small simulation of the real pipeline. On the cluster a change travels from PostgreSQL to the silver topic in about a second.</p></div></div>
+
+  <h2 id="envelope">How to read the Debezium event <a class="a" href="#envelope">#</a></h2>
+  <dl class="def">
+    <dt><code>op</code></dt><dd><code>c</code> created · <code>u</code> updated · <code>d</code> deleted · <code>r</code> read (the first snapshot)</dd>
+    <dt><code>before</code></dt><dd>The row as it was. Empty for inserts. It is filled because the tables use <code>REPLICA IDENTITY FULL</code>.</dd>
+    <dt><code>after</code></dt><dd>The row as it is now. Empty for deletes.</dd>
+    <dt><code>source</code></dt><dd>Where it came from: database, table and the log position (LSN).</dd>
+    <dt><code>ts_ms</code></dt><dd>When it happened, in milliseconds since 1970.</dd>
+  </dl>
+</section>
+
+<!-- =============================== FLINK =============================== -->
+<section class="page" id="flink" data-title="Flink SQL transforms" data-group="Data flow">
+  <h1>How Flink SQL changes values</h1>
+  <p class="lede">It is normal SQL with one big difference: the query <b>never finishes</b>. It sits on a topic and processes every new event as it arrives. The statements are sent to Confluent Manager for Apache Flink (CMF), which runs each one as a small Flink cluster on OpenShift.</p>
+
+  <h2 id="silver">Job 1: silver, flatten and label <a class="a" href="#silver">#</a></h2>
+<pre><span class="k">INSERT INTO</span> `retail.silver.orders_flat`
+<span class="k">SELECT</span>
+  `after`.`id`, `after`.`customer_id`, `after`.`product`, `after`.`quantity`, `after`.`amount`, `after`.`status`,
+  <span class="k">CASE WHEN</span> `after`.`amount` &gt;= <span class="n">1000</span> <span class="k">THEN</span> <span class="s">'LARGE'</span>
+       <span class="k">WHEN</span> `after`.`amount` &gt;= <span class="n">300</span>  <span class="k">THEN</span> <span class="s">'MEDIUM'</span> <span class="k">ELSE</span> <span class="s">'SMALL'</span> <span class="k">END</span>,   <span class="c">-- new value: order_size</span>
+  <span class="k">CASE</span> `op` <span class="k">WHEN</span> <span class="s">'c'</span> <span class="k">THEN</span> <span class="s">'INSERT'</span> <span class="k">WHEN</span> <span class="s">'u'</span> <span class="k">THEN</span> <span class="s">'UPDATE'</span> <span class="k">ELSE</span> <span class="s">'SNAPSHOT'</span> <span class="k">END</span>,  <span class="c">-- readable change_type</span>
+  `ts_ms`
+<span class="k">FROM</span> `retail.bronze.orders`
+<span class="k">WHERE</span> `op` <span class="k">IN</span> (<span class="s">'c'</span>, <span class="s">'u'</span>, <span class="s">'r'</span>)                     <span class="c">-- deletes are filtered out here</span></pre>
+  <div class="tiles">
+    <div class="tile"><h4>Flatten</h4><p><code>after.amount</code> becomes a plain column <code>amount</code>. The envelope is gone.</p></div>
+    <div class="tile"><h4>Add a value</h4><p><code>order_size</code> does not exist in the database. Flink computes it.</p></div>
+    <div class="tile"><h4>Filter</h4><p>Only <code>c</code>, <code>u</code> and <code>r</code> pass. A delete event never reaches silver.</p></div>
+  </div>
+
+  <h2 id="case">Try the CASE expression <a class="a" href="#case">#</a></h2>
+  <p>Drag the amount. This is the exact logic of <code>flink-sql/statements/02-orders-flat.sql</code>.</p>
+  <div class="row"><input type="range" id="a2" min="0" max="2000" step="10" value="450"> <b id="a2v">450</b><span id="a2p" class="pill p-medium">MEDIUM</span></div>
+  <pre id="a2c"></pre>
+
+  <h2 id="table">A Flink table is also a Kafka topic <a class="a" href="#table">#</a></h2>
+  <div class="g2">
+<pre><span class="k">CREATE TABLE</span> `retail.silver.orders_flat` (
+  `id` INT, `amount` DOUBLE, `order_size` STRING, ...
+)
+<span class="k">DISTRIBUTED INTO</span> <span class="n">3</span> <span class="k">BUCKETS</span>
+<span class="k">WITH</span> (<span class="s">'kafka.replication-factor'</span> = <span class="s">'3'</span>)</pre>
+    <div><p>This statement <b>creates the topic</b> (3 partitions, 3 copies) and its Avro schema in Schema Registry. Writing into it later is a normal <code>INSERT</code>.</p>
+      <div class="adm warn" style="margin:0"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M1 21h22L12 2 1 21zm12-3h-2v-2h2v2zm0-4h-2v-4h2v4z"/></svg></div><div class="bd"><p class="ti">Never create these topics by hand</p><p>Without a schema made by Flink, the job reads raw bytes and fails.</p></div></div></div>
+  </div>
+
+  <h2 id="insurance">The insurance statements <a class="a" href="#insurance">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Statement</th><th>Reads</th><th>Writes</th><th>What it does</th></tr>
+    <tr><td><code>insurance-customers-*</code></td><td>bronze customers</td><td><code>insurance.silver.customers</code></td><td>Merges the sources and applies governance rules. No name or e-mail survives, only <code>has_email</code>, <code>email_domain</code> and <code>age</code>.</td></tr>
+    <tr><td><code>insurance-violations-*</code></td><td>bronze customers</td><td><code>insurance.silver.violations</code></td><td>One row per violated rule: an append-only audit trail.</td></tr>
+    <tr><td><code>insurance-policies</code></td><td>bronze policies, silver customers</td><td><code>insurance.silver.policies_enriched</code></td><td>Left join: the policy plus customer age and compliance, with an <code>orphan</code> flag.</td></tr>
+    <tr><td><code>insurance-aggregate</code></td><td>silver customers</td><td><code>insurance.gold.quality_by_source</code></td><td>Group by: data quality counters per source system.</td></tr>
+  </table></div>
+  <div class="related"><b>Related content</b><br>
+    <a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Confluent Platform for Apache Flink</a>
+    <a href="https://docs.confluent.io/platform/current/schema-registry/index.html" target="_blank" rel="noopener">Schema Registry</a></div>
+</section>
+
+<!-- =============================== GOLD =============================== -->
+<section class="page" id="gold" data-title="Live aggregation" data-group="Data flow">
+  <h1>Counting live: the gold job</h1>
+  <p class="lede">A new order arrives. Flink looks up the customer’s country, then <b>updates a running total</b>. Add orders and watch the changelog topic.</p>
+<pre><span class="k">INSERT INTO</span> `retail.gold.sales_by_country`
+<span class="k">SELECT</span> c.`country`, <span class="k">COUNT</span>(*) <span class="k">AS</span> `orders`, <span class="k">SUM</span>(o.`amount`) <span class="k">AS</span> `revenue`
+<span class="k">FROM</span> (orders, only <span class="s">op = 'c'</span>) o
+<span class="k">JOIN</span> (customers, <span class="s">op IN ('r','c')</span>) c  <span class="k">ON</span> o.customer_id = c.id
+<span class="k">GROUP BY</span> c.`country`</pre>
+  <div class="row"><button class="btn" id="gNew">New order</button><button class="btn sec" id="gBurst">10 orders</button><button class="btn sec" id="gRst">Reset</button></div>
+  <div class="g2" style="margin-top:18px">
+    <div class="bars" id="gBars"></div>
+    <figure style="margin:0"><div class="fh">Topic <code>retail.gold.sales_by_country</code> (upsert, key = country)</div><div class="fb"><div class="log" id="gLog"></div></div></figure>
+  </div>
+  <div class="adm imp"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a10 10 0 100 20 10 10 0 000-20zm1 15h-2v-6h2v6zm0-8h-2V7h2v2z"/></svg></div><div class="bd"><p class="ti">Upsert and compaction</p><p>Every order produces <b>a new message with the same key</b>. The topic is compacted, so Kafka eventually keeps only the latest message per country. A reader sees the current totals, not a long history. That is what <code>changelog.mode = upsert</code> and the primary key mean.</p></div></div>
+
+  <h2 id="state">Why this needs state <a class="a" href="#state">#</a></h2>
+  <p>To add one more order to Germany, Flink must <b>remember</b> the current count and sum, and hold the customers table for the join. This memory is Flink state, saved by checkpoints every 60 seconds. If the job restarts from nothing, it re-reads bronze (4 days are kept) and rebuilds the totals.</p>
+</section>
+
+<!-- =============================== PLATFORM =============================== -->
+<section class="page" id="platform" data-title="Platform and repository" data-group="Platform">
+  <h1>The platform and the repository</h1>
+  <p class="lede">Everything runs in the namespace <code>confluent</code> on OpenShift 4.20. It has production node counts with small pods, so it fits a trial. Everything is code in git: it can be deleted and rebuilt with one command.</p>
+
+  <h2 id="parts">What runs <a class="a" href="#parts">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Component</th><th>Count</th><th>Role</th></tr>
+    <tr><td><b>KRaft controllers</b></td><td>3</td><td>Kafka’s metadata brain: who leads which partition. Replaces ZooKeeper.</td></tr>
+    <tr><td><b>Kafka brokers</b></td><td>3</td><td>Store the topics. Every topic has 3 copies and 2 must confirm a write.</td></tr>
+    <tr><td><b>Schema Registry</b></td><td>2</td><td>Remembers the Avro schema of each topic.</td></tr>
+    <tr><td><b>Kafka Connect</b></td><td>2</td><td>Runs the three connectors.</td></tr>
+    <tr><td><b>Control Center</b></td><td>1</td><td>The Confluent web UI for topics, connectors and cluster health.</td></tr>
+    <tr><td><b>CMF and Flink operator</b></td><td>1 + 1</td><td>Start and manage the Flink SQL statements.</td></tr>
+    <tr><td><b>PostgreSQL</b></td><td>1</td><td>The demo source database (retail and insurance).</td></tr>
+    <tr><td><b>Kafbat UI</b></td><td>1</td><td>A second, lightweight browser for topics, messages and schemas.</td></tr>
+  </table></div>
+
+  <h2 id="security">Security <a class="a" href="#security">#</a></h2>
+  <div class="tiles">
+    <div class="tile"><span class="tag tg-g">TLS</span><h4>Encrypted inside</h4><p>All components talk TLS, with certificates generated by the operator from one CA.</p></div>
+    <div class="tile"><span class="tag tg-g">SASL + ACLs</span><h4>One user per component</h4><p>SASL/PLAIN login and simple ACLs. RBAC is not configured.</p></div>
+    <div class="tile"><span class="tag tg-g">NetworkPolicy</span><h4>Closed namespace</h4><p>Only the namespace, the OpenShift router and monitoring may connect in.</p></div>
+    <div class="tile"><span class="tag tg-g">Monitoring</span><h4>OpenShift Prometheus</h4><p>Alert rules run in OpenShift’s own monitoring. Control Center keeps a small Prometheus for its own screens.</p></div>
+  </div>
+
+  <h2 id="repo">The repository <a class="a" href="#repo">#</a></h2>
+  <div class="tbl"><table>
+    <tr><th>Path</th><th>Contents</th></tr>
+    <tr><td><code>manifests/</code></td><td>Desired state as YAML: platform, Connect, connectors, Postgres, network policy and alerts.</td></tr>
+    <tr><td><code>flink-sql/</code></td><td>The retail SQL statements, catalog and compute pool settings.</td></tr>
+    <tr><td><code>datagen/insurance/</code></td><td>The insurance data generator and its own Flink SQL.</td></tr>
+    <tr><td><code>scripts/cfctl</code></td><td>The one command for everything.</td></tr>
+    <tr><td><code>docs/</code></td><td>RUNBOOK, DATA-MODEL, NAMING, HARDENING, UPGRADE, PASSWORDS.</td></tr>
+    <tr><td><code>versions.env</code></td><td>Every Helm chart version in one place.</td></tr>
+  </table></div>
+
+  <h2 id="cmd">Commands <a class="a" href="#cmd">#</a></h2>
+<pre>scripts/cfctl status              <span class="c"># what runs</span>
+scripts/cfctl health              <span class="c"># does it really work end to end?</span>
+scripts/cfctl recreate all --yes  <span class="c"># throw everything away and build again (about 30 to 40 minutes)</span>
+scripts/cfctl delete all --yes    <span class="c"># remove everything, namespace too</span></pre>
+  <div class="adm tip"><div class="ic"><svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor"><path d="M9 21h6v-1H9v1zm3-19a7 7 0 00-4 12.7V17h8v-2.3A7 7 0 0012 2z"/></svg></div><div class="bd"><p class="ti">Rebuildable by design</p><p>If the 30-day trial ends or something breaks badly, <code>recreate all</code> rebuilds the same system from git. See <code>docs/RUNBOOK.md</code>.</p></div></div>
+
+  <h2 id="faq">Frequently asked questions <a class="a" href="#faq">#</a></h2>
+  <details><summary>Why Debezium and not “SELECT * every minute”?</summary><p>Polling misses deletes and anything that changes twice between two polls, and it loads the database. Reading the log sees every change, in order, with almost no load.</p></details>
+  <details><summary>What happens when Connect or Flink restarts?</summary><p>Connect stores how far it read inside Kafka itself, and PostgreSQL keeps the replication slot, so it carries on. Flink restores from its last checkpoint.</p></details>
+  <details><summary>Why are there two Prometheus instances?</summary><p>OpenShift’s Prometheus is used for alerts. Control Center brings its own small one only for its own screens.</p></details>
+  <details><summary>Can I change the SQL?</summary><p>Yes. Edit a file in <code>flink-sql/statements/</code> and run <code>scripts/cfctl recreate flinksql</code>. A running Flink query cannot be changed in place, so a changed statement needs a new name or a restart.</p></details>
+  <div class="related"><b>Related content</b><br>
+    <a href="https://docs.confluent.io/operator/current/overview.html" target="_blank" rel="noopener">Confluent for Kubernetes</a>
+    <a href="https://docs.confluent.io/platform/current/kafka-metadata/kraft.html" target="_blank" rel="noopener">KRaft</a>
+    <a href="https://docs.confluent.io/platform/current/control-center/index.html" target="_blank" rel="noopener">Control Center</a>
+    <a href="https://docs.confluent.io/platform/current/installation/system-requirements.html" target="_blank" rel="noopener">System requirements</a></div>
+</section>
+
+    <div class="pager" id="pager"></div>
+    <div class="foot"><span>Solution guide for the demo environment in this repository. It is not official Confluent documentation; follow the Related content links for that.</span><span>Confluent Platform 8.4 · CFK 3.4 · OpenShift 4.20</span></div>
+  </div></main>
+
+  <aside class="toc" id="toc"></aside>
+</div>
+
+<script>
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+
+/* ---------- theme ---------- */
+const root=document.documentElement;
+function setTheme(t){root.dataset.theme=t;try{localStorage.setItem('cf-theme',t)}catch(e){}}
+let saved=null;try{saved=localStorage.getItem('cf-theme')}catch(e){}
+setTheme(saved||(matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light'));
+$('#bTheme').onclick=()=>setTheme(root.dataset.theme==='dark'?'light':'dark');
+$('#bPrint').onclick=()=>print();
+
+/* ---------- pages ---------- */
+const pages=$$('.page').map(p=>({id:p.id,title:p.dataset.title,group:p.dataset.group,wide:!!p.dataset.wide,el:p}));
+const order=pages.map(p=>p.id);
+let cur=null,spy=null;
+function go(id){
+  if(!order.includes(id)) id='overview';
+  cur=pages.find(p=>p.id===id);
+  pages.forEach(p=>p.el.classList.toggle('on',p===cur));
+  $('#shell').classList.toggle('wide',cur.wide);
+  $$('#tabs a').forEach(a=>a.classList.toggle('on',a.dataset.g===cur.group));
+  $('#sideTitle').textContent=cur.group==='Overview'?'Solution Guide':cur.group;
+  $('#sideNav').innerHTML=pages.filter(p=>p.group===cur.group).map(p=>'<a href="#/'+p.id+'" class="'+(p===cur?'on':'')+'">'+p.title+'</a>').join('')
+    +(cur.group==='Overview'?'<div class="grp">Next</div>'+pages.filter(p=>p.group!=='Overview').map(p=>'<a href="#/'+p.id+'">'+p.title+'</a>').join(''):'');
+  $('#crumbs').innerHTML='<a href="#/overview">Home</a>'+(cur.id==='overview'?'':'<i>›</i><a href="#/'+pages.find(p=>p.group===cur.group).id+'">'+cur.group+'</a><i>›</i><span>'+cur.title+'</span>');
+  const i=order.indexOf(id),pv=pages[i-1],nx=pages[i+1];
+  $('#pager').innerHTML=(pv?'<a href="#/'+pv.id+'"><small>← Previous</small><b>'+pv.title+'</b></a>':'<span></span>')+(nx?'<a class="r" href="#/'+nx.id+'"><small>Next →</small><b>'+nx.title+'</b></a>':'');
+  document.title=cur.title+' · Confluent on OpenShift';
+  buildToc(); window.scrollTo({top:0}); $('#side').classList.remove('open');
+}
+function buildToc(){
+  const hs=$$('#'+cur.id+' h2, #'+cur.id+' h3');
+  $('#toc').innerHTML='<div class="fb"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 9V5a3 3 0 00-3-3l-4 9v11h11a2 2 0 002-1.7l1.4-9a2 2 0 00-2-2.3H14z"/></svg> Give feedback about this guide</div><h6>On this page:</h6>'
+    +hs.map(h=>'<a href="#'+h.id+'" data-h="'+h.id+'" class="'+(h.tagName==='H3'?'sub':'')+'">'+h.firstChild.textContent.trim()+'</a>').join('');
+  if(spy) spy.disconnect();
+  spy=new IntersectionObserver(es=>{es.forEach(e=>{if(e.isIntersecting){$$('#toc a').forEach(a=>a.classList.toggle('on',a.dataset.h===e.target.id));}})},{rootMargin:'-140px 0px -70% 0px'});
+  hs.forEach(h=>spy.observe(h));
+}
+function route(){const m=location.hash.match(/^#\/([a-z]+)/); go(m?m[1]:'overview');}
+addEventListener('hashchange',route);
+$$('#toc').forEach(t=>t.addEventListener('click',e=>{const a=e.target.closest('a[data-h]');if(a){e.preventDefault();document.getElementById(a.dataset.h).scrollIntoView({behavior:'smooth'});}}));
+document.addEventListener('click',e=>{const a=e.target.closest('h2 .a,h3 .a');if(a){e.preventDefault();a.parentElement.scrollIntoView({behavior:'smooth'});}});
+$('#burger').onclick=()=>$('#side').classList.toggle('open');
+addEventListener('keydown',e=>{
+  if(e.target.matches('input,textarea')){ if(e.key==='Escape'){e.target.blur();$('#sres').style.display='none';} return; }
+  if(e.key==='/'){e.preventDefault();$('#q').focus();}
+  if(e.key==='ArrowRight'||e.key==='ArrowLeft'){const i=order.indexOf(cur.id)+(e.key==='ArrowRight'?1:-1);if(order[i])location.hash='#/'+order[i];}
+});
+
+/* ---------- search ---------- */
+const idx=pages.flatMap(p=>[...p.el.querySelectorAll('h1,h2,h3')].map(h=>({page:p,id:h.id,t:h.firstChild.textContent.trim(),
+  text:(()=>{let s='',n=h.nextElementSibling;while(n&&!/^H[123]$/.test(n.tagName)&&s.length<400){s+=' '+n.textContent;n=n.nextElementSibling;}return s.replace(/\s+/g,' ').trim();})()})));
+$('#q').addEventListener('input',e=>{
+  const q=e.target.value.trim().toLowerCase(), box=$('#sres'); if(q.length<2){box.style.display='none';return;}
+  const hits=idx.map(x=>({x,s:(x.t.toLowerCase().includes(q)?3:0)+(x.text.toLowerCase().includes(q)?1:0)})).filter(h=>h.s).sort((a,b)=>b.s-a.s).slice(0,7);
+  box.innerHTML=hits.length?hits.map(h=>'<a href="#/'+h.x.page.id+'" data-s="'+(h.x.id||'')+'"><b>'+h.x.t+'</b><span>'+h.x.page.title+'</span></a>').join(''):'<a><span>No result</span></a>';
+  box.style.display='block';
+});
+$('#sres').addEventListener('click',e=>{const a=e.target.closest('a[data-s]');if(!a)return;$('#sres').style.display='none';$('#q').value='';
+  setTimeout(()=>{const t=document.getElementById(a.dataset.s);if(t)t.scrollIntoView({behavior:'smooth'});},60);});
+document.addEventListener('click',e=>{if(!e.target.closest('.search'))$('#sres').style.display='none';});
+
+/* ---------- code copy ---------- */
+$$('pre').forEach(p=>{if(p.id)return;const b=document.createElement('button');b.className='cp';b.textContent='Copy';b.onclick=()=>{navigator.clipboard&&navigator.clipboard.writeText(p.innerText.replace(/^Copy\n?/,'')).then(()=>{b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1200)})};p.appendChild(b);});
+
+/* ---------- diagram ---------- */
+const D={
+ igen:['Insurance data generator','The generator of this repo is <b>mainly a PostgreSQL filler</b>: a cron job (<code>insurance-datagen-stream</code>) that inserts fake customers and policies into the <code>insurance</code> database every minute. In this mode it does not talk to Kafka.'],
+ pgi:['PostgreSQL · insurance','Tables <code>customers</code> and <code>policies</code>. The system of record. Every insert, update and delete goes into the database log, and that log is what Debezium reads.'],
+ c2:['Debezium · insurance-postgres','A Connect connector. It reads the PostgreSQL log through slot <code>debezium_insurance</code> and turns every change into an event. First a snapshot, then live changes. The application does not know it exists.'],
+ bri:['insurance.bronze.*','<code>insurance.bronze.customers</code> and <code>.policies</code>: raw change events with <code>before</code>, <code>after</code>, <code>op</code>. Kept 4 days, 3 copies.'],
+ fi:['Flink SQL · insurance','Several statements: <b>merge</b> customers from every source, apply the governance rules (violations), <b>left join</b> policies with customers, and <b>aggregate</b> data quality per source system.'],
+ outi:['Result topics','<code>insurance.silver.customers</code> (no name or e-mail, only <code>has_email</code>, <code>email_domain</code>, <code>age</code>), <code>silver.violations</code>, <code>silver.policies_enriched</code> and <code>gold.quality_by_source</code>.'],
+ rgen:['Retail generator','<b>A different generator</b>, not the insurance one. A pod (<code>postgres-generator</code>) with a shell loop that inserts an order every 2 seconds and moves orders along (NEW, PAID, SHIPPED). It writes only to PostgreSQL.'],
+ pgr:['PostgreSQL · retail','Tables <code>customers</code> and <code>orders</code> in database <code>retail</code>. Read by Debezium through slot <code>debezium_retail</code>.'],
+ c1:['Debezium · retail-postgres','Same kind of connector as for insurance, writing <code>retail.bronze.customers</code> and <code>retail.bronze.orders</code>.'],
+ brr:['retail.bronze.*','Raw change events. Open <a href="#/flow">Follow one change</a> to see one.'],
+ f1:['Flink silver (retail)','Flattens <code>after</code>, adds <code>order_size</code> and <code>change_type</code>, drops deletes. Writes <code>retail.silver.orders_flat</code>.'],
+ sir:['retail.silver.orders_flat','One clean row per insert or update. A Flink table is also a Kafka topic.'],
+ f2:['Flink gold (retail)','Takes orders from bronze, <b>joins</b> them with customers to find the country, keeps a running <code>COUNT</code> and <code>SUM</code> per country.'],
+ gor:['retail.gold.sales_by_country','Compacted upsert topic, one row per country, key = <code>country</code>. This is what a dashboard reads.'],
+ c3:['Datagen connector','The <b>Datagen plugin is the generator</b>: it invents sample users and writes them <b>straight into a topic</b>. No database, no Debezium.'],
+ top:['retail.bronze.users_datagen','Avro sample users, for <b>forward testing</b> of the topic path (Connect, Avro, Schema Registry). Nothing reads it downstream.'],
+ nof:['No Flink job','On purpose: this topic is a test feed. Nothing depends on it, so it is safe to drop.'],
+ iapp:['Insurance app, Kafka sink (optional)','The same insurance app can also publish rows <b>itself</b> into Kafka. It is switched off in the current manifest (<code>STREAM_SINKS: postgres</code>).'],
+ dtop:['*_direct topics','<code>insurance.bronze.customers_direct</code> and <code>policies_direct</code>: Avro straight from the app, no database. <b>Cannot be rebuilt</b> if lost.'],
+ fk:['Flink on the direct topics','The statements ending in <code>-kafka</code> read the direct topics and write the <b>same silver tables</b> as the PostgreSQL path, so both sources end up merged.']
+};
+const sel=n=>{$$('#svg .nd').forEach(x=>x.classList.remove('sel'));n.classList.add('sel');const d=D[n.dataset.k];if(d)$('#detail').innerHTML='<h4>'+d[0]+'</h4><p>'+d[1]+'</p>';};
+$$('#svg .nd').forEach(n=>{n.onclick=()=>sel(n);n.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();sel(n);}};});
+let paused=false;const svg=$('#svg');
+function anim(p){paused=p;p?svg.pauseAnimations():svg.unpauseAnimations();$('#bAnim').textContent=p?'Play arrows':'Pause arrows';}
+$('#bAnim').onclick=()=>anim(!paused);
+if(matchMedia('(prefers-reduced-motion: reduce)').matches)setTimeout(()=>anim(true),0);
+$('#bFull').onclick=()=>{const f=$('#fig');document.fullscreenElement?document.exitFullscreen():(f.requestFullscreen&&f.requestFullscreen());};
+
+/* ---------- follow one change ---------- */
+function jq(v,ind){ind=ind||0;const p='  '.repeat(ind),q='  '.repeat(ind+1);
+  if(v===null)return '<span class="c">null</span>';
+  if(typeof v==='number')return '<span class="n">'+v+'</span>';
+  if(typeof v==='string')return '<span class="s">"'+v+'"</span>';
+  if(Array.isArray(v))return v.length?'[\n'+v.map(x=>q+jq(x,ind+1)).join(',\n')+'\n'+p+']':'[]';
+  const ks=Object.keys(v);return ks.length?'{\n'+ks.map(k=>q+'<span class="k">"'+k+'"</span>: '+jq(v[k],ind+1)).join(',\n')+'\n'+p+'}':'{}';}
+const seed=()=>[{id:1,customer_id:7,product:'Headphones',quantity:1,amount:120,status:'new'},{id:2,customer_id:3,product:'Monitor',quantity:2,amount:640,status:'paid'}];
+let rows=seed(),nextId=3,silverRows=[],ts=1796828000000;
+const size=a=>a>=1000?'LARGE':a>=300?'MEDIUM':'SMALL';
+const pill=s=>'<span class="pill p-'+s.toLowerCase()+'">'+s+'</span>';
+function flash(el){el.classList.remove('flash');void el.offsetWidth;el.classList.add('flash');}
+function drawPg(){$('#pgTbl').innerHTML='<div class="rowt h"><span>id</span><span>product</span><span>amount</span></div>'+(rows.map(r=>'<div class="rowt"><span>'+r.id+'</span><span>'+r.product+'</span><span>'+r.amount+'</span></div>').join('')||'<span style="color:var(--text3)">(empty)</span>');}
+function drawSilver(){$('#silver').innerHTML=silverRows.length?'<div class="rowt h"><span>id</span><span>row</span><span>order_size</span></div>'+silverRows.slice(-6).map(r=>'<div class="rowt"><span>'+r.id+'</span><span>'+r.product+' · '+r.amount+'<br><small style="color:var(--text3)">'+r.change_type+'</small></span><span>'+pill(r.order_size)+'</span></div>').join(''):'<span style="color:var(--text3)">Nothing yet.</span>';}
+function emit(op,before,after,msg){
+  ts+=1000;
+  $('#evt').innerHTML=jq({op:op,before:before,after:after,source:{db:'retail',schema:'retail',table:'orders',lsn:ts%100000+4000000},ts_ms:ts});
+  if(op==='d'){$('#explain').innerHTML='<b>DELETE</b>: Debezium emits <code>op = d</code> and <code>after = null</code>. The silver statement has <code>WHERE op IN (\'c\',\'u\',\'r\')</code>, so <b>nothing is written</b> to silver. The deleted order stays in silver from before: silver is an event log, not a mirror.';}
+  else{const a=after,ct=op==='c'?'INSERT':op==='u'?'UPDATE':'SNAPSHOT';silverRows.push({id:a.id,product:a.product,amount:a.amount,order_size:size(a.amount),change_type:ct});
+    $('#explain').innerHTML=msg+' Flink took <code>after.amount = '+a.amount+'</code> and computed <code>order_size = '+size(a.amount)+'</code>, which does not exist in the database.';}
+  flash($('#pgTbl'));flash($('#silver'));drawPg();drawSilver();
+}
+$('#amt').oninput=e=>$('#amtv').textContent=e.target.value;
+$('#bIns').onclick=()=>{const p=['Keyboard','Laptop','Phone','Desk','Camera'][Math.floor(Math.random()*5)];
+  const r={id:nextId++,customer_id:Math.ceil(Math.random()*9),product:p,quantity:1,amount:+$('#amt').value,status:'new'};rows.push(r);
+  emit('c',null,r,'<b>INSERT</b>: <code>op = c</code>, <code>before</code> is empty, <code>after</code> is the new row.');};
+$('#bUpd').onclick=()=>{if(!rows.length)return;const r=rows[rows.length-1],b={...r};r.amount=+$('#amt').value;r.status='paid';
+  emit('u',b,{...r},'<b>UPDATE</b>: <code>op = u</code>. You see both versions: <code>before</code> and <code>after</code> (amount '+b.amount+' → '+r.amount+').');};
+$('#bDel').onclick=()=>{if(!rows.length)return;const b=rows.pop();emit('d',b,null);};
+$('#bRst').onclick=()=>{rows=seed();nextId=3;silverRows=[];$('#evt').textContent='Press a button.';$('#explain').textContent='Reset.';drawPg();drawSilver();};
+drawPg();
+
+/* ---------- CASE ---------- */
+function a2(){const v=+$('#a2').value;$('#a2v').textContent=v;const s=size(v);$('#a2p').textContent=s;$('#a2p').className='pill p-'+s.toLowerCase();
+  $('#a2c').innerHTML='<span class="k">CASE WHEN</span> '+v+' &gt;= 1000 <span class="k">THEN</span> <span class="s">\'LARGE\'</span>   <span class="c">'+(v>=1000?'← true, result':'false')+'</span>\n     <span class="k">WHEN</span> '+v+' &gt;= 300  <span class="k">THEN</span> <span class="s">\'MEDIUM\'</span>  <span class="c">'+(v<1000&&v>=300?'← true, result':'false')+'</span>\n     <span class="k">ELSE</span> <span class="s">\'SMALL\'</span>                 <span class="c">'+(v<300?'← result':'')+'</span>';}
+$('#a2').oninput=a2;a2();
+
+/* ---------- gold ---------- */
+const C=['DE','FR','US','JP','BR'];let G={},glog=[];
+function gReset(){G={};C.forEach(c=>G[c]={o:0,r:0});glog=[];gDraw();}
+function gOne(){const c=C[Math.floor(Math.random()*C.length)],a=Math.round(30+Math.random()*900);
+  G[c].o++;G[c].r+=a;glog.unshift('<div>key <b>'+c+'</b> → orders=<b>'+G[c].o+'</b>, revenue=<b>'+G[c].r+'</b> <span style="color:var(--text3)">(+'+a+')</span></div>');glog=glog.slice(0,40);}
+function gDraw(){const max=Math.max(1,...C.map(c=>G[c].r));
+  $('#gBars').innerHTML=C.map(c=>'<div class="b"><b>'+c+'</b><div class="tr"><div class="bar" style="width:'+(G[c].r/max*100)+'%"></div></div><span>'+G[c].o+' orders · '+G[c].r+'</span></div>').join('');
+  $('#gLog').innerHTML=glog.join('')||'<div>no messages yet</div>';}
+$('#gNew').onclick=()=>{gOne();gDraw();};
+$('#gBurst').onclick=()=>{for(let i=0;i<10;i++)gOne();gDraw();};
+$('#gRst').onclick=gReset;gReset();
+
+route();
+</script>
+</body>
+</html>
