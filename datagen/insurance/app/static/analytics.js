@@ -263,6 +263,16 @@
       <div class="an-stack" style="margin-top:0" title="${esc(x.source_system)}"><span style="flex-grow:${x.compliant};--rc:#86cdaa" title="compliant ${fmt(x.compliant)}"></span><span style="flex-grow:${x.defective};--rc:#eea58d" title="not compliant ${fmt(x.defective)}"></span></div></div>`).join('') +
       '</div><div class="chx-ptitle"><span class="chx-key"><i class="chx-sw" style="--rc:#86cdaa"></i>Compliant</span><span class="chx-key"><i class="chx-sw" style="--rc:#eea58d"></i>Not compliant</span></div>';
   }
+  /* every value of the gold topic, per source: updates in real time with the stream */
+  const GOLDV = [['customers', 'Customers', '#92bbec'], ['compliant', 'Compliant', '#86cdaa'], ['missing_email', 'E-mail missing', '#eea58d'], ['malformed_email', 'E-mail malformed', '#e8c466'],
+    ['missing_marital', 'Marital status missing', '#b6a6f2'], ['out_of_range_age', 'Age out of range', '#7fb0e6'], ['flag_mismatch', 'Flag mismatch', '#c0392b']];
+  function vGold(d) {
+    const s = d.by_source, box = $('vGold'); box.className = 'vc';
+    if (!s.length) { box.innerHTML = '<div class="an-msg">The gold topic holds no rows yet.</div>'; return; }
+    box.innerHTML = s.map(x => { const max = Math.max(x.customers, 1);
+      return `<div class="an-row"><div class="an-top"><b>${esc(x.source_system)}</b><span class="num">avg age ${x.avg_age == null ? '\u2013' : x.avg_age} \u00b7 ${x.customers ? (100 * x.compliant / x.customers).toFixed(1) : '0'} % compliant</span></div>` +
+        GOLDV.map(([k, label, c]) => `<div class="an-gv"><span>${esc(label)}</span><div class="an-track"><div class="an-bar" style="width:${(100 * (x[k] || 0) / max).toFixed(1)}%;background:${c}"></div></div><b class="num">${fmt(x[k] || 0)}</b></div>`).join('') + '</div>'; }).join('');
+  }
   function vClaims(d) {
     $('vClaims').className = 'vc';
     barChart('vClaims', d.claims_hist.map(b => ({label: b.lo >= 5 ? '5+' : String(b.lo), bars: [{v: b.n, color: '#e8c466', name: 'Policies'}]})), fmt);
@@ -318,11 +328,11 @@
     }
   }
   function renderValues(d) {
-    if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vAge', 'vIncome', 'vSource', 'vClaims', 'vTrend'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
+    if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vAge', 'vIncome', 'vSource', 'vGold', 'vClaims', 'vTrend'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
     vNote(d.notes && d.notes.length ? esc(d.notes.join(' ')) : '');
     vdata = d; $('vStatus').className = 'vc';
     $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} customers read${d.partial ? ' (catching up, the numbers are not complete yet)' : ''}. The arrow shows the change since the last refresh.`;
-    vKpis(d); vType(d); vStatus(d); vAge(d); vIncome(d); vSource(d); vClaims(d); vTrend(d);
+    vKpis(d); vType(d); vStatus(d); vAge(d); vIncome(d); vSource(d); vGold(d); vClaims(d); vTrend(d);
   }
   async function vRefresh() {
     try { const d = await j('/api/analytics/values?minutes=' + minutes); renderValues(d); if (d.available) await vLoadTable(); }

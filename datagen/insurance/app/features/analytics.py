@@ -352,6 +352,9 @@ def cached(name: str, fn: Callable[[], Any], ttl: float = CACHE_SECONDS) -> Any:
     return value
 
 
+GOLD_FIELDS = ("missing_email","malformed_email","missing_marital","out_of_range_age","flag_mismatch")
+
+
 def gold_section() -> dict:
     topic = topic_name("gold_quality")
     try:
@@ -365,7 +368,11 @@ def gold_section() -> dict:
         if not isinstance(v, dict) or not v.get("source_system"):
             continue
         n, ok = int(v.get("customers") or 0), int(v.get("compliant") or 0)
-        sources.append({"source_system": str(v["source_system"]), "customers": n, "compliant": ok, "defective": max(n - ok, 0)})
+        row = {"source_system": str(v["source_system"]), "customers": n, "compliant": ok, "defective": max(n - ok, 0),
+               "avg_age": None if _num(v.get("avg_age")) is None else round(_num(v.get("avg_age")), 1)}
+        for f in GOLD_FIELDS:
+            row[f] = int(_num(v.get(f)) or 0)
+        sources.append(row)
     sources.sort(key=lambda s: s["source_system"])
     return {"available": True, "topic": topic, "sources": sources, "complete": complete,
             "reason": "" if sources else f"{topic} holds no rows yet."}
@@ -526,7 +533,8 @@ def compute_values(policies: list[dict], customers: list[dict], gold: list[dict]
     for g in gold:
         n, ok = int(_num(g.get("customers")) or 0), int(_num(g.get("compliant")) or 0)
         sources.append({"source_system": str(g.get("source_system")), "customers": n, "compliant": ok, "defective": max(n - ok, 0),
-                        "avg_age": None if _num(g.get("avg_age")) is None else round(_num(g.get("avg_age")), 1)})
+                        "avg_age": None if _num(g.get("avg_age")) is None else round(_num(g.get("avg_age")), 1),
+                        **{f: int(_num(g.get(f)) or 0) for f in GOLD_FIELDS}})
     sources.sort(key=lambda s: s["source_system"])
     return {"kpis": kpis, "by_type": by_type, "status": [{"status": k, "n": n} for k, n in sorted(status.items(), key=lambda kv: -kv[1])],
             "age_hist": histogram(ages, AGE_BUCKET, 0, 100), "income_hist": {"width": w, "buckets": histogram(incomes, w)},

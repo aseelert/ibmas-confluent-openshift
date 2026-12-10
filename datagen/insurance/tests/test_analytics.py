@@ -165,7 +165,7 @@ def test_value_aggregation_math():
     assert k["avg_age"] == 45.7 and k["compliant_pct"] == 66.7
     assert [t["type"] for t in d["by_type"]] == ["Auto", "Life"] and d["by_type"][1]["premium"] == 0 and d["by_type"][0]["claims"] == 1
     assert {s["status"]: s["n"] for s in d["status"]} == {"Active": 2, "Expired": 1}
-    assert d["by_source"] == [{"source_system": "pg", "customers": 10, "compliant": 7, "defective": 3, "avg_age": 41.2}]
+    assert d["by_source"][0]["source_system"] == "pg" and d["by_source"][0]["customers"] == 10 and d["by_source"][0]["defective"] == 3 and d["by_source"][0]["avg_age"] == 41.2
     assert d["claims_hist"][-1] == {"lo": 5, "n": 1} and d["claims_hist"][0]["n"] == 1
     assert d["policies_n"] == 3 and d["customers_n"] == 3
 

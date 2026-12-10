@@ -128,7 +128,7 @@
       ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20, null, 'silver_violations')}
  ${fail.pg ? '' : mark('pg', 27)}${mark('k1', 26)}${fail.k2 ? '' : mark('k2', 26)}${mark('ok', 56)}${mark('gold', 56)}${mark('bad', 56)}
       <text class="fc" id="fcPg" x="342" y="${P.pg[1] + 5}"></text><text class="fc" id="fcK1" x="752" y="${P.k1[1] + 5}"></text><text class="fc" id="fcK2" x="752" y="${P.k2[1] + 5}"></text>
-      <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text><text class="fc big gold" id="fcGold" x="1380" y="48"></text>
+      <text class="fc big good" id="fcOk" x="1163" y="48"></text><text class="fc big wrong" id="fcBad" x="1163" y="278"></text><text class="fc big gold" id="fcGold" x="1366" y="48"></text>
       <g class="fl-in ${on.flink ? '' : 'ghost'}" pointer-events="none">
         <text class="fm fm-h" x="${P.fl[0]}" y="${P.fl[1] - 30}">1 join</text><text class="fm fm-s" x="${P.fl[0]}" y="${P.fl[1] - 16}">customer + policy</text>
         <path class="fm-line" d="M${P.fl[0] - 36} ${P.fl[1] - 6}H${P.fl[0] + 36}"/>
@@ -204,11 +204,16 @@
   function toGold() {
     totals.gold++; counters();                         // the number is exact; the picture is calm: one glow that stays on while rows arrive
     pulseGold();
+    // like Curated: a small gold bubble rests in the box, the newest replaces the oldest of the 15 places
+    const n = (totals.gold - 1) % 15, list = slots.gold || (slots.gold = []), [cx, cy] = P.gold;
+    const rb = bubble('gold', '', 'A gold update', '', null); landed(rb); rb.classList.add('small', 'rest');
+    if (list[n]) list[n].remove();
+    list[n] = rb; at(rb, [cx - 54 + (n % 5) * 27, cy - 14 + Math.floor(n / 5) * 27]);
     const now = Date.now();
     if (now - goldAt < 700 || goldDots >= 2) return;   // at most a dot every 0.7 s, two at a time, never one per row
     goldAt = now; goldDots++;
     const el = bubble('gold', '', 'The aggregate job updates the gold row of this source system', '', null); at(el, P.ok);
-    later(() => travel(el, [P.gold], () => { el.classList.add('gone'); goldDots--; later(() => el.remove(), 500); }), 30);
+    later(() => travel(el, [P.gold], () => { landed(el); el.classList.add('gone'); goldDots--; later(() => el.remove(), 500); }), 30);
   }
   function sendOdd(test, lane, delay) {
     later(() => {
