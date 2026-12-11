@@ -9,5 +9,5 @@
   </div>
   <div class="rp-rules" id="rpRules"></div>
   <div class="rp-result" id="rpResult" hidden></div>
-  <p class="hint rp-watch" id="rpWatch">After a repair, watch the change topic: every repaired customer gets a new change event. In Flink a new curated event follows with <code>is_compliant = true</code>, and no further violation events are written for that customer. Violation events that already exist stay in their topic.</p>
+  <p class="hint rp-watch" id="rpWatch">After a repair, watch the change topic: every repaired customer gets a new change event. If the repaired customer now passes all four rules, Flink writes it to <code>insurance.silver.customers</code>, and no further violation events are written for that customer. Violation events that already exist stay in their topic.</p>
 </div>

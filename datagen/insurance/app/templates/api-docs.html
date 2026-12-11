@@ -105,7 +105,7 @@
       <section class="card" id="a-tools"><div class="card-pad">
         <h2>Pipeline tools</h2>
         <p class="muted">A service that is switched off or not reachable is an answer with status 200 and <code>available: false</code> or <code>ok: false</code> plus a reason, not an error.</p>
-        <div class="ep"><span class="verb get">GET</span><code>/api/flow/counts</code><span>Measured numbers for the bubble view: customers in PostgreSQL and events in the direct, change, curated and violations topics. Each entry has <code>measured</code> and, when it is false, a <code>reason</code>.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/flow/counts</code><span>Measured numbers for the bubble view: customers in PostgreSQL and events in the direct, change, silver and violations topics. Each entry has <code>measured</code> and, when it is false, a <code>reason</code>.</span></div>
         <div class="ep"><span class="verb get">GET</span><code>/api/defects</code><span>Defective customers in PostgreSQL per rule, counted on the real columns.</span></div>
         <div class="ep"><span class="verb post">POST</span><code>/api/repair</code><span>Body <code>{"rules": ["missingmail"], "limit": 10}</code>, both optional (limit 1 to 5000). Repairs the newest defective rows in one transaction; returns counts per rule and a sample with before and after.</span></div>
         <div class="ep"><span class="verb get">GET</span><code>/api/history/series?minutes=60</code><span>Zero-filled time buckets for the charts on History: new customers by defect, share of defective customers, rounds and their duration. At most 1440 minutes.</span></div>
@@ -116,7 +116,7 @@
         <div class="ep"><span class="verb get">GET</span><code>/api/cron</code><span>The scheduled stream on OpenShift: <code>available</code> with a reason, the CronJob state, the live <code>STREAM_*</code> values and the last five runs.</span></div>
         <div class="ep"><span class="verb post">POST</span><code>/api/cron/suspend</code><span>Body <code>{"suspended": true}</code>. Pauses or resumes the CronJob. 409 with the reason where the cluster does not allow it.</span></div>
         <div class="ep"><span class="verb put">PUT</span><code>/api/cron/settings</code><span>Body with <code>STREAM_*</code> keys of the allowlist. Used by the next CronJob run. Unknown keys and values out of range are refused with 422.</span></div>
-        <div class="ep"><span class="verb get">GET</span><code>/api/analytics/overview?minutes=15</code><span>Streaming Analytics: event rates per topic and the figures of the curated and aggregate topics. See also <code>/api/analytics/values</code>, <code>/api/analytics/topic/{key}</code> and the event stream <code>/api/analytics/stream</code>.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/api/analytics/overview?minutes=15</code><span>Streaming Analytics: event rates per topic and the figures of the silver, failed and gold topics. See also <code>/api/analytics/values</code>, <code>/api/analytics/topic/{key}</code> and the event stream <code>/api/analytics/stream</code>.</span></div>
       </div></section>
 
       <section class="card" id="a-health"><div class="card-pad">

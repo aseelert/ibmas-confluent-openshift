@@ -20,11 +20,11 @@ Both domains share the instance (and its WAL, `wal_level` and `max_replication_s
 |---|---|---|---|
 | `retail.cdc.customers`, `retail.cdc.orders` | bronze | retail | OK prefix, layer word is `cdc` |
 | `retail.demo.users` | bronze | retail | Datagen sample, layer unclear |
-| `retail.curated.orders-flat` | silver | retail | OK |
+| `retail.curated.orders-flat` | silver | retail | renamed to `retail.silver.orders_flat` |
 | `retail.agg.sales-by-country` | gold | retail | OK |
 | `insurance.cdc.customers`, `insurance.cdc.policies` | bronze | insurance | OK |
 | `ibmas_customers`, `ibmas_policies` | bronze | insurance | **no domain prefix**, underscore style |
-| `insurance.curated.customers`, `insurance.curated.policies-enriched` | silver | insurance | OK |
+| `insurance.curated.customers`, `insurance.curated.policies-enriched` | silver | insurance | renamed to `insurance.silver.customers` (correct rows only) and `insurance.silver.policies_enriched` |
 | `insurance.governance.violations` | silver | insurance | layer word is `governance` |
 | `insurance.agg.quality-by-source` | gold | insurance | OK |
 | `datagen.healthcheck` | ops | insurance | **no domain prefix** |

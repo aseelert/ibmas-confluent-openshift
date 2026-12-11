@@ -462,7 +462,7 @@ GROUP BY source_system, CAST(FLOOR(changed_at / 60000) AS BIGINT) * 60000`},
     measure(markRound_) { if (markRound_) markRound(); refresh(); },
   };
   stage.addEventListener('click', e => { const f = e.target.closest('[data-fail]'); if (f) openFail(f.dataset.fail); });
-  stage.addEventListener('keydown', e => { const f = e.target.closest && e.target.closest('[data-fail]'); if (f && (e.key === 'Enter' || e.key === ' ')) openFail(f.dataset.fail); });
+  stage.addEventListener('keydown', e => { const f = e.target.closest && e.target.closest('[data-fail]'); if (f && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openFail(f.dataset.fail); } });
   stage.addEventListener('click', e => { const b = e.target.closest('[data-flow]'); if (b) Flow.open(+b.dataset.flow); });
   document.addEventListener('click', e => { if (e.target.closest('#flowBlocked')) openShape(lastShape); if (e.target.closest('#flowReplay')) Flow.replay(); });
   document.addEventListener('bublex:route', e => { if (e.detail.view === 'stream') measure(); });

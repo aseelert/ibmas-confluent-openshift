@@ -96,7 +96,7 @@ Not measured (the node status did not list them): confluent-operator, confluent-
 | Connect, plugins downloaded | prep, Kafka resource | 0:26 | 9:36 | 550 s |
 | Debezium retail, Debezium insurance | Connect, postgres | 0:27 | 9:52 | 565 s |
 | Flink SQL retail (silver, gold) | CDC, Flink, routes, platform | 0:27 | 16:27 | 960 s |
-| Flink SQL insurance (4 jobs) | insurance connector, Flink, routes | 0:27 | 31:17 | 1850 s |
+| Flink SQL insurance (6 statements today) | insurance connector, Flink, routes | 0:27 | 31:17 | 1850 s |
 
 Compared with the one-after-another build (34 min 16 s for create without the insurance app, which then needed about 16 more minutes) this is roughly half. The long pole is now the insurance Flink SQL: its four statements start one after another, each waits for a Flink pod to be scheduled.
 

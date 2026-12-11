@@ -26,7 +26,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 | `openshift/datagen.yaml` | ConfigMap, PVC (RWX), Deployment (2 replicas), PDB, Service, Route, init Job, CronJob |
 | `openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
 | `openshift/flink-topics.yaml` | Direct Kafka input and canary topics; Flink SQL creates the typed outputs |
-| `flink-sql/` | Curated tables, merge, governance violations, enrichment, quality aggregate |
+| `flink-sql/` | Silver and gold tables, merge (correct rows only), violations (rejected rows), policy enrichment, three gold aggregates from silver |
 | `flink-sql/compute-pool.json` | Dedicated `insurance-sql-pool` in the `insurance-demo` CMF environment |
 | `scripts/deploy.sh` | `STEP=secret|build|topics|app|connector|flink|all` |
 | `scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--kafka` to read the direct topics) |
@@ -64,7 +64,7 @@ A long-lived consumer per pod keeps the silver and gold topics as a materialised
 ## Configuration (environment, see `.env.example`)
 
 `KAFKA_*`, `KAFKA_SCHEMA_REGISTRY_URL`, `POSTGRES_*` (+ `POSTGRES_ADMIN_*` for init), `ORACLE_*`, `CONNECT_URL`, `CMF_URL`,
-`CMF_ENVIRONMENT`, `OPENSHIFT_CONSOLE_URL` (optional, makes the pod name in the top bar a link to the console), topic names (`CDC_*`, `CURATED_*`, `GOVERNANCE_TOPIC`, `AGGREGATE_TOPIC`), `STREAM_*`.
+`CMF_ENVIRONMENT`, `OPENSHIFT_CONSOLE_URL` (optional, makes the pod name in the top bar a link to the console), topic names (`CDC_*`; `CURATED_*`, `GOVERNANCE_TOPIC` and `AGGREGATE_TOPIC` keep their old names and point to silver customers/policies, silver violations and gold customer_kpis; `GOLD_SEGMENT_TOPIC`, `GOLD_MINUTE_TOPIC`), `STREAM_*`.
 Empty values count as unset.
 
 `POSTGRES_JDBC_URL` and `ORACLE_JDBC_URL` are an optional second way to give the address (`jdbc:postgresql://host:5432/db?sslmode=require`,
@@ -190,15 +190,15 @@ STEP=flink bash datagen/insurance/scripts/deploy.sh
 
 Rules: `missingmail`, `wrongmail`, `missingmarital`, `outofrangeage` (18..90). The generator flags records itself;
 Flink recomputes the rules from the CDC data (`21-violations`); only rows that pass all four rules reach silver.
-`flink-sql/20-customers-merge` keeps the latest state per customer (upsert, curated topic), `22-policies-enriched`
-joins policies with customers, and `23-quality-aggregate` counts violations per source and rule. The current-state streams process PostgreSQL deletes; the violations topic remains an append-only history.
-The PostgreSQL current-state statements use Flink 2.3 changelog conversion and Debezium's full before and after rows. Curated records use the source row's `updated_at` as `changed_at`.
+`flink-sql/20-customers-merge` keeps the latest state of every customer that passes the four rules (upsert, silver topic), `21-violations` writes the rejected ones, `22-policies-enriched`
+joins policies with customers, and `23-gold-kpis`, `24-gold-segments`, `25-gold-minute` aggregate silver only. The current-state streams process PostgreSQL deletes; the violations topic remains an append-only history.
+The PostgreSQL current-state statements use Flink 2.3 changelog conversion and Debezium's full before and after rows. Silver records use the source row's `updated_at` as `changed_at`.
 
 ## Validation
 
 `python -m app.cli validate` (also the **Validate pipeline** tab and `/api/validate`): Postgres (counts, integrity,
 replication slot lag), Kafka (brokers, topics, ISR, canary produce/consume), Schema Registry (subjects, compatibility),
-Connect (connector and task state), Flink (CMF statements), and reconciliation (Postgres vs CDC/curated/governance
+Connect (connector and task state), Flink (CMF statements), and reconciliation (Postgres vs CDC/silver/violations
 topics, end-to-end freshness). Exit code 1 if any check fails or no check passes.
 
 The round-trip message (canary) writes one small message to `KAFKA_CANARY_TOPIC` and reads it back with a new consumer group.
@@ -311,7 +311,7 @@ topics does not say which language it is; in PostgreSQL the column `locale` does
 
 ### Real numbers in the bubble view, and repairing defects
 
-A green chip in "Watch the rows travel" is a measured number: customers in PostgreSQL and events in the direct, change, curated
+A green chip in "Watch the rows travel" is a measured number: customers in PostgreSQL and events in the direct, change, silver
 and violations topics, with the change since the last round and since the page was opened. A topic holds events, not customers.
 A defective customer is kept out of the silver topic and produces one violation event per broken
 rule for every change event. Parts that are not in the setup keep the calculated picture, labelled "calculated here".
@@ -348,7 +348,7 @@ ones in the file. This part was tested against a simulated Kubernetes API only.
 ### Checks that can now fail, and German values
 
 - "Numbers across the stages" fails only when the stage in front runs and the stage behind stays silent: Debezium running with no
-  events for rows of the last 24 hours, Flink running with an empty curated or violations topic, or a change stream more than
+  events for rows of the last 24 hours, Flink running with an empty silver or violations topic, or a change stream more than
   5 minutes behind. A stopped part only warns here; what cannot be judged is skipped.
 - The delay of the change stream is worded for both directions: a topic as new as or newer than the newest row change is "up to
   date".

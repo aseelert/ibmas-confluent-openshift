@@ -63,13 +63,15 @@ window.addEventListener('hashchange', route);
 
 /* ---- dialogs: confirm, record, details ---------------------------------------------------------------------------------- */
 let dlgDone = null;
+let dlgOpener = null;                               // the element that had focus: it gets it back when the dialog closes
 function openDlg({title, sub = '', body = '', foot = '', size = ''}) {
+  if ($('dlg').hidden) dlgOpener = document.activeElement;
   $('dlgTitle').textContent = title; $('dlgSub').textContent = sub;
   $('dlgBody').innerHTML = body; $('dlgFoot').innerHTML = foot;
   $('dlgPanel').className = 'modal-panel ' + size; $('dlg').hidden = false;
   const first = $('dlgFoot').querySelector('.btn-primary') || $('dlg').querySelector('button'); if (first) first.focus();
 }
-function closeDlg(answer = false) { $('dlg').hidden = true; if (dlgDone) { const f = dlgDone; dlgDone = null; f(answer); } }
+function closeDlg(answer = false) { $('dlg').hidden = true; if (dlgOpener && dlgOpener.isConnected && dlgOpener !== document.body) { try { dlgOpener.focus(); } catch (e) { /* element gone */ } } dlgOpener = null; if (dlgDone) { const f = dlgDone; dlgDone = null; f(answer); } }
 /* A question with two answers. Replaces the browser's own confirm box. */
 function ask({title, text, ok = 'OK', danger = false}) {
   return new Promise(resolve => {

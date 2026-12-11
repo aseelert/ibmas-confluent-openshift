@@ -537,7 +537,7 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
           <span class="g-gate-no">3</span>
           <div class="g-gate-body">
             <h3>Meaning: rules in Flink SQL</h3>
-            <p>A malformed address and an age of 112 are valid Avro. This repository checks them in Flink (<code>flink-sql/20-customers-merge</code> and <code>21-violations</code>): every customer goes to <code>insurance.silver.customers</code> with the computed verdict, and every broken rule becomes one row in <code>insurance.silver.violations</code>. The generator's <code>Governance</code> text is only carried along as <code>governance_generator</code>, so a person can read both side by side.</p>
+            <p>A malformed address and an age of 112 are valid Avro. This repository checks them in Flink (<code>flink-sql/20-customers-merge</code> and <code>21-violations</code>): only customers that pass all four rules go to <code>insurance.silver.customers</code>, and every broken rule of a rejected customer becomes one row in <code>insurance.silver.violations</code> with the rule and a reason. The generator's own <code>Governance</code> text is informational: no rule reads it and it is not carried into silver.</p>
             <pre class="code" data-lang="Flink SQL"><span class="c">-- the verdict comes from the real fields; no rule reads the Governance column</span>
 <span class="k">SELECT</span> cust_id,
        CONCAT_WS(<span class="s">','</span>,
@@ -545,11 +545,13 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
               <span class="k">WHEN NOT</span> REGEXP(email, <span class="s">'^[^@ ]+@[^@ ]+\.[^@ ]+$'</span>) <span class="k">THEN</span> <span class="s">'wrongmail'</span> <span class="k">END</span>,
          <span class="k">CASE WHEN</span> marital <span class="k">IS NULL THEN</span> <span class="s">'missingmarital'</span> <span class="k">END</span>,
          <span class="k">CASE WHEN</span> TIMESTAMPDIFF(<span class="k">YEAR</span>, dob, <span class="k">CURRENT_DATE</span>) <span class="k">NOT BETWEEN</span> 18 <span class="k">AND</span> 90
-              <span class="k">THEN</span> <span class="s">'outofrangeage'</span> <span class="k">END</span>) <span class="k">AS</span> governance_computed
+              <span class="k">THEN</span> <span class="s">'outofrangeage'</span> <span class="k">END</span>) <span class="k">AS</span> gov_calc
 <span class="k">FROM</span>   customers_from_bronze;
 
-<span class="c">-- silver already contains only correct customers; the rejected ones are in the violations topic</span>
-<span class="k">SELECT</span> * <span class="k">FROM</span> `insurance.silver.customers`;   <span class="c">-- WHERE gov_calc = '' is already applied</span></pre>
+<span class="c">-- silver gets only the rows without a broken rule; the rejected ones go to the violations topic</span>
+<span class="k">INSERT INTO</span> `insurance.silver.customers`
+<span class="k">SELECT</span> source_system, cust_id, email_domain, marital_status, date_of_birth, age, annual_income, change_type, changed_at
+<span class="k">FROM</span>   checked <span class="k">WHERE</span> gov_calc = <span class="s">''</span>;</pre>
             <div class="g-example">
               <p class="g-example-cap">Example rows</p>
               <div class="g-row">
@@ -571,7 +573,7 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
                   <tr><td>1130</td><td class="bad">outofrangeage</td><td>age 112 outside 18..90</td></tr></table></figure>
               </div>
             </div>
-            <p>When a later update repairs the address, the customer's row in the silver topic flips to compliant, while the violation stays in the append-only history. The Live stream page produces exactly such repairs.</p>
+            <p>When a later update repairs the address, the customer now passes all four rules and appears in the silver topic, while the earlier violation stays in the append-only history. The Live stream page produces exactly such repairs.</p>
             <p class="g-avail"><span>Works with</span><span class="tag">Any Flink</span><span class="tag">Confluent Platform with CMF</span><span class="tag">Confluent Cloud Flink</span></p>
           </div>
         </li>
@@ -608,7 +610,7 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
         <rect class="d-box d-ok" x="318" y="36" width="208" height="60" rx="14"/><text class="d-t" x="334" y="61">silver.customers</text><text class="d-s" x="334" y="80">upsert, key cust_id</text>
         <rect class="d-box d-gold" x="676" y="36" width="192" height="60" rx="14"/><text class="d-t" x="692" y="61">gold.customer_kpis</text><text class="d-s" x="692" y="80">from silver only</text>
         <rect class="d-box d-src" x="12" y="176" width="156" height="60" rx="14"/><text class="d-t" x="28" y="201">bronze.policies</text><text class="d-s" x="28" y="220">CDC events c, u, d</text>
-        <rect class="d-box d-ok" x="318" y="176" width="208" height="60" rx="14"/><text class="d-t" x="334" y="201">silver.policies_enriched</text><text class="d-s" x="334" y="220">policy + age + is_compliant</text>
+        <rect class="d-box d-ok" x="318" y="176" width="208" height="60" rx="14"/><text class="d-t" x="334" y="201">silver.policies_enriched</text><text class="d-s" x="334" y="220">policy + age + customer_clean</text>
       </svg></div><figcaption>The numbers are the file prefixes in <code>flink-sql/</code>. The join reads silver customers, not bronze, so a policy is always enriched with the customer's current, already judged state.</figcaption></figure>
 
       <h3>Silver: enrich each policy with its customer</h3>

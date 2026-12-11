@@ -207,7 +207,10 @@ class InsuranceDataGenerator:
         low = list(range(a.min, min(n.min, a.max + 1)))      # younger than normal
         high = list(range(max(n.max + 1, a.min), a.max + 1))  # older than normal
         pool = low + high
-        return self.rnd.choice(pool) if pool else self.rnd.choice([self.rnd.randint(0, 17), self.rnd.randint(91, 120)])
+        if pool:
+            return self.rnd.choice(pool)
+        # the anomaly range lies inside the normal one (for example normal 0..120): nothing is out of range, so take the nearest ages outside it
+        return self.rnd.choice([n.min - 1, n.max + 1] if n.min > 0 else [n.max + 1])
 
     def _phone(self) -> str:
         if self.config.locale == "de":

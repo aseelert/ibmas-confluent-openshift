@@ -77,19 +77,26 @@ async def _call(request: Request, method: str, path: str, **kw) -> Any:
     return body
 
 
+def _int(a: dict[str, Any], key: str, default: int, low: int, high: int) -> int:
+    v = a.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf"):
+        raise ValueError(f"{key} must be a number")
+    return max(low, min(int(v), high))
+
+
 async def _run_tool(request: Request, name: str, a: dict[str, Any]) -> Any:
     if name == "pipeline_overview":
-        return await _call(request, "GET", "/api/analytics/overview", params={"minutes": a.get("minutes", 15)})
+        return await _call(request, "GET", "/api/analytics/overview", params={"minutes": _int(a, "minutes", 15, 1, 1440)})
     if name == "analytics_values":
-        return await _call(request, "GET", "/api/analytics/values", params={"minutes": a.get("minutes", 15)})
+        return await _call(request, "GET", "/api/analytics/values", params={"minutes": _int(a, "minutes", 15, 1, 1440)})
     if name == "topic_records":
         if a.get("key") not in TOPIC_KEYS:
             raise ValueError("key must be one of: " + ", ".join(TOPIC_KEYS))
-        return await _call(request, "GET", f"/api/analytics/topic/{a['key']}", params={"limit": min(int(a.get("limit", 10)), 50)})
+        return await _call(request, "GET", f"/api/analytics/topic/{a['key']}", params={"limit": _int(a, "limit", 10, 1, 50)})
     if name == "validate_setup":
         return await _call(request, "GET", "/api/validate", params={"canary": str(bool(a.get("canary", True))).lower()})
     if name == "list_runs":
-        return await _call(request, "GET", "/api/runs", params={"limit": min(int(a.get("limit", 10)), 50)})
+        return await _call(request, "GET", "/api/runs", params={"limit": _int(a, "limit", 10, 1, 50)})
     if name == "data_settings":
         return {"realistic_data": settings.REALISTIC_DATA, "stream_sinks": settings.stream_sink_list,
                 "defect_shares_percent": {"missing_email": settings.STREAM_MISSING_EMAILS, "malformed_email": settings.STREAM_MALFORMED_EMAILS,
@@ -107,8 +114,10 @@ async def _run_tool(request: Request, name: str, a: dict[str, Any]) -> Any:
                          "insurance.gold.customers_per_minute": "per source and minute"},
                 "rule": "gold is computed from silver only; the generator's governance column is informational and never used"}
     if name == "run_round" and settings.MCP_WRITE:
-        body = {"customers": int(a.get("customers", 5)), "updates": int(a.get("updates", 0)), "sample": 0}
+        body = {"customers": _int(a, "customers", 5, 0, 5000), "updates": _int(a, "updates", 0, 0, 5000), "sample": 0}
         if a.get("sinks"):
+            if not isinstance(a["sinks"], list) or not all(x in ("postgres", "kafka", "oracle") for x in a["sinks"]):
+                raise ValueError("sinks must be a list of postgres, kafka, oracle")
             body["sinks"] = a["sinks"]
         return await _call(request, "POST", "/api/stream/run", json=body)
     raise ValueError(f"unknown tool {name}")
@@ -122,8 +131,12 @@ def _err(id_: Any, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": id_, "error": {"code": code, "message": message}}
 
 
-async def _handle(request: Request, msg: dict[str, Any]) -> dict | None:
+async def _handle(request: Request, msg: Any) -> dict | None:
+    if not isinstance(msg, dict):
+        return _err(None, -32600, "invalid request: a JSON-RPC message is an object")
     method, id_, params = msg.get("method"), msg.get("id"), msg.get("params") or {}
+    if not isinstance(params, dict) or isinstance(id_, (list, dict, bool)) or not isinstance(method, str):
+        return _err(id_ if isinstance(id_, (int, str)) and not isinstance(id_, bool) else None, -32600, "invalid request")
     if id_ is None:                                     # a notification (initialized, cancelled): no answer
         return None
     if method == "initialize":
@@ -135,15 +148,36 @@ async def _handle(request: Request, msg: dict[str, Any]) -> dict | None:
         return _ok(id_, {"tools": _tools()})
     if method == "tools/call":
         try:
-            out = await _run_tool(request, params.get("name", ""), params.get("arguments") or {})
+            args = params.get("arguments") or {}
+            if not isinstance(args, dict):
+                return _err(id_, -32602, "arguments must be an object")
+            out = await _run_tool(request, str(params.get("name", "")), args)
             return _ok(id_, {"content": [{"type": "text", "text": json.dumps(out, ensure_ascii=False, default=str)[:60000]}], "isError": False})
-        except Exception as e:                          # a failing tool is an answer the model can read, not a protocol error
-            return _ok(id_, {"content": [{"type": "text", "text": f"{type(e).__name__}: {e}"}], "isError": True})
+        except ValueError as e:                         # a bad argument or a refused route: an answer the model can read
+            return _ok(id_, {"content": [{"type": "text", "text": str(e)}], "isError": True})
+        except Exception as e:
+            return _ok(id_, {"content": [{"type": "text", "text": f"the tool failed ({type(e).__name__})"}], "isError": True})
     return _err(id_, -32601, f"method not found: {method}")
+
+
+def _refuse(request: Request) -> Response | None:
+    """A browser page of another site must not be able to start `run_round`: JSON only (this forces a CORS preflight, which the app never
+    answers) and, when the browser names an origin, it must be this host (also protects against DNS rebinding)."""
+    if "application/json" not in request.headers.get("content-type", "").lower():
+        return JSONResponse(_err(None, -32600, "Content-Type must be application/json"), status_code=415)
+    origin = request.headers.get("origin")
+    if origin:
+        host = origin.split("://", 1)[-1].split("/")[0]
+        if host != request.headers.get("host", ""):
+            return JSONResponse(_err(None, -32600, "origin not allowed"), status_code=403)
+    return None
 
 
 @router.post("/mcp")
 async def mcp(request: Request):
+    bad = _refuse(request)
+    if bad:
+        return bad
     try:
         msg = await request.json()
     except ValueError:
