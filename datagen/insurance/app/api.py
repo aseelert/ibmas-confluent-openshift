@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal, Optional
 
 import structlog
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Request
+from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -593,7 +593,7 @@ class LogLevel(BaseModel):
 
 
 @app.get("/api/logs")
-async def get_logs(level: str = "DEBUG", q: str = "", after: int = 0, limit: int = 300, rid: str = ""):
+async def get_logs(level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "DEBUG", q: str = "", after: int = Query(0, ge=0), limit: int = Query(300, ge=1, le=2000), rid: str = ""):
     """The newest log lines of the pod that answers, oldest first. Secrets are replaced before a line is kept."""
     return logs.lines(level, q, after, limit, rid)
 

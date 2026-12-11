@@ -323,6 +323,7 @@ function applyFlavor(flavor, withPreset) {
   document.querySelectorAll('#drawerBody input[data-ph]').forEach(i => { const o = spec.fields[i.dataset.key] || {}; i.placeholder = o.placeholder || i.dataset.ph; });
   const blurb = $('flavorBlurb');
   if (blurb) blurb.innerHTML = (flavor === 'auto' ? `Detected from the addresses: <b>${esc(spec.label || eff)}</b>. ` : '') + esc(spec.blurb || '');
+  if (withPreset) Object.values(conn.flavors).forEach(fv2 => Object.keys(fv2.preset || {}).forEach(k => { const f = fieldByKey(k), el = inputOf(k); if (f && el) { el.value = f.value ?? ''; setDraft(k, f.value ?? ''); } }));   // browsing the kinds must not leave their presets behind
   if (withPreset && flavor !== 'auto') Object.entries(spec.preset).forEach(([k, v]) => { const el = inputOf(k); if (el) { el.value = v; setDraft(k, v); } });
 }
 function statePane() {
@@ -907,7 +908,7 @@ async function validate() {
     const r = await j('/api/validate?canary=' + $('canary').checked);
     emit('validated', {result: r});
     const part = (r.not_checked || []).length;
-    $('valSummary').innerHTML = `<div class="kpi ${!r.ok ? 'k-bad' : part ? 'k-warn' : 'k-ok'}"><b>${!r.ok ? 'Failed' : part ? 'Passed in part' : 'Passed'}</b><span>${when(Date.now() / 1000)} · ${fmt(r.duration_ms)} ms on ${esc(r.pod)}</span></div>` +
+    $('valSummary').innerHTML = `<div class="kpi ${r.counts.pass === 0 && !r.counts.fail ? 'k-warn' : !r.ok ? 'k-bad' : part ? 'k-warn' : 'k-ok'}"><b>${!r.ok ? 'Failed' : r.counts.pass === 0 ? 'Nothing checked' : part ? 'Passed in part' : 'Passed'}</b><span>${when(Date.now() / 1000)} · ${fmt(r.duration_ms)} ms on ${esc(r.pod)}</span></div>` +
       [['pass', 'passed', 'k4'], ['warn', 'warnings', r.counts.warn ? 'k-warn' : 'k4'], ['fail', 'failed', r.counts.fail ? 'k-bad' : 'k4'], ['skip', 'skipped', 'k4']].map(([k, l, c]) => `<div class="kpi ${c}"><b>${r.counts[k]}</b><span>${l}</span></div>`).join('') +
       (part ? `<div class="note note-warn" style="grid-column:1/-1"><b>Not looked at in this run:</b> ${r.not_checked.map(esc).join(', ')}. Nothing failed, but these parts are switched off or have no address, so the result says nothing about them.</div>` : '');
     renderAreas(r);

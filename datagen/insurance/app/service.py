@@ -306,7 +306,7 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
     for name in sinks:
         sink = get_sink(name)
         if not sink.enabled:
-            results.append(WriteResult(name, False, message="not enabled").as_dict())
+            results.append(WriteResult(name, False, message=f"{name} is not enabled in this deployment").as_dict())
             continue
         if n:                                           # a round of updates only writes no new rows: that is not a failure
             try:                                        # one failing target must not stop the others, and must show with its reason

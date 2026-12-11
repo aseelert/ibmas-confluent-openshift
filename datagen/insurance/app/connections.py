@@ -474,6 +474,9 @@ def restore_environment() -> None:
 def update(values: dict[str, Any]) -> None:
     if not settings.ALLOW_UI_CONNECTIONS:
         raise PermissionError("Connection settings are read-only in this deployment (ALLOW_UI_CONNECTIONS=false)")
+    servers = values.get("KAFKA_BOOTSTRAP_SERVERS")      # only a save refuses it; the probe reports a bad address itself
+    if isinstance(servers, str) and ("://" in servers or any(len(e.split()) > 1 for e in servers.split(","))):
+        raise ConnectionError_("KAFKA_BOOTSTRAP_SERVERS: host:port[,host:port] only, without a scheme and without spaces")
     changes, overrides, _ = _merge(values)   # validated before anything is written
     _write(overrides)
     log.info("connection_overrides_saved", keys=sorted(k for k, v in changes.items() if v is not None),

@@ -110,7 +110,7 @@ def test_stream_round_rejects_requests_that_cannot_do_anything(client):
     assert client.post("/api/stream/run", json={"sinks": []}).status_code == 422
     # every sink is off in the test settings: the round answers and reports the failure, it does not crash
     r = client.post("/api/stream/run", json={"customers": 2, "updates": 0, "sinks": ["postgres"]}).json()
-    assert r["ok"] is False and r["results"][0]["message"] == "not enabled"
+    assert r["ok"] is False and r["results"][0]["message"] == "postgres is not enabled in this deployment"
 
 
 def test_history_endpoints_answer_without_a_database(client):
