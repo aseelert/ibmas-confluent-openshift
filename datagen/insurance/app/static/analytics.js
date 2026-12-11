@@ -39,6 +39,14 @@
   }
   const changed = d => d && d.dir && d.dir !== 'flat';
 
+  /* Kafka off or no data: ONE banner and every card says why it is empty, instead of blank boxes and the same sentence twice. */
+  const BOXES = ['anKpis', 'anRate', 'anLegend', 'vKpis', 'vType', 'vStatus', 'vClaims', 'vTrend', 'sKpis', 'sAge', 'sIncome', 'sMarital', 'sDomains', 'sTrend',
+                 'fKpis', 'fRules', 'fSource', 'fTrend', 'gKpis', 'gSource', 'gTrend', 'gMarital', 'gAge', 'sTable', 'fTable', 'gTable'];
+  function unavailable(reason) {
+    const text = reason || 'No data from Kafka.';
+    BOXES.forEach(id => { const el = $(id); if (el) el.innerHTML = `<div class="empty">${esc(text)}</div>`; });
+    $('anConsumer').textContent = ''; paint('off'); note(''); vNote('');
+  }
   function note(html, cls) { $('anNote').innerHTML = html ? `<div class="note ${cls || 'note-warn'}" style="margin-bottom:14px">${html}</div>` : ''; }
 
   /* ---- KPI cards ---- */
@@ -113,9 +121,7 @@
   /* ---- the whole page ---- */
   function renderOverview(d) {
     if (!d.available) {
-      note(esc(d.reason || 'No data from Kafka.'));
-      ['anKpis', 'anRate', 'anLegend'].forEach(id => { $(id).innerHTML = ''; });
-      setPod(d); return;
+      unavailable(d.reason); setPod(d); return;
     }
     note('');
     if (!live) { const c = load().byMin[minutes]; d.points = merge(c, d); keep(minutes, d); }
@@ -254,9 +260,9 @@
 
   /* the 10 newest records of a topic, as a table */
   const TBL = {
-    silver_customers: {box: 'sTable', sort: 'changed_at', cols: [['source_system', 'source'], ['cust_id', 'cust_id', 'n'], ['email_domain', 'email_domain'], ['marital_status', 'marital_status'], ['age', 'age', 'n'], ['annual_income', 'annual_income', 'n', money], ['changed_at', 'changed', '', tm]],
+    silver_customers: {box: 'sTable', sort: 'changed_at', cols: [['source_system', 'source'], ['cust_id', 'cust_id'], ['email_domain', 'email_domain'], ['marital_status', 'marital_status'], ['age', 'age', 'n'], ['annual_income', 'annual_income', 'n', money], ['changed_at', 'changed', '', tm]],
       wait: ['Waiting for the first clean customers', 'Flink is filling silver.customers. It starts with the next generated rows.']},
-    silver_violations: {box: 'fTable', sort: 'detected_at', cols: [['source_system', 'source'], ['entity_id', 'entity_id', 'n'], ['rule', 'rule', '', 'pill'], ['detail', 'detail'], ['detected_at', 'detected', '', tm]],
+    silver_violations: {box: 'fTable', sort: 'detected_at', cols: [['source_system', 'source'], ['entity_id', 'entity_id'], ['rule', 'rule', '', 'pill'], ['detail', 'detail'], ['detected_at', 'detected', '', tm]],
       wait: ['No rejected rows yet', 'Rows that break a rule appear here with the reason, as soon as they are generated.']},
     gold_minute: {box: 'gTable', sort: 'window_start', cols: [['window_start', 'window', '', hm], ['source_system', 'source'], ['new_customers', 'new_customers', 'n'], ['avg_age', 'avg_age', 'n', num1], ['avg_income', 'avg_income', 'n', v => fmt(Math.round(v))], ['total_income', 'total_income', 'n', v => fmt(Math.round(v))]],
       wait: ['Waiting for the first minute', 'gold.customers_per_minute gets one record per source and minute once silver has rows.']}};
@@ -371,7 +377,7 @@
     }
   }
   function renderValues(d) {
-    if (!d.available) { vNote(esc(d.reason || 'No data.')); ['vKpis', 'vType', 'vStatus', 'vClaims', 'vTrend', 'sKpis', 'sAge', 'sIncome', 'sMarital', 'sDomains', 'sTrend', 'gKpis', 'gSource', 'gTrend', 'gMarital', 'gAge'].forEach(i => { $(i).innerHTML = ''; }); $('vCaption').textContent = 'Nothing to show yet.'; return; }
+    if (!d.available) { unavailable(d.reason); $('vCaption').textContent = 'Nothing to show yet.'; return; }
     vNote(d.notes && d.notes.length ? esc(d.notes.join(' ')) : '');
     vdata = d; $('vStatus').className = 'vc';
     $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} clean customers read${d.partial ? ' (catching up, the numbers are not complete yet)' : ''}. The arrow shows the change since the last refresh.`;
@@ -391,14 +397,16 @@
     const chip = $('anLive'); if (!chip) return;
     const age = lastEvent ? Math.max(0, Math.round((Date.now() - lastEvent) / 1000)) : null;
     chip.className = 'an-live ' + state;
-    chip.querySelector('span').textContent = state === 'on' ? (age == null ? 'live' : `live, last update ${age} s ago`) : state === 'paused' ? 'paused (tab hidden)' : state === 'poll' ? 'polling every 4 s' : 'connecting';
+    chip.querySelector('span').textContent = state === 'on' ? (age == null ? 'live' : `live, last update ${age} s ago`) : state === 'paused' ? 'paused (tab hidden)' : state === 'poll' ? ($('anAuto').checked ? 'polling every 4 s' : 'paused (auto refresh off)') : state === 'off' ? 'Kafka not available' : 'connecting';
   }
   function onEvent(e) {
     let m; try { m = JSON.parse(e.data); } catch { return; }
     fails = 0; got = true; live = true; lastEvent = Date.now();
     if (m.overview && m.overview.minutes && m.overview.minutes !== minutes) return;
+    const off = !(m.overview && m.overview.available);
     renderOverview(m.overview || {available: false, reason: 'No data.'});
     renderValues(m.values || {available: false});
+    if (off) { if (m.pod) $('podName').textContent = m.pod; paint('off'); return; }
     if (m.table && m.table.key === $('anTopic').value) table(m.table);
     if (m.vtable && m.vtable.key === $('vTopic').value) vTable(m.vtable);
     secTables(m.sections);

@@ -122,7 +122,7 @@
       ${box('pipe', P.k1, 150, 52, 'Change topics', 'one event per insert and update', on.kafka && on.dbz, 26, null, 'bronze_customers')}
       ${box('pipe', P.k2, 150, 52, 'Direct topics', 'written by the generator', on.kafka, 26, 'k2', 'direct_customers')}
       ${box('machine', P.fl, 116, 104, 'Flink SQL', 'joins the policy, checks four rules', on.flink, 22, null, 'flink')}
-      ${box('bin good', P.ok, 176, 112, 'Silver, correct', 'only rows that pass every rule', true, 20, null, 'silver_customers')}
+      ${box('bin good', P.ok, 176, 112, 'Silver (correct)', 'only rows that pass every rule', true, 20, null, 'silver_customers')}
       ${box('bin gold', P.gold, 150, 112, 'Gold', 'one row per source', true, 20, null, 'gold_kpis')}
       <text class="fsub fgl" x="1201" y="68">aggregate</text>
       ${box('bin wrong', P.bad, 176, 112, 'Violations', 'rows that break a rule', true, 20, null, 'silver_violations')}
