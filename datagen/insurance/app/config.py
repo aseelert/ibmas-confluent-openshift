@@ -120,6 +120,7 @@ class Settings(BaseSettings):
     STREAM_CUSTOMERS: int = 5
     STREAM_UPDATES: int = 3
     STREAM_LOCALE: str = "en_US"
+    REALISTIC_DATA: bool = True              # age, marital status, income, premium and claims follow Census based distributions (false = flat random values)
     STREAM_INTERVAL_SECONDS: int = 10        # a CronJob fires at most once a minute: one run loops with this interval
     STREAM_DURATION_SECONDS: int = 55        # how long one CronJob run keeps looping (must be below the 60 s schedule)
     STREAM_MAX_CUSTOMERS: int = 20000        # PostgreSQL keeps at most this many customers, the oldest are deleted (0 = no limit)

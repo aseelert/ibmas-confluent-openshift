@@ -109,11 +109,14 @@ def cleanup_old_jobs() -> int:
     return removed
 
 
-def build_config(locale: str, count: int, rules: dict, ages: Optional[dict] = None, seed=None, id_start: int = 1) -> GeneratorConfig:
+def build_config(locale: str, count: int, rules: dict, ages: Optional[dict] = None, seed=None, id_start: int = 1, realistic: Optional[bool] = None) -> GeneratorConfig:
     ages = ages or {}
+    if realistic is None:
+        from .config import settings
+        realistic = settings.REALISTIC_DATA
     d = AgeRanges()
     return GeneratorConfig(
-        locale=locale, record_count=count, seed=seed, id_start=id_start, quality_rules=QualityRules(**rules),
+        locale=locale, record_count=count, seed=seed, id_start=id_start, realistic=realistic, quality_rules=QualityRules(**rules),
         age_ranges=AgeRanges(normal=AgeRange(**ages.get("normal", {"min": d.normal.min, "max": d.normal.max})),
                              senior=AgeRange(**ages.get("senior", {"min": d.senior.min, "max": d.senior.max})),
                              anomaly=AgeRange(**ages.get("anomaly", {"min": d.anomaly.min, "max": d.anomaly.max}))))

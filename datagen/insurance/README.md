@@ -133,6 +133,22 @@ the Guide inside the application.
 | Kafka Connect | shown when you run a Connect cluster and set its REST URL | shown (connectors, tasks, states) | not shown: managed connectors are only reachable through the Cloud API with a Cloud API key |
 | Flink SQL | not shown: open source Flink has no statements API | shown through CMF (statements and their phase) | not shown: regional Flink API with its own key, CMF does not exist there |
 
+## Realistic data distribution (`REALISTIC_DATA`, default on)
+
+With `REALISTIC_DATA=false` every value is flat random (age uniform 18-90, income uniform 40k-150k). With it on, the generator draws from real shapes:
+
+| Part | Model | Source |
+|---|---|---|
+| Age | adult age mix 18-29 20 %, 30-39 18 %, 40-49 16 %, 50-59 15 %, 60-69 15 %, 70-79 10 %, 80+ 5 %, weighted towards buyer ages | US Census Bureau, population estimates 2024 (weights: **assumption**) |
+| Marital status | per age band, e.g. 18-29 94 % single, 40-49 62 % married and 11 % divorced, 80+ 33 % widowed | Census CPS ASEC 2023, table A1 |
+| Income | log-normal around the median personal income of the age and marital group (married about 67k, single 50k at 25-44, 65+ about 27-37k), peak in the 40s and 50s | Census CPS ASEC 2026, tables PINC-02 and HINC-02 |
+| Premium | annual, rises 3:1 from age 21 to 64, by policy type and health | rating curve shape as in the US federal rule, base values **assumption** |
+| Coverage | 2 to 6 times the income | **assumption** |
+| Claims | Poisson, rises with age and poor health | **assumption** |
+| Status | 70 % active, 8 % pending, 14 % expired, 8 % cancelled | **assumption** |
+
+Germany uses the same shapes in euro (no German source was used). Only new records change: existing PostgreSQL rows and topics keep the old flat shape until the database is reset and Flink recreated. The four data quality defects are applied afterwards as before.
+
 ## Governance and Flink SQL
 
 Select `insurance-demo` in CMF to find the insurance statements. The setup creates `insurance-sql-pool` and `insurance-catalog` for that environment. The catalog points to the same Kafka brokers and Schema Registry used by retail. See [why the demo uses two pools](../../README.md#why-two-pools).
