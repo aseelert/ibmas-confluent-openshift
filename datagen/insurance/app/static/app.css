@@ -622,3 +622,8 @@ table.data.logt .tablewrap,#logTable .tablewrap{overflow-x:hidden}
 .svc-icon.plogo>svg{width:30px;height:30px}.trow .svc-icon.plogo>svg{width:26px;height:26px}
 .fn-off .fn-i,.fn-checking .fn-i{filter:grayscale(1);opacity:.55}
 .trow.is-off .svc-icon.plogo{filter:grayscale(1);opacity:.55}
+
+.hero-nums .zero b{color:#9a9dc4}
+.svc-foot .btn[data-act=edit]{font-weight:600}
+@media(max-width:700px){#platformTable{display:block;overflow-x:auto}table.data.cmp{table-layout:auto}table.data.cmp td,table.data.cmp th{min-width:130px}table.data.cmp td:first-child,table.data.cmp th:first-child{min-width:110px;overflow-wrap:normal;word-break:normal}
+  .flow-stage{overflow-x:auto}.flow-stage svg{min-width:900px}.flow-stage{aspect-ratio:auto;min-height:300px}}

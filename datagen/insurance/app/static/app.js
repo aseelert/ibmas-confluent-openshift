@@ -156,7 +156,7 @@ function serviceCard(svc) {
     <p class="svc-msg">${esc(p ? p.headline : 'Checking the connection …')}</p>
     ${itemsList(p, 3, false)}
     <div class="svc-foot">
-      <button class="btn btn-sm" type="button" data-act="edit">${conn.editable ? 'Settings' : 'View settings'}</button>
+      <button class="btn btn-sm" type="button" data-act="edit">${conn.editable ? 'Edit' : 'View'}</button>
       <button class="btn btn-sm btn-ghost" type="button" data-act="check">Check again</button>
       ${EXPLAIN[svc.id] && window.DATAGEN.explainer ? `<a class="svc-how" data-act="how" href="${esc(window.DATAGEN.explainer)}#/${EXPLAIN[svc.id]}" target="_blank" rel="noopener" title="Opens the solution guide in a new tab">How it works</a>` : ''}
       ${provision ? `<button class="btn btn-sm btn-primary" type="button" data-act="provision">${p.stages.some(s => s.id === 'auth' && s.status === 'fail') ? 'Create user and database' : 'Create database and tables'}</button>` : ''}
@@ -225,7 +225,7 @@ function renderDash() {
   const bad = list.filter(p => ['down', 'attention'].includes(p.state)).sort((a, b) => (a.state === 'down' ? 0 : 1) - (b.state === 'down' ? 0 : 1));
   $('issueCount').hidden = !bad.length; $('issueCount').textContent = bad.length;
   $('issues').innerHTML = checking ? '<div class="all-good">Checking the connections …</div>' : !bad.length
-    ? '<div class="all-good"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.500 4.500 4.500L19 7.500"/></svg></i><b>Nothing to fix</b>Every service in use answered and is ready for data.</div>'
+    ? '<div class="all-good"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m5 12.500 4.500 4.500L19 7.500"/></svg></i><b>Nothing to fix</b>' + (Object.values(probes).some(p => p && p.state !== 'disabled') ? 'Every service in use answered and is ready for data.' : 'Nothing is switched on yet. Enable a target under Targets.') + '</div>'
     : bad.map(p => { const st = p.stages.find(s => s.status === 'fail') || p.stages.find(s => s.status === 'warn') || {label: ''};
         const create = p.actions.includes('provision') && conn && conn.editable;
         return `<div class="issue ${p.state}" data-svc="${p.service}"><div class="dot">${esc(p.label.slice(0, 2).toUpperCase())}</div>
