@@ -110,7 +110,7 @@ def test_stream_round_rejects_requests_that_cannot_do_anything(client):
     assert client.post("/api/stream/run", json={"sinks": []}).status_code == 422
     # every sink is off in the test settings: the round answers and reports the failure, it does not crash
     r = client.post("/api/stream/run", json={"customers": 2, "updates": 0, "sinks": ["postgres"]}).json()
-    assert r["ok"] is False and r["results"][0]["message"] == "postgres is not enabled in this deployment"
+    assert r["ok"] is False and r["results"][0]["message"] == "postgres is switched off (see Connections)"
 
 
 def test_history_endpoints_answer_without_a_database(client):
@@ -195,6 +195,7 @@ def test_verify_reports_a_json_message_on_an_avro_send(monkeypatch):
     monkeypatch.setattr(k, "client_config", lambda *a, **kw: {})
     monkeypatch.setattr(k, "schema_registry_client", lambda *a, **kw: object())
     monkeypatch.setattr(k.settings, "KAFKA_SCHEMA_REGISTRY_URL", "http://x:8081", raising=False)
+    monkeypatch.setattr(k.settings, "KAFKA_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     sink = k.KafkaSink(message_format="avro")
     out = sink.verify_sent("t", "customers", [{"CustID": 1}], "CustID", k.CUSTOMER_SCHEMA["fields"])
     assert out["ok"] is False and any("JSON message" in p for p in out["problems"])

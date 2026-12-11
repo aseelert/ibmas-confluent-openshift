@@ -139,8 +139,14 @@ def _tcp_stage(p: Probe, host: str, port: int) -> bool:
     return p.timed("network", lambda: (lambda ok, msg: ("ok" if ok else "fail", msg))(*tcp(host, port)))
 
 
+def _off(p: Probe, why: str) -> dict[str, Any]:
+    """Off because what it builds on is switched off."""
+    p.add("config", "off", why)
+    return p.result("disabled")
+
+
 def _disabled(p: Probe, flag: str) -> dict[str, Any]:
-    p.add("config", "off", f"Switched off ({flag}=false). Enable it here or in the environment to use it.")
+    p.add("config", "off", f"Switched off ({flag}=false). Use the switch on this card to turn it on.")
     return p.result("disabled")
 
 
@@ -282,7 +288,7 @@ def kafka_config_problems(cfg: Settings) -> tuple[Optional[str], list[str]]:
         return f"{proto} needs {what}", hints
     if cfg.KAFKA_SSL_CA_LOCATION and not os.path.exists(cfg.KAFKA_SSL_CA_LOCATION):
         return f"CA file {cfg.KAFKA_SSL_CA_LOCATION} does not exist in this container", hints
-    if cfg.kafka_message_format == "avro" and not cfg.KAFKA_SCHEMA_REGISTRY_URL:
+    if cfg.kafka_message_format == "avro" and not cfg.registry_url:
         return "Message format avro needs a Schema Registry URL (KAFKA_SCHEMA_REGISTRY_URL)", hints
 
     if flavor == "confluent_cloud":
@@ -466,6 +472,11 @@ def _http_error(e: Exception) -> str:
 def probe_schema_registry(cfg: Settings, force: bool = False) -> dict[str, Any]:
     url = (cfg.KAFKA_SCHEMA_REGISTRY_URL or "").rstrip("/")
     p = Probe("schema_registry", "Schema Registry", url)
+    if not force:
+        if not cfg.SCHEMA_REGISTRY_ENABLED:
+            return _disabled(p, "SCHEMA_REGISTRY_ENABLED")
+        if not cfg.KAFKA_ENABLED:
+            return _off(p, "Off because Kafka is switched off: the registry only holds the schemas of the Kafka topics.")
     if not url:
         need = " Kafka is set to Avro, which needs it." if cfg.KAFKA_ENABLED and cfg.kafka_message_format == "avro" else ""
         p.add("config", "off", f"KAFKA_SCHEMA_REGISTRY_URL is not set.{need}")
@@ -553,6 +564,13 @@ def probe_schema_registry(cfg: Settings, force: bool = False) -> dict[str, Any]:
 def probe_connect(cfg: Settings, force: bool = False) -> dict[str, Any]:
     url = (cfg.CONNECT_URL or "").rstrip("/")
     p = Probe("connect", "Kafka Connect", url)
+    if not force:
+        if not cfg.CONNECT_ENABLED:
+            return _disabled(p, "CONNECT_ENABLED")
+        if not cfg.KAFKA_ENABLED:
+            return _off(p, "Off because Kafka is switched off: Debezium writes its change events to Kafka.")
+        if not cfg.POSTGRES_ENABLED:
+            return _off(p, "Off because PostgreSQL is switched off: Debezium reads the change log of PostgreSQL.")
     if not url:
         p.add("config", "off", CLOUD_NOTE["connect"] if cfg.kafka_flavor == "confluent_cloud" else
               "CONNECT_URL is not set. Only needed to see and validate the Debezium connector.")
@@ -609,6 +627,11 @@ def probe_connect(cfg: Settings, force: bool = False) -> dict[str, Any]:
 def probe_flink(cfg: Settings, force: bool = False) -> dict[str, Any]:
     url = (cfg.CMF_URL or "").rstrip("/")
     p = Probe("flink", "Flink SQL (CMF)", url)
+    if not force:
+        if not cfg.FLINK_ENABLED:
+            return _disabled(p, "FLINK_ENABLED")
+        if not cfg.KAFKA_ENABLED:
+            return _off(p, "Off because Kafka is switched off: the Flink statements read and write Kafka topics.")
     if not url:
         p.add("config", "off", CLOUD_NOTE["flink"] if cfg.kafka_flavor == "confluent_cloud" else
               "CMF_URL is not set. Only needed to see and validate the Flink SQL statements.")

@@ -44,6 +44,9 @@
       <a href="#g-contract"><span class="tl">Block wrong values</span><span class="ts">Flink gates</span></a>
       <a href="#g-enrich"><span class="tl">Silver and gold joins</span><span class="ts">Flink joins</span></a>
     </div>
+    <div class="toc-g"><b>Tools</b>
+      <a href="#g-mcp"><span class="tl">MCP and Debezium objects</span><span class="ts">MCP</span></a>
+    </div>
   </nav>
 
   <div class="doc g-doc">
@@ -58,7 +61,7 @@
 
       <div class="g-entities">
         <div class="g-entity g-lilac">
-          <header><h3>Customer</h3><span class="tag">16 fields</span></header>
+          <header><h3>Customer</h3><span class="tag">16 fields + Locale</span></header>
           <ul>
             <li><b>CustID</b><span>int</span><em>key</em></li>
             <li><b>FirstName</b></li>
@@ -76,11 +79,11 @@
             <li><b>HealthStatus</b></li>
             <li><b>PreferredContact</b></li>
             <li><b>Governance</b><span>info only</span></li>
-            <li><b>Locale</b><span>Kafka messages only</span></li>
+            <li><b>Locale</b><span>Kafka and PostgreSQL</span></li>
           </ul>
         </div>
         <div class="g-entity g-blue">
-          <header><h3>Policy</h3><span class="tag">14 fields</span></header>
+          <header><h3>Policy</h3><span class="tag">14 fields + Locale</span></header>
           <ul>
             <li><b>ContractID</b><span>int</span><em>key</em></li>
             <li><b>CustID</b><span>to Customer</span><em>key</em></li>
@@ -96,12 +99,13 @@
             <li><b>InsurerName</b></li>
             <li><b>PaymentFrequency</b></li>
             <li><b>SpecialBenefits</b></li>
-            <li><b>Locale</b><span>Kafka messages only</span></li>
+            <li><b>Locale</b><span>Kafka and PostgreSQL</span></li>
           </ul>
         </div>
       </div>
       <p class="g-legend">
         <span><em>key</em> identifies the row or points to it</span>
+        <span><b>Locale</b> is the language of the row: <code>en</code> or <code>de</code> in Kafka messages, <code>en_US</code> or <code>de</code> in the PostgreSQL column <code>locale</code>. Files and the preview do not carry it.</span>
         <span>A dot marks a field that can carry a planted defect:</span>
         <span><i class="r-missingmail"></i>missing e-mail</span>
         <span><i class="r-wrongmail"></i>malformed e-mail</span>
@@ -125,8 +129,8 @@
           <span class="g-op">1 : 1 <small>on CustID</small></span>
           <figure class="g-tbl"><figcaption>policy</figcaption><table>
             <tr><th>ContractID</th><th>CustID</th><th>PolicyType</th><th>PremiumAmount</th></tr>
-            <tr><td>1041</td><td class="key">1041</td><td>Health Coverage</td><td>412.80</td></tr>
-            <tr><td>1042</td><td class="key">1042</td><td>Senior Health</td><td>655.10</td></tr></table></figure>
+            <tr><td>1041</td><td class="key">1041</td><td>Health Coverage</td><td>4953.60</td></tr>
+            <tr><td>1042</td><td class="key">1042</td><td>Senior Health</td><td>7861.20</td></tr></table></figure>
         </div>
         <p class="g-example-note">In a file download the ids start at 1. In PostgreSQL and Oracle a sequence assigns new ids, and each policy receives the new id of its customer, so the relation survives.</p>
       </div>
@@ -188,6 +192,7 @@
         <tr><td class="g-plain">Connect and Flink checks</td><td>not used</td><td><code>CONNECT_URL</code>, <code>CMF_URL</code></td><td>not covered: Confluent Cloud manages connectors and Flink through its own cloud API</td></tr>
       </table>
       </div>
+      <p>Schema Registry, Kafka Connect and Flink each have a switch of their own: <code>SCHEMA_REGISTRY_ENABLED</code>, <code>CONNECT_ENABLED</code> and <code>FLINK_ENABLED</code>, all true by default. On the Connections page it is the switch on the card. Schema Registry and Flink also count as off while Kafka is off, Kafka Connect (Debezium) while Kafka or PostgreSQL is off. With the registry off and <code>KAFKA_MESSAGE_FORMAT=auto</code> the messages are JSON; while the format is set to Avro the registry cannot be switched off.</p>
 
       <h3>Databases</h3>
       <div class="g-dbs">
@@ -219,6 +224,7 @@
         <li><b>Ready</b><span>the objects exist</span></li>
       </ol>
       <p>For PostgreSQL the check tells a wrong password from a missing database from missing tables, and offers to create the last two.</p>
+      <p>A service that is switched off is not checked. Its card is grey and says "Off", or "Off with Kafka" when the service it builds on is off.</p>
     </section>
 
     <!-- ================= platforms ================= -->
@@ -325,7 +331,7 @@
         <span class="g-note-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 4.500 6v5.500c0 4.400 3.100 8 7.500 9.500 4.400-1.500 7.500-5.100 7.500-9.500V6L12 3z"/></svg></span>
         <h4>Shape is not content</h4>
         <p>The registry checks the shape: which fields exist and of which type. It does not judge the values. A customer without an e-mail address has a valid shape, because that field may be null, and passes. Finding it is the job of the governance rules in Flink (see <a href="#g-contract">Block wrong values</a>).</p>
-        <p>The Live stream page shows both: one row with a wrong shape stops at the registry wall, the rows with a wrong value travel on and are split off after Flink.</p>
+        <p>The Live stream page shows both: one row with a wrong shape stops at the registry wall, the rows with a wrong value travel on and are split off after Flink. Rows with a wrong type are planted in streaming rounds only (<code>STREAM_SCHEMA_BREAKERS</code>, 0.5 % by default); a send from the Generate page delivers every row.</p>
       </div>
       <p class="g-fine">This application registers two subjects on its first Avro send: <code>&lt;customer topic&gt;-value</code> and <code>&lt;policy topic&gt;-value</code>. With JSON as message format nothing is registered and nothing is checked.</p>
     </section>
@@ -347,7 +353,7 @@
         <rect class="d-box d-src" x="12" y="20" width="180" height="60" rx="14"/><text class="d-t" x="28" y="45">Database connector</text><text class="d-m" x="28" y="64">insurance.policies</text>
         <rect class="d-box d-src" x="12" y="152" width="180" height="60" rx="14"/><text class="d-t" x="28" y="177">Database connector</text><text class="d-m" x="28" y="196">insurance.customers</text>
         <rect class="d-box d-op" x="262" y="86" width="180" height="60" rx="14"/><text class="d-t" x="278" y="111">Join</text><text class="d-m" x="278" y="130">inner, key CUST_ID</text>
-        <rect class="d-box d-op" x="490" y="86" width="194" height="60" rx="14"/><text class="d-t" x="506" y="111">Transformer</text><text class="d-m" x="506" y="130">AGE, PREMIUM_PER_YEAR</text>
+        <rect class="d-box d-op" x="490" y="86" width="194" height="60" rx="14"/><text class="d-t" x="506" y="111">Transformer</text><text class="d-m" x="506" y="130">AGE, PAYMENT_AMOUNT</text>
         <rect class="d-box d-ok" x="732" y="86" width="136" height="60" rx="14"/><text class="d-t" x="748" y="111">Target table</text><text class="d-m" x="748" y="130">DWH.POLICY_360</text>
       </svg></div><figcaption>The job canvas. Both links into the Join stage must be partitioned and sorted on the key. DataStage inserts the hash partitioner and the sort itself unless that is switched off.</figcaption></figure>
 
@@ -356,8 +362,8 @@
         <div class="g-row">
           <figure class="g-tbl"><figcaption>policies</figcaption><table>
             <tr><th>CONTRACT_ID</th><th>CUST_ID</th><th>PREMIUM_AMOUNT</th><th>PAYMENT_FREQUENCY</th></tr>
-            <tr><td>9001</td><td class="key">1041</td><td>412.80</td><td>Monthly</td></tr>
-            <tr><td>9002</td><td class="key">1042</td><td>655.10</td><td>Quarterly</td></tr></table></figure>
+            <tr><td>9001</td><td class="key">1041</td><td>4953.60</td><td>Monthly</td></tr>
+            <tr><td>9002</td><td class="key">1042</td><td>7861.20</td><td>Quarterly</td></tr></table></figure>
           <span class="g-op">+</span>
           <figure class="g-tbl"><figcaption>customers</figcaption><table>
             <tr><th>CUST_ID</th><th>CITY</th><th>DATE_OF_BIRTH</th></tr>
@@ -367,9 +373,9 @@
         <p class="g-via">Join on CUST_ID, then the Transformer adds two columns</p>
         <div class="g-row">
           <figure class="g-tbl"><figcaption>DWH.POLICY_360</figcaption><table>
-            <tr><th>CONTRACT_ID</th><th>CUST_ID</th><th>CITY</th><th>AGE</th><th>PREMIUM_PER_YEAR</th></tr>
-            <tr><td>9001</td><td class="key">1041</td><td>Stuttgart</td><td class="new">42</td><td class="new">4953.60</td></tr>
-            <tr><td>9002</td><td class="key">1042</td><td>Köln</td><td class="new">69</td><td class="new">2620.40</td></tr></table></figure>
+            <tr><th>CONTRACT_ID</th><th>CUST_ID</th><th>CITY</th><th>AGE</th><th>PAYMENT_AMOUNT</th></tr>
+            <tr><td>9001</td><td class="key">1041</td><td>Stuttgart</td><td class="new">42</td><td class="new">412.80</td></tr>
+            <tr><td>9002</td><td class="key">1042</td><td>Köln</td><td class="new">69</td><td class="new">1965.30</td></tr></table></figure>
         </div>
       </div>
 
@@ -378,9 +384,9 @@
         <tr><th>Stage</th><th>Setting</th></tr>
         <tr><td>Sources</td><td><p>One connector per table: PostgreSQL <code>insurance.customers</code> and <code>insurance.policies</code>, or Oracle <code>CDCDEMO.IBMAS_CUSTOMERS_EN</code> and <code>IBMAS_POLICIES_EN</code>.</p></td></tr>
         <tr><td>Join</td><td><p>Join type Inner, key <code>CUST_ID</code>. Policies on the left link, customers on the right. Use Left Outer when a policy without a customer must still arrive.</p></td></tr>
-        <tr><td>Transformer</td><td><p>Two derivations. The age is counted by calendar year.</p>
+        <tr><td>Transformer</td><td><p>Two derivations. The age is counted by calendar year. <code>PREMIUM_AMOUNT</code> is the premium of one year; the second derivation breaks it down to one payment.</p>
           <code class="g-block">AGE = YearFromDate(CurrentDate()) - YearFromDate(lnk.DATE_OF_BIRTH)</code>
-          <code class="g-block">PREMIUM_PER_YEAR = If lnk.PAYMENT_FREQUENCY = "Monthly" Then lnk.PREMIUM_AMOUNT * 12 Else If lnk.PAYMENT_FREQUENCY = "Quarterly" Then lnk.PREMIUM_AMOUNT * 4 Else lnk.PREMIUM_AMOUNT</code></td></tr>
+          <code class="g-block">PAYMENT_AMOUNT = If lnk.PAYMENT_FREQUENCY = "Monthly" Then lnk.PREMIUM_AMOUNT / 12 Else If lnk.PAYMENT_FREQUENCY = "Quarterly" Then lnk.PREMIUM_AMOUNT / 4 Else lnk.PREMIUM_AMOUNT</code></td></tr>
         <tr><td>Target</td><td><p>Write mode Insert, or Bulk load for 100,000 rows.</p></td></tr>
       </table>
 
@@ -388,8 +394,8 @@
       <p>Useful to check the row count of the job.</p>
       <pre class="code" data-lang="SQL"><span class="k">SELECT</span> p.contract_id, p.cust_id, c.city,
        extract(year <span class="k">FROM</span> age(c.date_of_birth))::int <span class="k">AS</span> age,
-       p.premium_amount * <span class="k">CASE</span> p.payment_frequency <span class="k">WHEN</span> <span class="s">'Monthly'</span> <span class="k">THEN</span> 12
-                                                    <span class="k">WHEN</span> <span class="s">'Quarterly'</span> <span class="k">THEN</span> 4 <span class="k">ELSE</span> 1 <span class="k">END AS</span> premium_per_year
+       round(p.premium_amount / <span class="k">CASE</span> p.payment_frequency <span class="k">WHEN</span> <span class="s">'Monthly'</span> <span class="k">THEN</span> 12
+                                                          <span class="k">WHEN</span> <span class="s">'Quarterly'</span> <span class="k">THEN</span> 4 <span class="k">ELSE</span> 1 <span class="k">END</span>, 2) <span class="k">AS</span> payment_amount
 <span class="k">FROM</span>   insurance.policies p
 <span class="k">JOIN</span>   insurance.customers c <span class="k">ON</span> c.cust_id = p.cust_id;</pre>
 
@@ -447,9 +453,9 @@
         <div class="g-row g-top">
           <figure class="g-tbl"><figcaption>PREMIUM_BY_TYPE <span>gold</span></figcaption><table>
             <tr><th>POLICY_TYPE</th><th>CUSTOMERS</th><th>PREMIUM_SUM</th></tr>
-            <tr><td>Critical Illness</td><td class="new">597</td><td class="new">298,412.30</td></tr>
-            <tr><td>Health Coverage</td><td class="new">611</td><td class="new">305,077.85</td></tr>
-            <tr><td>Senior Health</td><td class="new">580</td><td class="new">291,240.10</td></tr></table></figure>
+            <tr><td>Critical Illness</td><td class="new">597</td><td class="new">2,148,930.40</td></tr>
+            <tr><td>Health Coverage</td><td class="new">611</td><td class="new">2,912,455.10</td></tr>
+            <tr><td>Senior Health</td><td class="new">580</td><td class="new">4,371,260.75</td></tr></table></figure>
           <figure class="g-tbl"><figcaption>DQ_REJECTS</figcaption><table>
             <tr><th>CUST_ID</th><th>REASON (from the job)</th></tr>
             <tr><td>1042</td><td class="bad">missingmail</td></tr>
@@ -499,7 +505,7 @@
           <span class="g-gate-no">1</span>
           <div class="g-gate-body">
             <h3>Shape: the Avro schema</h3>
-            <p>The serializer fetches the schema of the subject and refuses a record that does not fit: a string where an int belongs, or null in a field that is not nullable. The generator counts such a record as an error and does not send it. Schema Registry also refuses a new schema version that would break existing readers.</p>
+            <p>The serializer fetches the schema of the subject and refuses a record that does not fit: a string where an int belongs, or null in a field that is not nullable. The generator does not send such a record and counts it as an error. The rows with a wrong type that a streaming round plants on purpose are counted as blocked instead. Schema Registry also refuses a new schema version that would break existing readers.</p>
             <pre class="code" data-lang="shell"><span class="c"># Would a changed type be accepted? CustID as string instead of int:</span>
 curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry.v1+json'</span> \
   $SR/compatibility/subjects/insurance.bronze.customers_direct-value/versions/latest \
@@ -552,7 +558,7 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
 
 <span class="c">-- silver gets only the rows without a broken rule; the rejected ones go to the violations topic</span>
 <span class="k">INSERT INTO</span> `insurance.silver.customers`
-<span class="k">SELECT</span> source_system, cust_id, email_domain, marital_status, date_of_birth, age, annual_income, change_type, changed_at
+<span class="k">SELECT</span> source_system, cust_id, email_domain, marital_status, date_of_birth, age, annual_income, change_type, changed_at, locale
 <span class="k">FROM</span>   checked <span class="k">WHERE</span> gov_calc = <span class="s">''</span>;</pre>
             <div class="g-example">
               <p class="g-example-cap">Example rows</p>
@@ -583,14 +589,6 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
     </section>
 
     <!-- ================= Flink 2 ================= -->
-    <section class="card g-sec" id="g-mcp">
-      <div class="g-head"><h2>MCP and the Debezium objects</h2></div>
-      <h3>MCP: ask Claude about the demo</h3>
-      <p>This app is an MCP server at <code>/mcp</code>. Connect it once with <code>claude mcp add --scope user --transport http insurance &lt;route&gt;/mcp</code>, then ask in plain words: "is silver filling?", "show the newest rejected rows", "run a round of 50 customers". The tools read the pipeline (<code>pipeline_overview</code>, <code>analytics_values</code>, <code>topic_records</code>, <code>validate_setup</code>, <code>list_runs</code>, <code>data_settings</code>, <code>flink_statements</code>, <code>data_model</code>); only <code>run_round</code> writes, and <code>MCP_WRITE=false</code> removes it. The route has no login: keep it to a lab cluster.</p>
-      <h3>dbz_insurance and debezium_insurance</h3>
-      <p>These are not tables with customers. They are internal PostgreSQL objects for change data capture: the <b>publication</b> lists the tables whose changes are announced, the <b>replication slot</b> is Debezium's bookmark in the write-ahead log. Click <b>Debezium</b> in the flow picture to see both as tables. A slot nobody reads keeps WAL until the disk is full.</p>
-    </section>
-
     <section class="card g-sec" id="g-enrich">
       <header class="g-head">
         <p class="eyebrow">Streaming, example 2</p>
@@ -602,27 +600,30 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
         <defs><marker id="ar4" viewBox="0 0 10 10" refX="8" refY="5" markerUnits="userSpaceOnUse" markerWidth="10" markerHeight="10" orient="auto"><path d="M1 1.500 9 5 1 8.500z" class="d-arrow"/></marker></defs>
         <text class="d-lane" x="14" y="20">Bronze</text><text class="d-lane" x="320" y="20">Silver</text><text class="d-lane" x="678" y="20">Gold</text>
         <path class="d-line" d="M168 66H312" marker-end="url(#ar4)"/>
-        <text class="d-lbl" x="240" y="55" text-anchor="middle"><tspan class="d-stmt">20</tspan> merge + rules</text><text class="d-s" x="240" y="86" text-anchor="middle">latest per cust_id</text>
+        <text class="d-lbl" x="240" y="55" text-anchor="middle"><tspan class="d-stmt">20</tspan> merge + rules</text><text class="d-s" x="240" y="86" text-anchor="middle">latest per key</text>
         <path class="d-line" d="M526 66H670" marker-end="url(#ar4)"/>
         <text class="d-lbl" x="598" y="55" text-anchor="middle"><tspan class="d-stmt">23</tspan> GROUP BY</text><text class="d-s" x="598" y="86" text-anchor="middle">source_system</text>
         <path class="d-line" d="M168 206H312" marker-end="url(#ar4)"/>
         <text class="d-lbl" x="240" y="195" text-anchor="middle"><tspan class="d-stmt">22</tspan> LEFT JOIN</text><text class="d-s" x="240" y="226" text-anchor="middle">on cust_id</text>
         <path class="d-line" d="M422 96V170" marker-end="url(#ar4)"/><text class="d-lbl" x="434" y="138">customer state</text>
         <rect class="d-box d-src" x="12" y="36" width="156" height="60" rx="14"/><text class="d-t" x="28" y="61">bronze.customers</text><text class="d-s" x="28" y="80">CDC events c, u, d</text>
-        <rect class="d-box d-ok" x="318" y="36" width="208" height="60" rx="14"/><text class="d-t" x="334" y="61">silver.customers</text><text class="d-s" x="334" y="80">upsert, key cust_id</text>
+        <rect class="d-box d-ok" x="318" y="36" width="208" height="60" rx="14"/><text class="d-t" x="334" y="61">silver.customers</text><text class="d-s" x="334" y="80">upsert, key source + cust_id</text>
         <rect class="d-box d-gold" x="676" y="36" width="192" height="60" rx="14"/><text class="d-t" x="692" y="61">gold.customer_kpis</text><text class="d-s" x="692" y="80">from silver only</text>
         <rect class="d-box d-src" x="12" y="176" width="156" height="60" rx="14"/><text class="d-t" x="28" y="201">bronze.policies</text><text class="d-s" x="28" y="220">CDC events c, u, d</text>
         <rect class="d-box d-ok" x="318" y="176" width="208" height="60" rx="14"/><text class="d-t" x="334" y="201">silver.policies_enriched</text><text class="d-s" x="334" y="220">policy + age + customer_clean</text>
-      </svg></div><figcaption>The numbers are the file prefixes in <code>flink-sql/</code>. The join reads silver customers, not bronze, so a policy is always enriched with the customer's current, already judged state.</figcaption></figure>
+      </svg></div><figcaption>The numbers are the file prefixes in <code>flink-sql/</code>. The join reads silver customers, not bronze, so a policy is always enriched with the customer's current, already judged state. The key of silver customers is <code>source_system</code> plus <code>cust_id</code>; the join takes the customers that came from PostgreSQL.</figcaption></figure>
 
       <h3>Silver: enrich each policy with its customer</h3>
       <pre class="code" data-lang="Flink SQL"><span class="k">INSERT INTO</span> `insurance.silver.policies_enriched`
 <span class="k">SELECT</span> p.contract_id, p.cust_id, p.policy_type, p.policy_status,
        p.premium_amount, p.coverage_amount, p.claim_count,
+       p.policy_start_date, p.policy_end_date,
        c.`age` <span class="k">AS</span> customer_age,
-       c.`cust_id` <span class="k">IS NOT NULL AS</span> customer_clean
+       c.`cust_id` <span class="k">IS NOT NULL AS</span> customer_clean,
+       p.change_type, p.ts <span class="k">AS</span> changed_at
 <span class="k">FROM</span>   policies <span class="k">AS</span> p   <span class="c">-- current policy rows, built from the CDC events</span>
-<span class="k">LEFT JOIN</span> `insurance.silver.customers` <span class="k">AS</span> c <span class="k">ON</span> p.cust_id = c.`cust_id`;</pre>
+<span class="k">LEFT JOIN</span> (<span class="k">SELECT</span> * <span class="k">FROM</span> `insurance.silver.customers`
+           <span class="k">WHERE</span> `source_system` = <span class="s">'postgres'</span>) <span class="k">AS</span> c <span class="k">ON</span> p.cust_id = c.`cust_id`;</pre>
       <div class="g-example">
         <p class="g-example-cap">Example rows</p>
         <div class="g-row">
@@ -656,7 +657,7 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
        <span class="k">AVG</span>(<span class="k">CAST</span>(`age` <span class="k">AS DOUBLE</span>))     <span class="k">AS</span> avg_age,
        <span class="k">AVG</span>(`annual_income`)             <span class="k">AS</span> avg_income,
        <span class="k">SUM</span>(`annual_income`)             <span class="k">AS</span> total_income,
-       <span class="k">UNIX_TIMESTAMP</span>() * 1000          <span class="k">AS</span> updated_at
+       <span class="k">MAX</span>(`changed_at`)                <span class="k">AS</span> updated_at
 <span class="k">FROM</span>   `insurance.silver.customers`
 <span class="k">GROUP BY</span> `source_system`;</pre>
       <div class="g-example">
@@ -677,6 +678,18 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
       </div>
     
       <p class="g-note-text"><b>Streaming Analytics</b> (left menu) shows these topics live while data is generated: events per second per topic, the latest silver and gold numbers with the change since the last refresh, and the newest records of a topic. It reads Kafka only, so it works with PostgreSQL switched off. The rates come from the end offsets of the topics, sampled every 5 seconds in the memory of the pod that serves the page (a restart empties it, the browser keeps a copy of the curve).</p>
+    </section>
+
+    <!-- ================= MCP and Debezium objects ================= -->
+    <section class="card g-sec" id="g-mcp">
+      <header class="g-head">
+        <p class="eyebrow">Tools</p>
+        <h2>MCP and the Debezium objects</h2>
+      </header>
+      <h3>MCP: ask Claude about the demo</h3>
+      <p>This app is an MCP server at <code>/mcp</code>. Connect it once with <code>claude mcp add --scope user --transport http insurance https://&lt;route&gt;/mcp</code>, then ask in plain words: "is silver filling?", "show the newest rejected rows", "run a round of 50 customers". The tools read the pipeline (<code>pipeline_overview</code>, <code>analytics_values</code>, <code>topic_records</code>, <code>validate_setup</code>, <code>list_runs</code>, <code>data_settings</code>, <code>flink_statements</code>, <code>data_model</code>); only <code>run_round</code> writes rows, and <code>MCP_WRITE=false</code> removes it. <code>validate_setup</code> sends the one round-trip test message of the validation unless it is called with <code>canary=false</code>. <code>list_runs</code> shows the rounds of the pod that answers. The route has no login: keep it to a lab cluster.</p>
+      <h3>dbz_insurance and debezium_insurance</h3>
+      <p>These are not tables with customers. They are internal PostgreSQL objects for change data capture: the <b>publication</b> lists the tables whose changes are announced, the <b>replication slot</b> is Debezium's bookmark in the write-ahead log. Click <b>Debezium</b> in the flow picture to see both as tables. A slot nobody reads keeps WAL until the disk is full.</p>
     </section>
 
   </div>

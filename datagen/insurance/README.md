@@ -11,7 +11,7 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
                          ┌── CronJob (every minute, loops every 10 s) ─┐
  UI / API (2 replicas) ──┤                                             ├──► PostgreSQL ──Debezium──► insurance.bronze.*
                          └──────────── generator ──────────────────────┤                                  │
-                                                                       ├──► Kafka (insurance.bronze.customers_direct/policies)   Flink SQL
+                                                                       ├──► Kafka (insurance.bronze.customers_direct, policies_direct)   Flink SQL
                                                                        └──► Oracle (optional)                  │
                                    insurance.silver.* ◄── merge/enrich ◄─────────────────────────────────────┘
                                    insurance.silver.violations, insurance.gold.customer_kpis, insurance.gold.income_by_segment, insurance.gold.customers_per_minute
@@ -23,13 +23,13 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
 |---|---|
 | `app/` | FastAPI app (`api.py`), generator, sinks (`sinks/postgres|kafka|oracle.py`), `validation.py`, `cli.py` |
 | `app/templates`, `app/static` | UI: Connections, Generate, Live stream, Validate pipeline, Streaming Analytics, History, Guide (plain HTML, CSS and JavaScript, no build step) |
-| `openshift/datagen.yaml` | ConfigMap, PVC (RWX), Deployment (2 replicas), PDB, Service, Route, init Job, CronJob |
+| `openshift/datagen.yaml` | ConfigMap, ServiceAccount, PVC (RWX), Deployment (2 replicas), PDB, Service, Route, init Job, CronJob, optional Role and RoleBinding for the control of the scheduled stream |
 | `openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
 | `openshift/flink-topics.yaml` | Direct Kafka input and canary topics; Flink SQL creates the typed outputs |
 | `flink-sql/` | Silver and gold tables, merge (correct rows only), violations (rejected rows), policy enrichment, three gold aggregates from silver |
 | `flink-sql/compute-pool.json` | Dedicated `insurance-sql-pool` in the `insurance-demo` CMF environment |
 | `scripts/deploy.sh` | `STEP=secret|build|topics|app|connector|flink|all` |
-| `scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--kafka` to read the direct topics) |
+| `scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--reset-outputs` with it to delete the output topics and their schemas, `--kafka` to read the direct topics, `--infrastructure-only` for environment, catalog, database and pool) |
 | `scripts/validate.sh` | Runs `python -m app.cli validate` inside a pod |
 | `tests/` | pytest tests (`pytest`), no running service needed |
 
@@ -45,7 +45,7 @@ datagen/insurance/scripts/validate.sh          # end-to-end check
   ReadWriteMany PVC (`datagen-output`), so any replica can serve any job. The storage class must support RWX.
 * **Every 10 seconds**: a CronJob cannot run more often than once per minute. The CronJob
   `insurance-datagen-stream` therefore starts every minute and runs `stream --loop`, which generates a round every
-  `STREAM_INTERVAL_SECONDS` (10) for `STREAM_DURATION_SECONDS` (50), `concurrencyPolicy: Forbid`,
+  `STREAM_INTERVAL_SECONDS` (10) for `STREAM_DURATION_SECONDS` (50 in the manifest, 55 when the variable is not set), `concurrencyPolicy: Forbid`,
   `activeDeadlineSeconds: 58`. Each round inserts `STREAM_CUSTOMERS` new customers (+ policies) and applies
   `STREAM_UPDATES` updates so CDC shows `c` and `u` events. Sinks: `STREAM_SINKS` (default `postgres`).
 * **Init Job** `insurance-datagen-init`: creates the roles (`datagen`, `debezium` with REPLICATION), the database `insurance` (own database in the shared PostgreSQL instance, retail uses `retail`), schema `insurance`,
@@ -56,15 +56,16 @@ datagen/insurance/scripts/validate.sh          # end-to-end check
 
 The page `#analytics` reads Kafka only (PostgreSQL may be off): events per second per topic (end offsets sampled every 5 s into a
 ring buffer in the pod's memory, 24 h at most, plus a copy in the browser), silver and gold KPIs with the change since the last
-refresh, customers vs defective per source system (latest value per key of `AGGREGATE_TOPIC`), violations per rule (tail of
+refresh, customers per source system (latest value per key of `AGGREGATE_TOPIC`, which counts correct customers only), violations per rule (tail of
 `GOVERNANCE_TOPIC`) and the newest records of a chosen topic. API: `GET /api/analytics/overview?minutes=`,
-`GET /api/analytics/topic/{key}?limit=`. Kafka off or a missing topic answers `{available:false, reason}`.
+`GET /api/analytics/values?minutes=`, `GET /api/analytics/topic/{key}?limit=`. Kafka off or a missing topic answers `{available:false, reason}`.
 A long-lived consumer per pod keeps the silver and gold topics as a materialised view in memory (started by the first viewer, stopped 10 min after the last) and `GET /api/analytics/stream` pushes the changes as Server-Sent Events; the GET endpoints read the same memory and remain the fallback.
 
 ## Configuration (environment, see `.env.example`)
 
 `KAFKA_*`, `KAFKA_SCHEMA_REGISTRY_URL`, `POSTGRES_*` (+ `POSTGRES_ADMIN_*` for init), `ORACLE_*`, `CONNECT_URL`, `CMF_URL`,
-`CMF_ENVIRONMENT`, `OPENSHIFT_CONSOLE_URL` (optional, makes the pod name in the top bar a link to the console), topic names (`CDC_*`; `CURATED_*`, `GOVERNANCE_TOPIC` and `AGGREGATE_TOPIC` keep their old names and point to silver customers/policies, silver violations and gold customer_kpis; `GOLD_SEGMENT_TOPIC`, `GOLD_MINUTE_TOPIC`), `STREAM_*`.
+the switches `POSTGRES_ENABLED`, `KAFKA_ENABLED`, `ORACLE_ENABLED` (default false) and `SCHEMA_REGISTRY_ENABLED`, `CONNECT_ENABLED`, `FLINK_ENABLED` (default true),
+`CMF_ENVIRONMENT`, `OPENSHIFT_CONSOLE_URL` (optional, makes the pod name in the top bar a link to the console), topic names (`CDC_*`; `CURATED_*`, `GOVERNANCE_TOPIC` and `AGGREGATE_TOPIC` keep their old names and point to silver customers/policies, silver violations and gold customer_kpis; `GOLD_SEGMENT_TOPIC`, `GOLD_MINUTE_TOPIC`), `STREAM_*`, `REALISTIC_DATA`, `MCP_WRITE`.
 Empty values count as unset.
 
 `POSTGRES_JDBC_URL` and `ORACLE_JDBC_URL` are an optional second way to give the address (`jdbc:postgresql://host:5432/db?sslmode=require`,
@@ -75,8 +76,14 @@ Empty values count as unset.
 | Service | Role | Needed |
 | --- | --- | --- |
 | PostgreSQL, Kafka, Oracle | targets, the generator writes here | each one only if you send to it |
-| Schema Registry | holds the Avro schemas | for Avro; `KAFKA_MESSAGE_FORMAT=auto` (default) sends Avro when `KAFKA_SCHEMA_REGISTRY_URL` is set and JSON otherwise. A send into a topic that holds the other format is refused (UI: "Send anyway") |
+| Schema Registry | holds the Avro schemas | for Avro; `KAFKA_MESSAGE_FORMAT=auto` (default) sends Avro when `KAFKA_SCHEMA_REGISTRY_URL` is set and the registry is switched on, and JSON otherwise. A send into a topic that holds the other format is refused (UI: "Send anyway") |
 | Kafka Connect (`CONNECT_URL`), Flink via CMF (`CMF_URL`) | never written to | only read by "Validate pipeline" |
+
+Schema Registry, Kafka Connect and Flink can be switched off without removing their address: `SCHEMA_REGISTRY_ENABLED`, `CONNECT_ENABLED`,
+`FLINK_ENABLED` (all true by default). They also count as off while what they build on is off: Schema Registry and Flink while Kafka is
+off, Kafka Connect (Debezium) while Kafka or PostgreSQL is off. A service that is off is not checked and not validated; its probe
+answers with the state `disabled`. With the registry off and the format `auto`, messages are JSON. While `KAFKA_MESSAGE_FORMAT=avro`
+the registry cannot be switched off (the page and `PUT /api/connections` refuse it with 422).
 
 ### Connections page: environment first, changeable in the UI
 
@@ -84,6 +91,9 @@ Every connection value comes from the environment. The Connections page shows th
 replace it (for example another JDBC URL), test it without saving, and reset it. A saved change is written to
 `<OUTPUT_DIR>/connections.json` (mode 0600, on the shared volume) and is used by the UI and the API of every replica.
 The CronJob and the init Job never read that file, so a test against another database does not redirect the continuous stream.
+Every card has an on/off switch. It stores an override like any other setting, and a value equal to the one of the environment
+removes the override. A card that is off is grey and says "Off", or "Off with Kafka" when the service it builds on is off;
+`GET /api/connections` names these services per card in `needs` and `blocked_by`.
 Secrets can be written but are never returned by the API. `ALLOW_UI_CONNECTIONS=false` makes the page read-only; use that when
 the Route is reachable without login, because otherwise anybody who reaches the page can point the saved credentials at another host.
 
@@ -91,7 +101,7 @@ Each service is checked in four steps and the first failing one is named: variab
 login accepted, objects present (database, schema, tables, topics, subjects, connector, statements). Nothing is written.
 For PostgreSQL the page can create what is missing (database, schema, tables, grants, publication); an existing role keeps its password.
 
-Every card also lists what is there right now, read only: the three tables with their row counts, the publication and the
+Every card also lists what is there right now, read only: the two tables with their row counts, the publication and the
 replication slot (PostgreSQL); the topics of the pipeline with partitions and replication factor (Kafka); the subjects with their
 latest version (Schema Registry); every connector with its state and running tasks (Kafka Connect); every statement with its phase
 (Flink through CMF). The same list is in `facts.items` of `GET /api/probe`.
@@ -104,7 +114,7 @@ latest version (Schema Registry); every connector with its state and running tas
 | Generate | Size, language and the share of each defect; example rows before anything is written; files; send to a target |
 | Live stream | One round of new customers and updates, or a repeat every n seconds from the browser tab (1 to 3600 s) |
 | Validate pipeline | The deep check, each check with a sentence on why it matters |
-| History | Streaming rounds of every pod, the datasets still on the volume, and the newest rows in PostgreSQL for a look by eye |
+| History | Streaming rounds of the pod that answers (rounds started on the Live stream page; the CronJob runs in its own pods and is not listed), the datasets still on the volume, and the newest rows in PostgreSQL for a look by eye |
 | Logs | The newest log lines of the pod, filter by level, text or request id, change the level while it runs |
 
 **Generate is one shot, Live stream is continuous, and both use the same data settings.** Generate writes one dataset to files,
@@ -125,7 +135,7 @@ they were sent), `GET /api/rows?limit=&flagged=&changed=` (newest customers with
 ### Apache Kafka, Confluent Platform, Confluent Cloud
 
 The producer is the same for all three; address, security and CA differ. `KAFKA_FLAVOR` (`auto` by default: a `.confluent.cloud`
-address means Cloud, a Connect or CMF URL means Platform) only selects the checks and hints. Examples are in `.env.example` and in
+address means Cloud, a Schema Registry, Connect or CMF URL means Platform) only selects the checks and hints. Examples are in `.env.example` and in
 the Guide inside the application.
 
 | | Apache Kafka | Confluent Platform | Confluent Cloud |
@@ -151,7 +161,7 @@ Germany uses the same shapes in euro (no German source was used). Only new recor
 
 ## Rows the Schema Registry really refuses (`STREAM_SCHEMA_BREAKERS`, default 0.5 %)
 
-On the direct Kafka path with Avro, that share of customers is sent with a text income (`"about 50k"`). The Avro serializer, using the schema from Schema Registry, refuses them: they never reach the topic, the round counts them as `blocked` (not as errors) and the flow picture shows a real burst at the wall. Set `0` to switch it off. It only applies when the `kafka` sink is on (`STREAM_SINKS=postgres,kafka`); on the Debezium path PostgreSQL has already enforced the column types, so the registry never sees a wrong type there.
+In a streaming round (Live stream page, CronJob, `POST /api/stream/run`, MCP `run_round`) on the direct Kafka path with Avro, that share of customers is sent with a text income (`"about 50k"`). A send from the Generate page (`/send/...`) plants none and delivers every row. The Avro serializer, using the schema from Schema Registry, refuses them: they never reach the topic, the round counts them as `blocked` (not as errors) and the flow picture shows a real burst at the wall. Set `0` to switch it off. It only applies when the `kafka` sink is on (`STREAM_SINKS=postgres,kafka`); on the Debezium path PostgreSQL has already enforced the column types, so the registry never sees a wrong type there.
 
 ## MCP server: let Claude read and run the demo (`/mcp`)
 
@@ -166,13 +176,13 @@ claude mcp add --scope user --transport http insurance https://<route>/mcp
 | `pipeline_overview` | live counts and rates of every topic, last N minutes | no |
 | `analytics_values` | age, income, marital status and e-mail provider distributions of silver and failed | no |
 | `topic_records` | newest records of one topic (`bronze_customers`, `silver_customers`, `silver_violations`, `gold_kpis`, ...) | no |
-| `validate_setup` | the end to end validation, every check | no |
-| `list_runs` | newest generator rounds | no |
+| `validate_setup` | the end to end validation, every check | no, except the round-trip test message (`canary=false` switches it off) |
+| `list_runs` | newest streaming rounds of the pod that answers | no |
 | `data_settings` | realistic data, defect shares, schema breaker share | no |
 | `flink_statements`, `data_model` | what each statement reads, writes and checks; the layers and topics | no |
 | `run_round` | one streaming round now | **yes** |
 
-Every tool calls the matching REST route of the app in process, so it answers like the page does. `MCP_WRITE=false` removes `run_round` (read only). There is **no login on the route**: fine for a lab cluster, put authentication in front of it (OpenShift OAuth proxy, route allow list) before exposing it elsewhere. `GET /mcp` lists the tools without a client.
+Every tool calls the matching REST route of the app in process, so it answers like the page does. `MCP_WRITE=false` removes `run_round`, the only tool that writes rows. There is **no login on the route**: fine for a lab cluster, put authentication in front of it (OpenShift OAuth proxy, route allow list) before exposing it elsewhere. `GET /mcp` lists the tools without a client.
 
 ## Debezium objects in PostgreSQL (`GET /api/cdc`)
 
@@ -237,14 +247,16 @@ page applies the rules to the real fields and does not read the `Governance` col
   hits per rule (`quality`).
 - **Both sources feed Flink,** as the two merge statements do. A customer written to PostgreSQL and to Kafka arrives twice, once
   per source system.
-- **Wrong type at the wall:** with Kafka in Avro, `STREAM_SCHEMA_BREAKERS` (0.5 %) of the customers are sent with the income as
+- **Wrong type at the wall:** in a streaming round with Kafka in Avro, `STREAM_SCHEMA_BREAKERS` (0.5 %) of the customers are sent with the income as
   text ("about 50k") where the schema wants a number. The Avro serializer refuses them against the schema in Schema Registry;
   they are counted as blocked and never reach the topic. With a few rows per round that is rare, so the switch "Also try a row
   with the wrong shape" checks one damaged row against the real schema in every round. That demonstration row is never sent.
+  A send from the Generate page never carries such rows.
 - **Size:** the picture is one drawing that is scaled as a whole. Below a window width of about 1280 px it keeps its size and
   scrolls sideways inside its card.
 
-Stations that this setup does not have are drawn dashed and labelled. In the real Flink statements a defective customer does not
+Stations that are not in use (switched off, no address, or not answering) are greyed out and labelled, and no bubble travels
+there: the rows of a round end where they really end. In the real Flink statements a defective customer does not
 reach the silver topic; it only produces violation events. The Debezium logo is the project's own; Schema Registry has no logo of
 its own, so it has a drawn symbol.
 
@@ -312,7 +324,10 @@ each. After that a line appears only when something happens:
   refused request is a WARNING with the reason, an unexpected error an ERROR with its traceback and request id.
 - `LOG_LEVEL=DEBUG` adds every request. `LOG_FORMAT=json` writes one JSON object per line and no block (the facts are in the
   event `started`).
-- `PUBLIC_URL` is the address users open (for example the Route). Without it the block shows the address the server listens on.
+- `PUBLIC_URL` is the address users open (for example the Route). Without it the block shows the address the server listens on;
+  inside a pod it says that the page is reached through the Route or Service of the deployment.
+- Schema Registry, Kafka Connect and Flink show their address, "not set", or "off" when the address is set but the service or what
+  it builds on is switched off.
 - The release is the git commit and build time that `scripts/deploy.sh` passes to the image build (`APP_RELEASE`, `APP_BUILT`).
   Without them the block says how old the newest application file is. `GET /healthz` returns the same release.
 
@@ -383,7 +398,7 @@ ones in the file. This part was tested against a simulated Kubernetes API only.
 
 ## Tested and not tested
 
-Tested locally: unit tests (310, including characterization tests that pin the original Kafka and Oracle variables, schemas and
+Tested locally: unit tests (350+, including characterization tests that pin the original Kafka and Oracle variables, schemas and
 table names), PostgreSQL, Kafka JSON and Avro with Schema Registry (Apache Kafka in Docker), Oracle Free, Debezium CDC, `validate`,
 governance SQL in Flink 2.3 batch mode. Tested on OpenShift with Confluent Platform (SASL_SSL, private CA): connection checks for
 PostgreSQL, Kafka, Schema Registry, Connect and CMF, an Avro send and a PostgreSQL write from inside the cluster, and database
@@ -396,8 +411,7 @@ of a running pod: the connection check of all services with their live lists, a 
 the validation (40 of 40 checks passed) and the schema versions of 25 subjects. The image was not rebuilt for this.
 
 Known and not changed: the web page and the API have no login, so anyone who can reach the Route can use them (a stored password
-is no longer sent to a changed address, see the connection settings); `reconcile.freshness` reports a negative delay as passed;
-the checks named `reconcile.*` can warn but never fail.
+is no longer sent to a changed address, see the connection settings).
 
 Not tested: Confluent Cloud against a real cluster (only the configuration checks and the client configuration are covered by unit
 tests), and the Oracle path after the Connections page was added (the Oracle sink code itself is unchanged).

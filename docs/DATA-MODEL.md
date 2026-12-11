@@ -16,7 +16,7 @@ RETAIL     PG retail.customers, retail.orders
              --Flink 04-sales-by-country (join)------> retail.gold.sales_by_country                         (gold, upsert by country)
            Datagen connector cfk-connect-retail-datagen --> retail.bronze.users_datagen                     (bronze, Avro sample users)
 
-INSURANCE  PG insurance.customers, insurance.policies   (+ insurance.generator_runs, not replicated)
+INSURANCE  PG insurance.customers, insurance.policies   (nothing else is created; the round history lives in the memory of the pods)
              --Debezium cfk-connect-insurance-postgres-> insurance.bronze.customers, insurance.bronze.policies
            generator Kafka sink -----------------------> insurance.bronze.customers_direct, insurance.bronze.policies_direct   (optional second source)
              --Flink 20-customers-merge (4 rules, WHERE passes)--> insurance.silver.customers (correct rows only, upsert by source_system + cust_id)
@@ -36,7 +36,6 @@ INSURANCE  PG insurance.customers, insurance.policies   (+ insurance.generator_r
 | PG table | `retail.retail.orders` | same | same | source of truth for orders; silver and gold lose their input |
 | PG table | `insurance.insurance.customers` (database.schema.table) | `datagen/insurance` (`app.cli init-db`) | slot `debezium_insurance`, publication `dbz_insurance` | source of truth; silver customers, violations and gold lose input |
 | PG table | `insurance.insurance.policies` | same | same | source of truth; silver policies_enriched loses input |
-| PG table | `insurance.insurance.generator_runs` | same | not replicated | only the generator run log |
 | Slot / publication | `debezium_retail` / `dbz_retail`, `debezium_insurance` / `dbz_insurance` | setup job / init-db | - | dropping a slot loses the read position: Debezium takes a new snapshot, topics get duplicates (replay) unless they are recreated. An unused slot also makes PostgreSQL keep WAL until the disk is full. |
 
 ### What `dbz_insurance` and `debezium_insurance` are
@@ -85,7 +84,7 @@ Avro subjects in Schema Registry follow the topic name (`<topic>-key`, `<topic>-
 | `22-policies-enriched.sql` | `insurance-policies` | streaming INSERT, left join | bronze policies, silver customers | `insurance.silver.policies_enriched` | tracks active policy and customer state by key; PostgreSQL deletes retract the corresponding current-state rows |
 | `23-gold-kpis.sql` | `insurance-gold-kpis` | streaming INSERT, GROUP BY | silver customers | `insurance.gold.customer_kpis` | upsert, one row per source system |
 | `24-gold-segments.sql` | `insurance-gold-segments` | streaming INSERT, GROUP BY | silver customers | `insurance.gold.income_by_segment` | upsert per segment |
-| `25-gold-minute.sql` | `insurance-gold-minute` | streaming INSERT, tumbling window | silver customers | `insurance.gold.customers_per_minute` | upsert per source and minute |
+| `25-gold-minute.sql` | `insurance-gold-minute` | streaming INSERT, GROUP BY the minute of `changed_at` | silver customers | `insurance.gold.customers_per_minute` | upsert per source and minute: the customers last changed in that minute |
 
 ## 5. Impact of the data, read this before changing something
 

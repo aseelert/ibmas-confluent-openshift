@@ -1,0 +1,2 @@
+# copied in by scripts/deploy.sh for the image build, lives in docs/explainer.html
+app/static/explainer.html

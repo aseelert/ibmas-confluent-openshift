@@ -61,7 +61,7 @@ def request_body(schema: dict[str, Any]) -> dict[str, str]:
 
 
 def registry_address(cfg: Settings) -> str:
-    url = (cfg.KAFKA_SCHEMA_REGISTRY_URL or "").strip().rstrip("/")
+    url = (cfg.registry_url or "").strip().rstrip("/")
     return mask_url(url) if url else "http://localhost:8081"
 
 
@@ -81,7 +81,7 @@ def export(cfg: Optional[Settings] = None) -> dict[str, Any]:
         items.append({"subject": g["subject"], "topic": g["topic"], "name": g["name"], "file": g["file"], "schema": g["schema"],
                       "fields": schema_lib.fields_of(g["schema"]), "avsc": avsc_text(g["schema"]), "body": request_body(g["schema"]),
                       "curl": curl_command(g["subject"], g["schema"], cfg)})
-    return {"registry": registry_address(cfg), "configured": bool(cfg.KAFKA_SCHEMA_REGISTRY_URL), "schemas": items}
+    return {"registry": registry_address(cfg), "configured": bool(cfg.registry_url), "schemas": items}
 
 
 def write_avsc_files(directory: str | Path, cfg: Optional[Settings] = None) -> list[Path]:
@@ -107,7 +107,7 @@ class RegistryError(Exception):
 class Registry:
     def __init__(self, cfg: Optional[Settings] = None):
         cfg = cfg or settings
-        self.url = (cfg.KAFKA_SCHEMA_REGISTRY_URL or "").strip().rstrip("/")
+        self.url = (cfg.registry_url or "").strip().rstrip("/")
         auth = cfg.schema_registry_auth
         self.auth = tuple(auth.split(":", 1)) if auth and ":" in auth else None
         ca = cfg.KAFKA_SSL_CA_LOCATION
@@ -189,15 +189,15 @@ def make_registry(cfg: Optional[Settings] = None) -> Registry:
 
 
 def _unavailable(cfg: Settings) -> Optional[dict[str, Any]]:
-    if not (cfg.KAFKA_SCHEMA_REGISTRY_URL or "").strip():
+    if not (cfg.registry_url or "").strip():
         return {"configured": False, "ok": False, "outcome": "unconfigured",
-                "message": "No Schema Registry address is set. Set KAFKA_SCHEMA_REGISTRY_URL, or on the page Connections the tab Schema Registry."}
+                "message": cfg.why_off("registry") + ". Change it on the page Connections (card Schema Registry) or in the environment."}
     return None
 
 
 def _trouble(e: Exception, cfg: Settings) -> dict[str, Any]:
     """An answer for a registry that cannot be reached or that answers with an error nobody expected."""
-    url = mask_url(cfg.KAFKA_SCHEMA_REGISTRY_URL or "")
+    url = mask_url(cfg.registry_url or "")
     if isinstance(e, RegistryError):
         text = f"The Schema Registry at {url} answered HTTP {e.status}: {e.message}"
     else:
@@ -245,7 +245,7 @@ def register_missing(cfg: Optional[Settings] = None, reg: Optional[Registry] = N
             results.append(r)
             log.info("schema_register", subject=r["subject"], status=r["status"], id=r["id"], version=r["version"])
     except (RegistryError, requests.RequestException) as e:
-        return {**_trouble(e, cfg), "registry": mask_url(cfg.KAFKA_SCHEMA_REGISTRY_URL or ""), "results": []}
+        return {**_trouble(e, cfg), "registry": mask_url(cfg.registry_url or ""), "results": []}
     n = sum(1 for r in results if r["status"] == "registered")
     bad = [r for r in results if r["status"] == "failed"]
     if bad:
@@ -255,7 +255,7 @@ def register_missing(cfg: Optional[Settings] = None, reg: Optional[Registry] = N
     else:
         msg = "Both subjects exist already. Nothing was registered."
     return {"configured": True, "ok": not bad, "outcome": "failed" if bad else ("registered" if n else "existed"), "message": msg,
-            "registry": mask_url(cfg.KAFKA_SCHEMA_REGISTRY_URL or ""), "results": results}
+            "registry": mask_url(cfg.registry_url or ""), "results": results}
 
 
 # ---- the schema evolution demo ------------------------------------------------------------------------------------------------
@@ -304,7 +304,7 @@ def demo_state(cfg: Optional[Settings] = None, reg: Optional[Registry] = None) -
     subject = demo_subject(cfg)
     out: dict[str, Any] = {"subject": subject, "configured": True, "reachable": True, "error": None, "blocked": demo_blocked(subject, cfg),
                            "exists": False, "versions": [], "compatibility": None, "compatibility_source": None, "mode": None,
-                           "next": None, "steps": {}, "registry": mask_url(cfg.KAFKA_SCHEMA_REGISTRY_URL or "")}
+                           "next": None, "steps": {}, "registry": mask_url(cfg.registry_url or "")}
     unconfigured = _unavailable(cfg)
     if unconfigured:
         out.update(configured=False, error=unconfigured["message"])

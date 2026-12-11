@@ -62,15 +62,22 @@ def client_config(client_id: str, s=None) -> dict[str, Any]:
     return cfg
 
 
+REGISTRY_TIMEOUT_SECONDS = 8
+
+
 def schema_registry_client(s=None):
     s = s or settings
     tls.install()
     from confluent_kafka.schema_registry import SchemaRegistryClient
-    conf = {"url": s.KAFKA_SCHEMA_REGISTRY_URL}
+    conf = {"url": s.registry_url}
     if s.KAFKA_SSL_CA_LOCATION:
         conf["ssl.ca.location"] = s.KAFKA_SSL_CA_LOCATION
     if s.schema_registry_auth:
         conf["basic.auth.user.info"] = s.schema_registry_auth
+    # Without these the client waits for ever on a registry that accepts the connection and stays silent: a round, a read-back
+    # or the analytics reader would then hold its thread for good.
+    conf["timeout"] = REGISTRY_TIMEOUT_SECONDS
+    conf["max.retries"] = 1
     return SchemaRegistryClient(conf)
 
 
@@ -136,9 +143,9 @@ class KafkaSink:
 
     def test_registry(self) -> tuple[bool, str]:
         """Does the Schema Registry answer? An Avro send registers the schema there before the first record."""
-        url = (settings.KAFKA_SCHEMA_REGISTRY_URL or "").rstrip("/")
+        url = (settings.registry_url or "").rstrip("/")
         if not url:
-            return False, "Avro needs a Schema Registry: set KAFKA_SCHEMA_REGISTRY_URL or send as JSON"
+            return False, f"Avro needs a Schema Registry. {settings.why_off('registry')}: set it, switch it on, or send as JSON"
         auth = tuple(settings.schema_registry_auth.split(":", 1)) if settings.schema_registry_auth else None
         try:
             r = tls.session(settings.KAFKA_SSL_CA_LOCATION).get(f"{url}/subjects", timeout=8, auth=auth)
@@ -195,8 +202,11 @@ class KafkaSink:
         lock = threading.Lock()
         state = {"ok": 0, "errors": []}
         self._stopped = None
-        self._blocked, self._blocked_reason, self._blocked_record = 0, "", None
-        breakers = settings.STREAM_SCHEMA_BREAKERS if (kind == "customers" and self.message_format == "avro") else 0
+        if not hasattr(self, "_blocked"):
+            self._reset_blocked()
+        # Rows with a wrong type are planted only in streaming rounds (service.stream_round sets `plant`). A one-shot send from the
+        # Generate page delivers every row: there, 99 of 100 would read like a failure.
+        breakers = settings.STREAM_SCHEMA_BREAKERS if (getattr(self, "plant", False) and kind == "customers" and self.message_format == "avro") else 0
         waiting: list[str] = []                         # records in a row the registry did not take
 
         def on_delivery(err, msg):
@@ -220,6 +230,7 @@ class KafkaSink:
             except Exception as e:
                 if planted and (isinstance(e, (ValueError, TypeError)) or type(e).__name__ == "SerializationError"):
                     self._blocked += 1                  # the wall did its job: counted, not an error
+                    self._blocked_ids.add(r.get(id_field))
                     self._blocked_record = {k: v for k, v in r.items()}
                     self._blocked_reason = f"AnnualIncome={r['AnnualIncome']!r} is text, the Avro schema requires double: {scrub(e)[:160]}"
                     continue
@@ -231,7 +242,7 @@ class KafkaSink:
                 waiting.append(f"serialize {id_field}={r.get(id_field)}: {scrub(e)[:300]}")
                 if len(waiting) < MAX_REGISTRY_FAILURES:
                     continue
-                url = mask_url(settings.KAFKA_SCHEMA_REGISTRY_URL or "")
+                url = mask_url(settings.registry_url or "")
                 what = "answered with an error" if type(e).__name__ == "SchemaRegistryError" else "not reachable"
                 self._stopped = (f"Schema Registry {what}: {scrub(e)[:300]} ({url}), stopped after {n + 1} of {len(records)} {kind} "
                                  f"records, {len(waiting)} failed attempts in a row")
@@ -253,7 +264,12 @@ class KafkaSink:
             state["errors"] += waiting
         return state["ok"], state["errors"]
 
+    def _reset_blocked(self) -> None:
+        """Rows refused on purpose, counted over one write (customers and policies), so the policies must not reset them."""
+        self._blocked, self._blocked_reason, self._blocked_record, self._blocked_ids = 0, "", None, set()
+
     def write(self, customers: list[dict], policies: list[dict], locale: str = "en_US") -> WriteResult:
+        self._reset_blocked()
         if not self.enabled:
             return WriteResult(self.name, False, message="Kafka is not enabled (KAFKA_ENABLED=false)")
         if self.error:
@@ -265,20 +281,27 @@ class KafkaSink:
             clash = self.format_conflict([settings.KAFKA_CUSTOMER_TOPIC, settings.KAFKA_POLICY_TOPIC])
             if clash:
                 log.error("kafka_format_conflict", message=clash[:200])
-                return WriteResult(self.name, False, message=clash, errors=[clash])
+                return WriteResult(self.name, False, message=clash)       # the reason once, not again as an error line
             lang = locales.code(locale)                                    # "en" or "de", whichever spelling came in
             customers = [{**c, "Locale": lang} for c in customers]         # new dicts: the other sinks get the same lists
             policies = [{**p, "Locale": lang} for p in policies]
             c_ok, c_err = self._send(settings.KAFKA_CUSTOMER_TOPIC, "customers", customers, "CustID", CUSTOMER_SCHEMA["fields"])
             if self._stopped:                           # the policies need the same registry: do not wait for it a second time
                 return WriteResult(self.name, False, c_ok, 0, self._stopped, c_err)
+            blocked, why = self._blocked, self._blocked_reason
+            if blocked:                                 # a refused customer is not on the topic: its policy would point at nobody
+                policies = [p for p in policies if p.get("CustID") not in self._blocked_ids]
             p_ok, p_err = self._send(settings.KAFKA_POLICY_TOPIC, "policies", policies, "ContractID", POLICY_SCHEMA["fields"])
             errors = c_err + p_err
-            blocked, why = getattr(self, "_blocked", 0), getattr(self, "_blocked_reason", "")
-            return WriteResult(self.name, not errors and c_ok + blocked == len(customers) and p_ok == len(policies), c_ok, p_ok,
-                               f"{c_ok}/{len(customers)} customers and {p_ok}/{len(policies)} policies delivered as {self.message_format.upper()}"
-                               + (f", {blocked} refused by the schema (planted text income)" if blocked else ""),
-                               errors, blocked=blocked, blocked_reason=why, blocked_record=getattr(self, "_blocked_record", None))
+            fmt, wanted = self.message_format.upper(), len(customers) - blocked
+            ok = not errors and c_ok == wanted and p_ok == len(policies)
+            text = (f"{c_ok} customers and {p_ok} policies delivered as {fmt}" if ok else
+                    f"{c_ok} of {wanted} customers and {p_ok} of {len(policies)} policies delivered as {fmt}"
+                    + (f", {wanted - c_ok + len(policies) - p_ok} failed" if not errors else ""))
+            if blocked:
+                text += (f", {blocked} customer{'s' if blocked != 1 else ''} with a text income refused on purpose by the Avro schema "
+                         f"(STREAM_SCHEMA_BREAKERS {settings.STREAM_SCHEMA_BREAKERS:g} %), {'their policies' if blocked != 1 else 'its policy'} not sent")
+            return WriteResult(self.name, ok, c_ok, p_ok, text, errors, blocked=blocked, blocked_reason=why, blocked_record=self._blocked_record)
         except Exception as e:
             log.error("kafka_write_failed", error=str(e))
             return WriteResult(self.name, False, message=f"Kafka write failed: {e}", errors=[str(e)])
@@ -328,7 +351,9 @@ class KafkaSink:
 
     def format_conflict(self, topics: list[str]) -> str:
         """'' when the topics can take this send, else the reason it would break their readers."""
-        if self.force:
+        # The format this deployment is set to always goes through: after one forced send of the other format the topic would
+        # otherwise refuse the configured one for good, and the scheduled stream (which cannot force) would fail every round.
+        if self.force or self.message_format == settings.kafka_message_format:
             return ""
         for t in topics:
             have = self.topic_format(t)
@@ -378,7 +403,7 @@ class KafkaSink:
                     msgs.append(m)
             if not msgs:
                 out["problems"].append(f"no messages found in {topic} to check")
-            registry = schema_registry_client() if settings.KAFKA_SCHEMA_REGISTRY_URL else None
+            registry = schema_registry_client() if settings.registry_url else None
             deser = None
             if registry is not None:
                 from confluent_kafka.schema_registry.avro import AvroDeserializer
@@ -441,7 +466,7 @@ class KafkaSink:
     def registry_compatible(self, topic: str, schema: dict) -> tuple[bool, str]:
         """Before an Avro send: is the generator's schema compatible with what the registry already holds for this subject?
         A subject that does not exist yet is fine (the send registers it)."""
-        if self.message_format != "avro" or not settings.KAFKA_SCHEMA_REGISTRY_URL:
+        if self.message_format != "avro" or not settings.registry_url:
             return True, ""
         try:
             from confluent_kafka.schema_registry import Schema

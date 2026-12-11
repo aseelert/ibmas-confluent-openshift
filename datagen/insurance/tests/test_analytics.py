@@ -385,6 +385,7 @@ class FakeConsumer:
 
 def test_consumer_lifecycle_start_stop_restart_and_no_reread(monkeypatch):
     monkeypatch.undo()
+    monkeypatch.setattr(an.settings, "KAFKA_ENABLED", True)          # with Kafka off the reader does not start
     FakeConsumer.created = 0
     lv = an.Live(factory=FakeConsumer, idle_seconds=60, poll_seconds=0.01)
     lv.touch()
@@ -411,6 +412,7 @@ def test_consumer_lifecycle_start_stop_restart_and_no_reread(monkeypatch):
 
 def test_consumer_stops_without_viewers(monkeypatch):
     monkeypatch.undo()
+    monkeypatch.setattr(an.settings, "KAFKA_ENABLED", True)
     lv = an.Live(factory=FakeConsumer, idle_seconds=0.2, poll_seconds=0.01)
     lv.touch()
     for _ in range(100):
@@ -457,6 +459,7 @@ def test_the_end_of_a_transactional_partition_is_recognised():
 
 def test_the_lag_is_read_from_the_cache_and_a_reader_that_stays_behind_marks_the_values_as_partial(monkeypatch):
     monkeypatch.undo()                                          # the real Live.touch, like the lifecycle test
+    monkeypatch.setattr(an.settings, "KAFKA_ENABLED", True)
     seen = []
 
     class Cached(FakeConsumer):

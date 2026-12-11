@@ -119,6 +119,8 @@ def cluster(tmp_path, monkeypatch):
     for k in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy", "KUBERNETES_SERVICE_HOST", "CRON_NAME", "CRON_CONFIGMAP"):
         monkeypatch.delenv(k, raising=False)
     monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    for k in ("POSTGRES_ENABLED", "KAFKA_ENABLED", "ORACLE_ENABLED"):          # the environment the CronJob would read
+        monkeypatch.setenv(k, "true")
     monkeypatch.setenv("KUBE_API_URL", f"http://127.0.0.1:{srv.server_port}")
     monkeypatch.setenv("KUBE_TOKEN_FILE", str(token))
     monkeypatch.setenv("KUBE_NAMESPACE_FILE", str(ns))
@@ -274,6 +276,12 @@ def test_settings_are_patched_as_strings_and_nothing_else_changes(client, cluste
     out = r.json()
     assert out["settings"]["STREAM_SINKS"] == "postgres,kafka" and "POSTGRES_HOST" not in out["settings"]
     assert "restart" in out["note"] and "next run" in out["note"] and sorted(out["changed"]) == sorted(body)
+
+
+def test_a_target_that_is_off_in_the_environment_is_refused(client, cluster, monkeypatch):
+    monkeypatch.setenv("KAFKA_ENABLED", "false")
+    r = client.put("/api/cron/settings", json={"STREAM_SINKS": "postgres,kafka"})
+    assert r.status_code == 422 and "KAFKA_ENABLED" in r.text and not _asked(cluster, "PATCH", "configmaps")
 
 
 def test_one_key_sends_one_key(client, cluster):

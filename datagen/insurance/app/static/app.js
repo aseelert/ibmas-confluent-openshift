@@ -8,8 +8,17 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '
 const fmt = n => Number(n ?? 0).toLocaleString('en-US');
 const j = async (url, opt) => {
   let r;
-  try { r = await fetch(url, opt); }
-  catch (err) { throw new Error('The application does not answer (' + (err.message || 'network error') + '). Is the pod running?'); }
+  // A read is tried three times before anything is said: a pod that restarts or a route that switches to the other replica
+  // is over in a second or two and must not paint an error into the page.
+  const read = !opt || !opt.method || opt.method === 'GET';
+  for (let n = 0; ; n++) {
+    try { r = await fetch(url, opt); break; }
+    catch (err) {
+      if (read && n < 2) { await new Promise(res => setTimeout(res, 700 * (n + 1))); continue; }
+      const e = new Error('No answer from the application right now. ' + (read ? 'The page tries again with the next refresh.' : 'Nothing was changed: try again in a moment.'));
+      e.network = true; throw e;
+    }
+  }
   const t = await r.text(); let b;
   try { b = JSON.parse(t); } catch { b = {detail: t.slice(0, 300)}; }
   if (!r.ok) {
@@ -89,15 +98,17 @@ document.addEventListener('keydown', e => {
   if (!$('dlg').hidden) closeDlg(false); else if (!$('drawer').hidden) closeDrawer();
 });
 
+/* Is a part of the stack in use? Off when its own switch is off or what it builds on is off (Schema Registry without Kafka).
+   Pages ask this before they read anything from it: a part that is switched off is greyed out, not asked and not reported
+   as an error. While the settings are not loaded yet the answer is yes. */
+function stackOn(id) { const s = conn && conn.services.find(x => x.id === id); return !s || (!!s.enabled && !(s.blocked_by || []).length); }
+const OFF_NOTE = name => `<div class="empty off-note"><b>${esc(name)} is switched off.</b> Nothing is read from it. Switch it on under <a href="#connections">Connections</a>.</div>`;
+
 /* ---- connections ------------------------------------------------------------------------------------------------------ */
-const ICON = {
-  postgres: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><ellipse cx="12" cy="6" rx="7" ry="3"/><path d="M5 6v6c0 1.700 3.100 3 7 3s7-1.300 7-3V6M5 12v6c0 1.700 3.100 3 7 3s7-1.300 7-3v-6"/></svg>',
-  kafka: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><circle cx="8" cy="12" r="2.300"/><circle cx="8" cy="4.500" r="1.800"/><circle cx="8" cy="19.500" r="1.800"/><circle cx="16.500" cy="8" r="1.800"/><circle cx="16.500" cy="16" r="1.800"/><path d="M8 6.300v3.400M8 14.300v3.400M10 11l4.900-2.200M10 13l4.900 2.200"/></svg>',
-  schema_registry: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M7 3.500h7.500L19 8v12.500H7z"/><path d="M14.500 3.500V8H19M10 12.500h6M10 16h6"/></svg>',
-  oracle: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.700"><rect x="3.500" y="7.500" width="17" height="9" rx="4.500"/></svg>',
-  connect: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3.500v4M15 3.500v4M6.500 7.500h11V12a5.500 5.500 0 0 1-11 0zM12 17.500v3"/></svg>',
-  flink: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h6l4 10h6M4 17h6l1.200-3M14 7h6M12.800 10l1.200-3"/></svg>',
-};
+/* The product logos of logos.js, the same as in the picture on the Live stream page. A getter, so every use gets its own copy. */
+const BRAND = {postgres: 'pg', kafka: 'topic', schema_registry: 'sr', oracle: 'or_mark', connect: 'dbz', flink: 'flink'};
+const ICON = {};
+Object.keys(BRAND).forEach(id => Object.defineProperty(ICON, id, {get: () => logoSvg(BRAND[id])}));
 const STATE_LABEL = {ready: 'Ready', attention: 'Needs attention', down: 'Not working', disabled: 'Off', unconfigured: 'Not configured', checking: 'Checking'};
 const DOWN_LABEL = {config: 'Settings incomplete', network: 'Unreachable', auth: 'Login failed'};
 const stateLabel = p => p.state === 'down' ? (DOWN_LABEL[(p.stages.find(s => s.status === 'fail') || {}).id] || 'Not working') : STATE_LABEL[p.state];
@@ -129,17 +140,25 @@ function serviceCard(svc) {
   const p = probes[svc.id], state = p ? p.state : 'checking', [srcCls, srcTxt] = sourceOf(svc);
   const target = p && p.target ? p.target : '';
   const provision = p && p.actions.includes('provision') && conn.editable;
-  return `<article class="card svc s-${state}" data-svc="${svc.id}" tabindex="0" role="button" aria-label="${esc(svc.label)}: open settings">
-    <div class="svc-top"><div class="svc-icon">${ICON[svc.id] || ''}</div>
+  // The switch shows what is in effect: a service whose base is off (Schema Registry without Kafka) is off too and cannot be
+  // switched on by itself.
+  const blocked = svc.blocked_by || [], on = !!svc.enabled && !blocked.length;
+  const why = blocked.length ? `Off because ${blocked.join(' and ')} ${blocked.length > 1 ? 'are' : 'is'} switched off. Switch ${blocked.length > 1 ? 'them' : 'it'} on first.`
+    : !conn.editable ? 'Set by the environment. Changing it here is switched off in this deployment.'
+    : on ? `Switch ${svc.label} off: this page and the API stop using it.` : `Switch ${svc.label} on.`;
+  const toggle = svc.enabled_key ? `<label class="switch svc-switch ${on ? '' : 'is-off'}" title="${esc(why)}"><input type="checkbox" class="svc-toggle" ${on ? 'checked' : ''} ${blocked.length || !conn.editable ? 'disabled' : ''} aria-label="${esc(svc.label)} on or off"><span>${on ? 'On' : 'Off'}</span></label>` : '';
+  return `<article class="card svc s-${state}${on ? '' : ' is-off'}" data-svc="${svc.id}" tabindex="0" role="button" aria-label="${esc(svc.label)}: open settings">
+    <div class="svc-top"><div class="svc-icon plogo">${ICON[svc.id] || ''}</div>
       <div class="grow"><h3>${esc(svc.label)}${p && p.facts.flavor_label && svc.id === 'kafka' ? ` <span class="tag">${esc(p.facts.flavor_label)}</span>` : ''}${INFO_ONLY[svc.id] ? ` <span class="tag">${INFO_ONLY[svc.id]}</span>` : ''}</h3><p class="svc-role">${esc(svc.role)}</p></div>
-      <span class="pill pill-${state}">${esc(p ? stateLabel(p) : 'Checking')}</span></div>
-    <div class="svc-target"><span class="mono" title="${esc(target)}">${esc(target || 'no address set')}</span><span class="tag ${srcCls ? 'tag-' + srcCls : ''}">${srcTxt}</span></div>
+      <span class="pill pill-${state}">${esc(!p ? 'Checking' : state === 'disabled' && blocked.length ? 'Off with ' + blocked.join(', ') : stateLabel(p))}</span></div>
+    <div class="svc-target"><span class="mono" title="${esc(target)}">${esc(target || 'no address set')}</span><span class="tag ${srcCls ? 'tag-' + srcCls : ''}">${srcTxt}</span>${toggle}</div>
     ${stepper(p)}
     <p class="svc-msg">${esc(p ? p.headline : 'Checking the connection …')}</p>
     ${itemsList(p, 3, false)}
     <div class="svc-foot">
       <button class="btn btn-sm" type="button" data-act="edit">${conn.editable ? 'Settings' : 'View settings'}</button>
       <button class="btn btn-sm btn-ghost" type="button" data-act="check">Check again</button>
+      ${EXPLAIN[svc.id] && window.DATAGEN.explainer ? `<a class="svc-how" data-act="how" href="${esc(window.DATAGEN.explainer)}#/${EXPLAIN[svc.id]}" target="_blank" rel="noopener" title="Opens the solution guide in a new tab">How it works</a>` : ''}
       ${provision ? `<button class="btn btn-sm btn-primary" type="button" data-act="provision">${p.stages.some(s => s.id === 'auth' && s.status === 'fail') ? 'Create user and database' : 'Create database and tables'}</button>` : ''}
       <span class="ms num">${p ? p.ms + ' ms' : ''}</span></div>
   </article>`;
@@ -155,6 +174,7 @@ function renderServices() {
   $('overrideText').innerHTML = `<b>${conn.overrides} setting${conn.overrides === 1 ? '' : 's'} changed here</b> instead of the environment: ` +
     conn.services.filter(s => s.overridden.length).map(s => esc(s.label)).join(', ') + '.';
   const kafkaOn = (conn.services.find(s => s.id === 'kafka') || {}).enabled;
+  if ($('platformMine')) $('platformMine').hidden = !kafkaOn;
   document.querySelectorAll('#platformTable [data-fl]').forEach(el => el.classList.toggle('me', kafkaOn && el.dataset.fl === conn.kafka_flavor));
   const list = Object.values(probes), c = k => list.filter(p => p.state === k).length;
   const badge = $('navBadge');
@@ -177,7 +197,6 @@ const FLOW = {w: 144, h: 56, nodes: [
   edges: [['gen', 'postgres', 'M152 108C164 108 160 40 172 40'], ['postgres', 'connect', 'M316 40H336'], ['connect', 'kafka', 'M408 68V90'],
     ['gen', 'kafka', 'M152 118H336'], ['kafka', 'flink', 'M480 118H500'], ['gen', 'oracle', 'M152 128C164 128 160 196 172 196'],
     ['kafka', 'schema_registry', 'M408 146V168']]};
-const GEN_ICON = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 5 5.800v5.400c0 4.300 2.900 7.700 7 9.300 4.100-1.600 7-5 7-9.300V5.800L12 3z"/></svg>';
 const nodeState = id => id === 'gen' ? 'gen' : !probes[id] ? 'checking' : ['ready', 'attention', 'down'].includes(probes[id].state) ? probes[id].state : 'off';
 const NODE_TEXT = {gen: 'this pod', checking: 'checking …', ready: 'ready', attention: 'check', off: 'not in use'};
 function renderFlow() {
@@ -189,8 +208,10 @@ function renderFlow() {
   }).join('');
   const nodes = FLOW.nodes.map(n => {
     const s = nodeState(n.id), p = probes[n.id];
-    const sub = s === 'down' ? (DOWN_LABEL[(p.stages.find(x => x.status === 'fail') || {}).id] || 'not working').toLowerCase() : NODE_TEXT[s];
-    const icon = (n.id === 'gen' ? GEN_ICON : ICON[n.id]).replace('<svg ', '<svg class="fn-i" x="11" y="19" width="18" height="18" ');
+    const svc = conn && conn.services.find(x => x.id === n.id), blocked = (svc && svc.blocked_by) || [];
+    const sub = s === 'down' ? (DOWN_LABEL[(p.stages.find(x => x.status === 'fail') || {}).id] || 'not working').toLowerCase()
+      : s === 'off' && p && p.state === 'disabled' ? (blocked.length ? 'off with ' + blocked[0] : 'switched off') : NODE_TEXT[s];
+    const icon = logoSvg(n.id === 'gen' ? 'bolt' : BRAND[n.id], 'class="fn-i" x="9" y="17" width="22" height="22"');
     return `<g class="fn fn-${s}${INFO_ONLY[n.id] ? ' fn-info' : ''}" data-node="${n.id}" transform="translate(${n.x} ${n.y})"><title>${esc(p ? p.headline : n.t)}</title><rect width="${FLOW.w}" height="${FLOW.h}" rx="16"/>${icon}<text class="fn-t" x="35" y="25">${n.t}</text><text class="fn-s" x="35" y="41">${esc(sub)}</text></g>`;
   }).join('');
   box.innerHTML = `<svg viewBox="0 0 652 236" role="img" aria-label="Data flow from the generator to PostgreSQL, Kafka, Oracle and Flink with the state of every step">${edges}<text class="fl" x="244" y="111" text-anchor="middle">direct</text>${nodes}</svg>`;
@@ -220,11 +241,13 @@ async function loadConnections() {
   try { conn = await j('/api/connections'); if ($('podName')) $('podName').textContent = conn.pod; renderServices(); }
   catch (e) { $('svcGrid').innerHTML = `<div class="note note-bad">Cannot read the connection settings: ${esc(e.message)}</div>`; }
 }
-async function runProbe(only) {
+async function runProbe(only, quiet) {
   const btn = $('probeBtn'); busy(btn, true);
-  (only || Object.keys(probes)).forEach(id => delete probes[id]);
-  if (!only) probes = {};
-  renderServices();
+  if (!quiet) {                                            // the timer's re-check keeps what is on screen until the new answer is in:
+    (only || Object.keys(probes)).forEach(id => delete probes[id]);      // no "Checking …", no rebuilt Send button in the middle of a send
+    if (!only) probes = {};
+    renderServices();
+  }
   try {
     const r = await j('/api/probe' + (only ? '?service=' + only.join(',') : ''));
     r.services.forEach(p => probes[p.service] = p);
@@ -237,14 +260,31 @@ $('resetAllBtn').onclick = async () => {
   if (!await ask({title: 'Reset all connections?', text: 'Every change made on this page is removed and the values from the environment are used again.', ok: 'Reset all', danger: true})) return;
   conn = await j('/api/connections', {method: 'DELETE'}); toast('Environment values are active again'); runProbe();
 };
+const EXPLAIN = {postgres: 'pg', kafka: 'kafka', schema_registry: 'sr', connect: 'connect', flink: 'flink'};      // service -> page of the solution guide
 const cardAction = (e, grid) => {
   const card = e.target.closest('.svc'); if (!card) return;
+  if (e.target.closest('.svc-switch, .svc-how')) return;   // the switch has its own handler below, the link just opens
   const act = (e.target.closest('[data-act]') || {dataset: {}}).dataset.act, id = card.dataset.svc;
   if (act === 'check') return runProbe([id]);
   if (act === 'provision') return openProvision();
   openEditor(id, act === 'state' ? 'state' : null);
 };
+// On/off straight from the card. The value is stored like every other change on this page; a value equal to the environment's
+// removes the change again, so "Changed here" only shows while it really differs.
+async function toggleService(id, on) {
+  const svc = conn.services.find(s => s.id === id), env = (svc.fields.find(f => f.key === svc.enabled_key) || {}).env_value;
+  try {
+    conn = await send_('PUT', '/api/connections', {values: {[svc.enabled_key]: on === env ? null : on}});
+    const follow = conn.services.filter(s => (s.needs || []).includes(svc.label) && s.enabled && s.fields.some(f => /_URL$/.test(f.key) && f.value)).map(s => s.label);   // only what has an address is part of the setup
+    const names = follow.length > 1 ? follow.slice(0, -1).join(', ') + ' and ' + follow[follow.length - 1] : follow[0];
+    toast(`${svc.label} is ${on ? 'on' : 'off'}` + (!follow.length ? '' : on ? `, ${names} can be used again` : `, ${names} ${follow.length > 1 ? 'are' : 'is'} off with it`));
+  } catch (e) {
+    openDlg({title: `${svc.label} stays ${on ? 'off' : 'on'}`, body: `<p>${esc(e.message)}</p>`, foot: '<button class="btn btn-primary" type="button" data-dlg-close>OK</button>'});
+  }
+  runProbe();                                              // all of them: what builds on this one changes with it
+}
 ['svcGrid', 'infoGrid'].forEach(g => {
+  $(g).addEventListener('change', e => { if (e.target.classList.contains('svc-toggle')) toggleService(e.target.closest('.svc').dataset.svc, e.target.checked); });
   $(g).addEventListener('click', cardAction);
   $(g).addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('svc')) cardAction(e); });
 });
@@ -367,7 +407,7 @@ async function loadVersions() {
   const local = `<div class="group-title">What this application registers on its first Avro send</div>` + d.local.map(l => `<div class="ver"><div class="ver-head"><span class="tag">${esc(l.name)}</span>
     <span class="muted small">subject</span><code>${esc(l.subject)}</code><span class="tag">${l.fields.length} fields</span></div>${fieldChips(l.fields)}</div>`).join('');
   let top;
-  if (!d.configured) top = `<div class="note">No Schema Registry address is set, so there are no versions to show. Set one on the tab Schema Registry.</div>`;
+  if (!d.configured) top = `<div class="note">${esc(d.why || 'No Schema Registry address is set')}, so there are no versions to show.</div>`;
   else if (d.error) top = `<div class="note note-bad">The Schema Registry at <code>${esc(d.url)}</code> could not be read: ${esc(d.error)}</div>`;
   else if (!d.subjects.length) top = `<div class="note">The Schema Registry at <code>${esc(d.url)}</code> answers and holds no subject yet. ${d.format === 'avro' ? 'The first Avro send registers the two below.' : 'This setup sends JSON, which registers nothing. Choose Avro as message format to use it.'}</div>`;
   else top = `<div class="row"><span class="tag">${d.total} subject${d.total === 1 ? '' : 's'}</span><span class="tag">compatibility ${esc(d.compatibility || 'not readable')}</span><span class="muted small mono">${esc(d.url)}</span></div>` +
@@ -393,7 +433,7 @@ $('drawerTabs').onclick = e => { const b = e.target.closest('[data-tab]'); if (b
 function drawerHead(id, title, role) {
   const p = probes[id];
   $('drawerTitle').textContent = title; $('drawerRole').textContent = role;
-  $('drawerIcon').innerHTML = ICON[id] || ''; $('drawerIcon').className = 'svc-icon ' + (p ? 's-' + p.state : '');
+  $('drawerIcon').innerHTML = ICON[id] || ''; $('drawerIcon').className = 'svc-icon plogo ' + (p ? 's-' + p.state : '');
   $('drawerPill').innerHTML = p ? `<span class="pill pill-${p.state}">${esc(stateLabel(p))}</span>` : '';
 }
 function openEditor(id, tab) {
@@ -471,7 +511,7 @@ $('drawerSave').onclick = async () => {
   const btn = $('drawerSave'); busy(btn, true);
   try {
     conn = await send_('PUT', '/api/connections', {values: draft});
-    closeDrawer(); toast('Saved. This page and the API now use these settings'); runProbe(group);
+    closeDrawer(); toast('Saved. This page and the API now use these settings'); runProbe();
   } catch (e) { refused(e, 'Not saved.'); }
   busy(btn, false);
 };
@@ -479,7 +519,7 @@ $('drawerReset').onclick = async () => {
   const name = $('drawerTitle').textContent;
   if (!await ask({title: 'Reset to environment?', text: `The changes made here for ${name} are removed and the values from the environment are used again.`, ok: 'Reset', danger: true})) return;
   for (const g of group) conn = await j('/api/connections?service=' + g, {method: 'DELETE'});
-  closeDrawer(); toast('Environment values are active again'); runProbe(group);
+  closeDrawer(); toast('Environment values are active again'); runProbe();
 };
 
 /* ---- PostgreSQL: create database and tables ----------------------------------------------------------------------------- */
@@ -536,7 +576,7 @@ function renderStreamData() {
   box.innerHTML = `<span class="tag tag-accent">${LOCALE_NAME[locale]}</span>` +
     RULES.map(r => `<span class="pill pill-rule r-${r.flag} ${r.key in nx.over ? 'scen' : ''}">${nx.rules[r.key]} % ${r.short}</span>`).join('') +
     `<span class="tag ${error ? 'tag-bad' : ''}">normal age ${lo} to ${hi}</span>` +
-    (ENV_DATA.schema_breakers > 0 ? `<span class="tag" title="Only for Kafka with Avro: this share of the customers is sent with the income as text. The Avro schema refuses them, so they never reach the topic. Set with STREAM_SCHEMA_BREAKERS.">${ENV_DATA.schema_breakers} % wrong type, stopped by Schema Registry</span>` : '');
+    (ENV_DATA.schema_breakers > 0 && stackOn('kafka') ? `<span class="tag" title="Only in streaming rounds to Kafka with Avro, never in a send from Generate: this share of the customers is sent with the income as text. The Avro schema refuses them, so they never reach the topic. Set with STREAM_SCHEMA_BREAKERS.">${ENV_DATA.schema_breakers} % wrong type, stopped by Schema Registry</span>` : '');
   const scenNote = !autoTimer || !sc ? '' : nx.left > 0 ? `Scenario ${sc.label.toLowerCase()}: ${leftText(nx.left)} left, then back to the Generate settings. The next round uses the shares above. ` :
     scenDone ? `The ${sc.label.toLowerCase()} scenario has ended. Rounds use the Generate settings. ` : '';
   $('sDataNote').innerHTML = error ? `<span class="bad">${esc(error)} Correct it on the Generate page before running a round.</span>` :
@@ -558,6 +598,21 @@ const RULE_ICON = {
   outofrangeage: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="5.5" width="16" height="14" rx="2.5"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></svg>',
 };
 const flagsOf = v => String(v || '').split(',').map(s => s.trim()).filter(Boolean);
+/* Which of the four rules a customer breaks, judged on the fields themselves (the same rules as the Flink statement and the
+   validation). The Governance column of the generator is a note for the reader and is never asked. Works for the generator's
+   names (EmailAddress) and the database's (email_address). */
+function brokenRules(c) {
+  if (!c) return [];
+  const pick = (a, b) => (a in c ? c[a] : c[b]), mail = pick('EmailAddress', 'email_address'), ms = pick('MaritalStatus', 'marital_status'), dob = pick('DateOfBirth', 'date_of_birth'), v = [];
+  if (mail == null || mail === '') v.push('missingmail'); else if (!/^[^@ ]+@[^@ ]+\.[^@ ]+$/.test(mail)) v.push('wrongmail');
+  if (ms == null || ms === '') v.push('missingmarital');
+  if (dob) {
+    const d = new Date(dob), t = new Date(); let age = t.getFullYear() - d.getFullYear();
+    if (t.getMonth() < d.getMonth() || (t.getMonth() === d.getMonth() && t.getDate() < d.getDate())) age--;
+    if (age < 18 || age > 90) v.push('outofrangeage');
+  }
+  return v.filter(f => RULE_BY_FLAG[f]);
+}
 function recCells(obj, defects = {}) {
   return '<div class="rec">' + Object.entries(obj).filter(([k]) => k[0] !== '_').map(([k, v]) => {
     const fl = defects[k], empty = v === null || v === '';
@@ -567,12 +622,12 @@ function recCells(obj, defects = {}) {
 /* customer and policy as the generator (CamelCase) or the database (snake_case) names them */
 function showRecord(customer, policy, where) {
   const snake = customer && 'cust_id' in customer, c = customer || {};
-  const flags = flagsOf(snake ? c.governance : c.Governance).filter(f => RULE_BY_FLAG[f]), defects = {};
+  const flags = brokenRules(customer), defects = {};
   flags.forEach(f => { defects[snake ? PG_COL[RULE_BY_FLAG[f].field] : RULE_BY_FLAG[f].field] = f; });
   const name = customer ? `${snake ? c.first_name : c.FirstName} ${snake ? c.last_name : c.LastName}` : 'Policy ' + (policy.ContractID ?? policy.contract_id);
   const id = customer ? (snake ? c.cust_id : c.CustID) : (policy.CustID ?? policy.cust_id);
   const notes = flags.map(f => { const r = RULE_BY_FLAG[f], fld = snake ? PG_COL[r.field] : r.field;
-    return `<div class="rec-note r-${f}"><b>${esc(r.label)}.</b> The value in <code>${esc(fld)}</code> is the wrong one. The info column carries the hint <code>${esc(f)}</code>; rules work on the field itself.</div>`; }).join('');
+    return `<div class="rec-note r-${f}"><b>${esc(r.label)}.</b> The value in <code>${esc(fld)}</code> breaks the rule. Judged on the field itself; the Governance column is only a note of the generator.</div>`; }).join('');
   openDlg({title: name, sub: `Customer ${id} · ${where}`, size: 'xl',
     body: notes + (customer ? '<div class="group-title">Customer</div>' + recCells(customer, defects) : '') +
       (policy ? '<div class="group-title">Policy</div>' + recCells(policy) : '<p class="muted">No policy found for this customer.</p>')});
@@ -641,7 +696,7 @@ function dataTable(rows, kind, src, withExample) {
   if (!rows || !rows.length) return '<div class="empty">No rows.</div>';
   const cols = COLS[kind];
   return `<div class="tablewrap"><table class="data click"><tr>${withExample ? '<th>Example</th>' : ''}${cols.map(c => `<th class="${NUMERIC.has(c) ? 'n' : ''}${colCls(c)}">${esc(c)}</th>`).join('')}<th></th></tr>` + rows.map((r, i) => {
-    const flags = kind === 'c' ? flagsOf(r.Governance).filter(f => RULE_BY_FLAG[f]) : [], ex = RULE_BY_FLAG[r._example];
+    const flags = kind === 'c' ? brokenRules(r) : [], ex = RULE_BY_FLAG[r._example];
     const off = withExample && ex && pct(ex.key) === 0;
     return `<tr data-row="${src}:${i}" class="${off ? 'dim' : ''}" title="${off ? 'This rule is at 0 %, such rows will not be generated' : 'Show every field'}">` +
       (withExample ? `<td>${ex ? `<span class="pill pill-rule r-${ex.flag}">${ex.flag}</span>` : '<span class="pill pill-rule r-clean">clean</span>'}</td>` : '') +
@@ -660,11 +715,11 @@ function renderSample() {
   else if (sampleTab === 'policies') { html = dataTable(sample.policies, 'p', 'sp', true); note = 'One policy per customer, joined by CustID. Policies never carry a defect: the defects live on the customer.'; }
   else if (sampleTab === 'kafka') {
     const k = sample.kafka;
-    html = `<div class="code-grid"><div><div class="lbl">Clean customer · key <code>${esc(k.customer_key)}</code></div><pre class="code">${jsonBlock(strip(sample.customers[0]))}</pre></div>` +
-      (bad ? `<div class="r-${active.flag}"><div class="lbl">Customer with <code>${active.flag}</code></div><pre class="code">${jsonBlock(strip(bad), [active.field])}</pre></div>` : '') +
-      `<div><div class="lbl">Policy · key <code>${esc(k.policy_key)}</code></div><pre class="code">${jsonBlock(strip(sample.policies[0]))}</pre></div></div>`;
+    html = `<div class="code-grid"><div><div class="lbl">Clean customer · key <code>${esc(k.customer_key)}</code></div><pre class="code">${jsonBlock(strip(k.customer_value))}</pre></div>` +
+      (bad ? `<div class="r-${active.flag}"><div class="lbl">Customer with <code>${active.flag}</code></div><pre class="code">${jsonBlock(strip({...bad, Locale: k.customer_value.Locale}), [active.field])}</pre></div>` : '') +
+      `<div><div class="lbl">Policy · key <code>${esc(k.policy_key)}</code></div><pre class="code">${jsonBlock(strip(k.policy_value))}</pre></div></div>`;
     note = `Topics ${k.customer_topic} and ${k.policy_topic}. The key is the customer id (policies: the contract id), so all changes of one customer stay in one partition.`;
-    hint = `Configured format: ${k.format.toUpperCase()}. As Avro the same fields are sent with the schemas com.ibm.insurance.Customer and Policy.`;
+    hint = `${stackOn('kafka') ? 'Configured format' : 'Kafka is switched off. A send would use'}: ${k.format.toUpperCase()}. As Avro the same fields are sent with the schemas com.ibm.insurance.Customer and Policy.`;
   } else if (sampleTab === 'csv') {
     const line = a => a.map(v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : v).join(',');
     html = `<div class="code-grid"><div class="wide"><div class="lbl">customers.csv</div><pre class="code"><span class="k">${esc(line(sample.csv.customers.header))}</span>\n${esc(line(sample.csv.customers.row))}</pre></div>
@@ -777,7 +832,7 @@ function renderSendTargets() {
     const act = can ? `<button class="btn ${good.length ? '' : 'btn-primary'}" type="button" id="send_${id}" onclick="send('${id}')" ${jobId ? '' : 'disabled'}>${good.length ? 'Send again' : 'Send'}</button>
         <button class="icon-btn flat" type="button" data-cfg="${id}" title="Settings of ${esc(svc.label)}" aria-label="Settings of ${esc(svc.label)}">${GEAR}</button>`
       : `<button class="btn t-open" type="button" data-cfg="${id}">Open settings</button>`;
-    return `<div class="trow s-${state} ${can ? '' : 'is-off'}"><div class="svc-icon">${ICON[id]}</div>
+    return `<div class="trow s-${state} ${can ? '' : 'is-off'}"><div class="svc-icon plogo">${ICON[id]}</div>
       <div class="t-name"><b>${esc(svc.label)}</b><span title="${esc(p ? p.target : '')}">${esc(p && p.target ? p.target : 'no address set')}</span></div>
       <div class="t-what">${what}</div><div class="t-state">${status}</div><div class="t-act">${act}</div></div>`;
   }).join('');
@@ -796,7 +851,7 @@ async function send(sink, force) {
   try {
     const r = await post(`/send/${sink}/${jobId}`, sink === 'kafka' ? {message_format: $('kafkaFormat').value, force: !!force} : {});
     const clash = !r.ok && /already holds .* messages/.test(r.message || '');
-    add(r.ok ? 'ok' : 'bad', `<b>${esc(sink)}</b>: ${esc(r.message)}${clash ? ` <button class="btn btn-sm" onclick="send('kafka', true)">Send anyway</button>` : ''}${r.errors && r.errors.length ? '<br>' + r.errors.map(esc).join('<br>') : ''}`);
+    add(r.ok ? 'ok' : 'bad', `<b>${esc(sink)}</b>: ${esc(r.message)}${clash ? ` <button class="btn btn-sm" onclick="send('kafka', true)">Send anyway</button>` : ''}${r.errors && r.errors.length ? '<br>' + r.errors.map(esc).join('<br>') : ''}${r.notes && r.notes.length ? '<br><span class="muted">Read-back: ' + r.notes.map(esc).join('; ') + '</span>' : ''}`);
     setStep('send', r.ok ? 'done' : 'error', `${sink}: ${r.ok ? fmt(r.customers) + ' customers delivered' : r.message}`);
     if (lastJob) { lastJob.sent = [...(lastJob.sent || []), {sink, ok: r.ok, at: Date.now() / 1000, customers: r.customers, format: sink === 'kafka' ? $('kafkaFormat').value : null}]; renderSendTargets(); }
   } catch (e) { add('bad', `<b>${esc(sink)}</b>: ${esc(e.message)}`); setStep('send', 'error', `${sink}: ${e.message}`); }
@@ -805,7 +860,7 @@ async function send(sink, force) {
 
 /* ---- live stream ------------------------------------------------------------------------------------------------------ */
 const session = {rounds: 0, customers: 0, updates: 0, failed: 0};
-let autoLeft = 0, streamBusy = false, storedSinks = null;
+let autoLeft = 0, autoNext = 0, streamBusy = false, storedSinks = null;
 function renderStreamSinks() {
   const box = $('streamSinks'); if (!box || !conn) return;
   const checked = new Set([...box.querySelectorAll('input:checked')].map(i => i.value)), first = !box.children.length;
@@ -843,7 +898,7 @@ async function streamOnce(fromTimer) {
     const data = formData();      // language, defect shares and age range of the Generate page: one set of data settings for both pages
     const r = await post('/api/stream/run', {sinks, customers: n, updates: m, sample: 14, shape_test: !!($('flowShape') && $('flowShape').checked),
       locale: data.locale, quality_rules: fromTimer === true ? ruleValues().rules : data.quality_rules, age_ranges: data.age_ranges});
-    session.rounds++; session.customers += r.ok ? r.customers : 0; session.updates += r.updates || 0; session.failed += r.ok ? 0 : 1;
+    session.rounds++; session.customers += Math.max(0, ...(r.results || []).filter(x => x.ok).map(x => x.customers || 0));     // what arrived somewhere, also when another target refused session.updates += r.updates || 0; session.failed += r.ok ? 0 : 1;
     if (window.Flow) Flow.push(r, sinks);
     emit('round', {result: r, sinks});
     add(r.ok ? 'ok' : 'bad', `<b>${plural(r.customers, 'customer')}, ${plural(r.updates, 'update')}${r.deleted ? `, ${fmt(r.deleted)} old removed` : ''}</b> in ${r.duration_ms} ms on ${esc(r.pod)}<br>` +
@@ -869,13 +924,13 @@ function renderAuto() {
 }
 function toggleAuto() {
   if (autoTimer) { clearInterval(autoTimer); autoTimer = null; scenStart = 0; scenDone = false; return renderAuto(); }
-  autoLeft = autoEvery(); scenStart = Date.now(); scenDone = false;
-  autoTimer = setInterval(() => { autoLeft--; if (autoLeft <= 0) { autoLeft = autoEvery(); streamOnce(true); } renderAuto(); }, 1000);
+  autoLeft = autoEvery(); autoNext = Date.now() + autoLeft * 1000; scenStart = Date.now(); scenDone = false;
+  autoTimer = setInterval(() => { autoLeft = Math.max(0, Math.ceil((autoNext - Date.now()) / 1000)); if (autoLeft <= 0) { autoLeft = autoEvery(); autoNext = Date.now() + autoLeft * 1000; streamOnce(true); } renderAuto(); }, 1000);
   streamOnce(true); renderAuto();
 }
 // While typing only the display follows; the running countdown changes when the field is left, so "30" does not pass through "3".
 $('autoEvery').oninput = renderAuto;
-$('autoEvery').addEventListener('change', () => { $('autoEvery').value = autoEvery(); if (autoTimer) autoLeft = Math.min(autoLeft, autoEvery()); renderAuto(); });
+$('autoEvery').addEventListener('change', () => { $('autoEvery').value = autoEvery(); if (autoTimer) { autoLeft = Math.min(autoLeft, autoEvery()); autoNext = Date.now() + autoLeft * 1000; } renderAuto(); });
 $('autoChips').onclick = e => { const b = e.target.closest('[data-s]'); if (b) { $('autoEvery').value = b.dataset.s; $('autoEvery').dispatchEvent(new Event('change')); } };
 
 /* ---- validate ----------------------------------------------------------------------------------------------------------- */
@@ -911,7 +966,7 @@ async function validate() {
     const part = (r.not_checked || []).length;
     $('valSummary').innerHTML = `<div class="kpi ${r.counts.pass === 0 && !r.counts.fail ? 'k-warn' : !r.ok ? 'k-bad' : part ? 'k-warn' : 'k-ok'}"><b>${!r.ok ? 'Failed' : r.counts.pass === 0 ? 'Nothing checked' : part ? 'Passed in part' : 'Passed'}</b><span>${when(Date.now() / 1000)} · ${fmt(r.duration_ms)} ms on ${esc(r.pod)}</span></div>` +
       [['pass', 'passed', 'k4'], ['warn', 'warnings', r.counts.warn ? 'k-warn' : 'k4'], ['fail', 'failed', r.counts.fail ? 'k-bad' : 'k4'], ['skip', 'skipped', 'k4']].map(([k, l, c]) => `<div class="kpi ${c}"><b>${r.counts[k]}</b><span>${l}</span></div>`).join('') +
-      (part ? `<div class="note note-warn" style="grid-column:1/-1"><b>Not looked at in this run:</b> ${r.not_checked.map(esc).join(', ')}. Nothing failed, but these parts are switched off or have no address, so the result says nothing about them.</div>` : '');
+      (part ? `<div class="note note-warn" style="grid-column:1/-1"><b>Not looked at in this run:</b> ${r.not_checked.map(esc).join(', ')}. ${r.counts && r.counts.fail ? 'These' : 'Nothing failed, but these'} parts are switched off or have no address, so the result says nothing about them.</div>` : '');
     renderAreas(r);
   } catch (e) { $('valSummary').innerHTML = `<div class="note note-bad">${esc(e.message)}</div>`; }
   busy($('valBtn'), false);
@@ -935,14 +990,14 @@ function renderRuns() {
   if (!runs.length) { $('runChartBox').hidden = true; $('runTable').innerHTML = '<div class="empty">No streaming round recorded yet. Start one under <a href="#stream">Live stream</a>.</div>'; return; }
   const max = Math.max(...runs.map(r => r.duration_ms || 1)), chrono = runs.slice(0, 60).reverse();
   $('runChartBox').hidden = false;
-  $('runChart').innerHTML = chrono.map(r => `<i class="${r.ok ? '' : 'bad'}" data-run="${r.run_id}" style="height:${Math.max(8, Math.round((r.duration_ms || 1) / max * 100))}%" title="#${r.run_id} · ${when(r.started_at)} · ${r.duration_ms} ms · ${r.ok ? 'ok' : 'failed'}"></i>`).join('');
+  $('runChart').innerHTML = chrono.map(r => `<i class="${r.ok ? '' : 'bad'}" data-run="${runs.indexOf(r)}" style="height:${Math.max(8, Math.round((r.duration_ms || 1) / max * 100))}%" title="#${r.run_id} · ${when(r.started_at)} · ${r.duration_ms} ms · ${r.ok ? 'ok' : 'failed'}"></i>`).join('');
   const list = runsAll ? runs : runs.slice(0, 8);
   $('runTable').innerHTML = '<div class="tablewrap"><table class="data click"><tr><th class="n">#</th><th>Started</th><th>Started by</th><th>Pod</th><th>Targets</th><th class="n">New customers</th><th class="n">Updates</th><th class="n">Duration</th><th>Result</th><th></th></tr>' +
-    list.map(x => `<tr data-run="${x.run_id}" title="Show the details"><td class="n">${x.run_id}</td><td>${when(x.started_at)}</td><td>${esc(TRIGGER[x.trigger] || x.trigger)}</td><td class="mono w">${esc(x.pod)}</td><td class="w">${esc(x.sinks)}</td><td class="n">${fmt(x.customers)}</td><td class="n">${fmt(x.updates)}</td><td class="n">${fmt(x.duration_ms)} ms</td><td><span class="pill pill-${x.ok ? 'pass' : 'fail'}">${x.ok ? 'ok' : 'failed'}</span></td>${ARROW}</tr>`).join('') + '</table></div>' +
+    list.map(x => `<tr data-run="${runs.indexOf(x)}" title="Show the details"><td class="n">${x.run_id}</td><td>${when(x.started_at)}</td><td>${esc(TRIGGER[x.trigger] || x.trigger)}</td><td class="mono w">${esc(x.pod)}</td><td class="w">${esc(x.sinks)}</td><td class="n">${fmt(x.customers)}</td><td class="n">${fmt(x.updates)}</td><td class="n">${fmt(x.duration_ms)} ms</td><td><span class="pill pill-${x.ok ? 'pass' : 'fail'}">${x.ok ? 'ok' : 'failed'}</span></td>${ARROW}</tr>`).join('') + '</table></div>' +
     (runs.length > 8 ? `<div class="card-pad" style="padding-top:12px;padding-bottom:16px"><button type="button" class="chip" id="runsMore">${runsAll ? 'Show the newest 8' : `Show all ${runs.length} rounds`}</button></div>` : '');
 }
 function showRun(id) {
-  const r = runs.find(x => String(x.run_id) === String(id)); if (!r) return;
+  const r = runs[Number(id)]; if (!r) return;
   openDlg({title: `Round #${r.run_id}`, sub: `${when(r.started_at)} · ${r.ok ? 'successful' : 'failed'}`, size: 'lg',
     body: (r.error ? `<div class="note note-bad"><b>Error.</b> ${esc(r.error)}</div>` : '') + recCells({'Started': new Date(r.started_at).toLocaleString(), 'Started by': TRIGGER[r.trigger] || r.trigger, 'Pod': r.pod, 'Targets': r.sinks,
       'New customers': r.customers, 'New policies': r.policies, 'Updates': r.updates, 'Duration': r.duration_ms + ' ms'}) +
@@ -953,7 +1008,7 @@ async function loadRuns() {
     const r = await j('/api/runs?limit=200'); runs = mergeRuns(r.runs || []);
     try { localStorage.setItem(RUNS_KEY, JSON.stringify({v: 1, runs: runs.slice(0, 200)})); } catch (e) { /* storage full or off */ }
     runs.forEach((x, i) => { x.run_id = x.run_id ?? i; });
-    $('runStats').innerHTML = r.stats ? `<div class="kpi k1"><b>${fmt(r.stats.customers)}</b><span>customers in PostgreSQL</span></div><div class="kpi k2"><b>${fmt(r.stats.policies)}</b><span>policies in PostgreSQL</span></div>
+    $('runStats').innerHTML = r.stats ? `<div class="kpi k1"><b>${r.stats.customers == null ? '–' : fmt(r.stats.customers)}</b><span>customers in PostgreSQL</span></div><div class="kpi k2"><b>${r.stats.policies == null ? '–' : fmt(r.stats.policies)}</b><span>policies in PostgreSQL</span></div>
       <div class="kpi k3"><b>${fmt(r.stats.runs_last_hour)}</b><span>rounds in the last hour</span></div><div class="kpi ${r.stats.failed_last_hour ? 'k-bad' : 'k4'}"><b>${fmt(r.stats.failed_last_hour)}</b><span>failed in the last hour</span></div>
       <div class="note" style="grid-column:1/-1">Rounds are kept in ${esc(r.source || "this pod's memory")} (last ${fmt(r.ring_size || 2000)} per pod, lost when the pod restarts) and in this browser. Nothing is written to your database.${r.error ? ' ' + esc(r.error) : ''}</div>`
       : `<div class="note" style="grid-column:1/-1">${r.error ? esc(r.error) : 'No statistics.'}</div>`;
@@ -968,7 +1023,7 @@ async function loadJobs() {
       '<div class="tablewrap"><table class="data"><tr><th>Created</th><th>Job</th><th>Language</th><th class="n">Customers</th><th class="n">With a defect</th><th>Sent to</th><th>State</th><th></th></tr>' +
       r.jobs.map(x => { const d = Object.values(x.governance || {}).reduce((a, b) => a + b, 0), done = x.status === 'completed';
         const sent = (x.sent || []).map(s => `<span class="pill pill-${s.ok ? 'pass' : 'fail'}" title="${when(s.at)}">${esc(s.sink)}${s.format ? ' ' + esc(s.format) : ''}</span>`).join('');
-        return `<tr><td>${when(x.created_at)}</td><td class="mono">${esc(x.job_id)}</td><td>${x.locale === 'de' ? 'German' : 'English'}</td><td class="n">${fmt(x.customers ?? x.record_count)}</td><td class="n">${done ? fmt(d) : ''}</td>
+        return `<tr><td>${when(x.created_at)}</td><td class="mono">${esc(x.job_id)}</td><td>${x.locale === 'de' ? 'German' : 'English'}</td><td class="n">${fmt(x.customers ?? x.record_count)}</td><td class="n">${done ? fmt(x.flagged ?? d) : ''}</td>
           <td><span class="sent">${sent || '<span class="muted">not sent</span>'}</span></td><td><span class="pill pill-${done ? 'pass' : x.status === 'failed' ? 'fail' : 'checking'}">${esc(x.status)}</span></td>
           <td style="text-align:right">${done ? `<button class="btn btn-sm" type="button" data-job="${esc(x.job_id)}">Open</button> <a class="btn btn-sm btn-ghost" href="/download/${esc(x.job_id)}">ZIP</a>` : ''}</td></tr>`; }).join('') + '</table></div>';
   } catch (e) { $('jobTable').innerHTML = `<div class="card-pad"><div class="note note-bad">${esc(e.message)}</div></div>`; }
@@ -979,13 +1034,16 @@ async function openJob(id) {
 }
 const DB_COLS = ['cust_id', 'first_name', 'last_name', 'date_of_birth', 'email_address', 'marital_status', 'city', 'governance', 'updated_at'];
 async function loadRows() {
+  const off = !stackOn('postgres');
+  $('view-runs').querySelectorAll('.pg-part').forEach(el => el.classList.toggle('is-off', off));
+  if (off) { $('rowTable').innerHTML = OFF_NOTE('PostgreSQL'); return; }
   try {
     const r = await j('/api/rows?limit=12' + (rowFilter ? `&${rowFilter}=true` : '')); dbRows = r.rows || [];
     if (r.enabled === false) { $('rowTable').innerHTML = '<div class="empty">PostgreSQL is switched off. Enable it under <a href="#connections">Connections</a>.</div>'; return; }
     if (r.error) { $('rowTable').innerHTML = `<div class="card-pad"><div class="note note-bad">${esc(r.error)}</div></div>`; return; }
     $('rowTable').innerHTML = !dbRows.length ? '<div class="empty">No rows match.</div>' :
       `<div class="tablewrap"><table class="data click"><tr>${DB_COLS.map(c => `<th class="${c === 'cust_id' ? 'n' : ''}${colCls(c)}">${c}</th>`).join('')}<th class="opt">policy_type</th><th class="n">premium_amount</th><th></th></tr>` +
-      dbRows.map((x, i) => { const c = x.customer, p = x.policy || {}, flags = flagsOf(c.governance).filter(f => RULE_BY_FLAG[f]);
+      dbRows.map((x, i) => { const c = x.customer, p = x.policy || {}, flags = brokenRules(c);
         return `<tr data-row="db:${i}" title="Show every value">` + DB_COLS.map(k => { const f = flags.find(y => PG_COL[RULE_BY_FLAG[y].field] === k);
           return cell(k === 'updated_at' ? when(c[k]) : c[k], (f ? 'defect r-' + f : k === 'governance' ? 'flag' : '') + colCls(k)); }).join('') + cell(p.policy_type ?? null, 'w opt') + cell(p.premium_amount ?? null) + ARROW + '</tr>'; }).join('') + '</table></div>';
   } catch (e) { $('rowTable').innerHTML = `<div class="card-pad"><div class="note note-bad">${esc(e.message)}</div></div>`; }
@@ -1033,7 +1091,7 @@ async function loadLogs(byHand) {
     $('logNote').innerHTML = `These are the newest lines of the pod <b>${esc(d.pod)}</b>, kept in its memory: they are gone when it restarts, and another replica has its own. The same lines go to the container log
       (<code>oc logs</code>). Passwords, keys and tokens are replaced by <code>***</code> before a line is written. The lasting level is the variable <code>LOG_LEVEL</code>; set <code>LOG_FORMAT=json</code> for a log collector.`;
     $('logTable').innerHTML = logLines.length ? `<div class="tablewrap"><table class="data logt"><thead><tr><th>Time</th><th>Level</th><th>Event</th><th>Details</th><th>Request</th></tr></thead><tbody>` +
-      logLines.slice().reverse().map((e, i) => `<tr data-log="${logLines.length - 1 - i}" class="${LOG_CLS[e.level]}"><td class="mono nowrap">${esc(e.ts.slice(11, 23))}</td><td><span class="lvl">${esc(e.level)}</span></td>
+      logLines.slice().reverse().map((e, i) => `<tr data-log="${logLines.length - 1 - i}" class="${LOG_CLS[e.level]}"><td class="mono nowrap" title="${esc(e.ts)}">${esc(new Date(e.ts).toLocaleTimeString([], {hour12: false}) + e.ts.slice(19, 23))}</td><td><span class="lvl">${esc(e.level)}</span></td>
         <td class="ev">${esc(e.event)}</td><td class="w">${Object.entries(e.fields).filter(([, v]) => v !== null && v !== '').map(([k, v]) => `<span class="kv"><i>${esc(k)}</i>${esc(v)}</span>`).join(' ')}${e.exception ? '<span class="kv bad"><i>traceback</i>click to read</span>' : ''}</td>
         <td class="mono">${e.rid ? `<button type="button" class="rid" data-rid="${esc(e.rid)}" title="Show only the lines of this request">${esc(e.rid)}</button>` : ''}</td></tr>`).join('') + '</tbody></table></div>'
       : `<div class="empty">${logQ || logMin !== 'DEBUG' ? 'No line matches this filter.' : 'Nothing logged yet.'}</div>`;
@@ -1064,7 +1122,10 @@ $('logTable').onclick = e => {
     body: (Object.keys(l.fields).length ? recCells(l.fields) : '<p class="muted">This line has no details.</p>') +
       (l.exception ? `<div class="group-title">Traceback</div><pre class="trace">${esc(l.exception)}</pre>` : ''),
     foot: `<button class="btn" type="button" id="logCopy">Copy line</button><button class="btn btn-primary" type="button" data-dlg-close>Close</button>`});
-  $('logCopy').onclick = () => { navigator.clipboard.writeText(logText(l)).then(() => toast('Copied')); };
+  $('logCopy').onclick = async () => {              // the clipboard needs https or localhost: fall back to a selection the user can copy
+    try { await navigator.clipboard.writeText(logText(l)); toast('Copied'); }
+    catch (e) { const s = getSelection(), r = document.createRange(); r.selectNodeContents($('dlgBody')); s.removeAllRanges(); s.addRange(r); toast('Selected: press Ctrl+C or Cmd+C to copy'); }
+  };
 };
 $('logDownload').onclick = async () => {
   try { const d = await j('/api/logs?limit=1000'); const a = document.createElement('a');
@@ -1155,7 +1216,7 @@ $('streamReset').onclick = () => {
   $('sCust').value = STREAM_DEFAULT.cust; $('sUpd').value = STREAM_DEFAULT.upd; $('autoEvery').value = STREAM_DEFAULT.every;
   if ($('flowShape')) $('flowShape').checked = STREAM_DEFAULT.shape;
   storedSinks = null; $('streamSinks').innerHTML = ''; renderStreamSinks();
-  if (autoTimer) autoLeft = Math.min(autoLeft, autoEvery());
+  if (autoTimer) { autoLeft = Math.min(autoLeft, autoEvery()); autoNext = Date.now() + autoLeft * 1000; }
   setScenario('steady'); const o = store.read(); if (o.stream) { delete o.stream.sinks; store.write(o); } persist();
 };
 
@@ -1167,4 +1228,4 @@ function toast(text) {
 restoreSettings(); SETTINGS_READY = true;
 route(); renderImpact(); loadSample(); renderSession(); renderAuto();
 loadConnections().then(() => runProbe());
-setInterval(() => { if (document.visibilityState === 'visible' && $('drawer').hidden && $('dlg').hidden) loadConnections().then(() => runProbe()); }, 60000);
+setInterval(() => { if (document.visibilityState === 'visible' && $('drawer').hidden && $('dlg').hidden) loadConnections().then(() => runProbe(null, true)); }, 60000);

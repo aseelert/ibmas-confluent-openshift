@@ -79,8 +79,9 @@ SERVICES: list[dict[str, Any]] = [
          _f("KAFKA_CUSTOMER_TOPIC", "Customer topic"),
          _f("KAFKA_POLICY_TOPIC", "Policy topic")]},
     {"id": "schema_registry", "label": "Schema Registry", "role": "Stores the Avro schemas of the Kafka topics.",
-     "enabled_key": None,
+     "enabled_key": "SCHEMA_REGISTRY_ENABLED",
      "fields": [
+         _f("SCHEMA_REGISTRY_ENABLED", "Use Schema Registry", "bool"),
          _f("KAFKA_SCHEMA_REGISTRY_URL", "URL", placeholder="https://schemaregistry.confluent.svc.cluster.local:8081", wide=True,
             max=URL_MAX),
          _f("KAFKA_SCHEMA_REGISTRY_API_KEY", "API key / user", help="Confluent Cloud: the Schema Registry API key, not the cluster key."),
@@ -103,13 +104,15 @@ SERVICES: list[dict[str, Any]] = [
          _f("ORACLE_CUSTOMERS_TABLE", "Customers table", help="Base name, _EN and _DE are appended."),
          _f("ORACLE_POLICIES_TABLE", "Policies table", help="Base name, _EN and _DE are appended.")]},
     {"id": "connect", "label": "Kafka Connect", "role": "Runs the Debezium connector. Only read for validation.",
-     "enabled_key": None,
+     "enabled_key": "CONNECT_ENABLED",
      "fields": [
+         _f("CONNECT_ENABLED", "Use Kafka Connect", "bool"),
          _f("CONNECT_URL", "REST URL", placeholder="https://connect.confluent.svc.cluster.local:8083", wide=True, max=URL_MAX),
          _f("CONNECTOR_NAME", "Connector name", wide=True)]},
     {"id": "flink", "label": "Flink SQL (CMF)", "role": "Confluent Manager for Apache Flink. Only read for validation.",
-     "enabled_key": None,
+     "enabled_key": "FLINK_ENABLED",
      "fields": [
+         _f("FLINK_ENABLED", "Use Flink SQL", "bool"),
          _f("CMF_URL", "CMF URL", placeholder="http://cmf-service.confluent.svc.cluster.local:80", wide=True, max=URL_MAX),
          _f("CMF_ENVIRONMENT", "Environment"),
          _f("FLINK_STATEMENT_PREFIX", "Statement prefix")]},
@@ -429,6 +432,11 @@ def _merge(values: Optional[dict[str, Any]]) -> tuple[dict[str, Any], dict[str, 
                 merged.pop(k, None)
             else:
                 merged[k] = v
+        env = Settings()
+        for spec in SERVICES:                    # a switch back to what the environment says is no change: nothing stays stored
+            k = spec["enabled_key"]
+            if k and k in merged and merged[k] == getattr(env, k):
+                merged.pop(k)
         new = build(merged)
         _guard(new, {k for k, v in changes.items() if k in SECRETS and v})
     except ConnectionError_ as e:            # setting names and the reason, never a value of a secret
@@ -502,6 +510,11 @@ def reset(service: Optional[str] = None) -> None:
     apply(force=True)
 
 
+NEEDS = {"schema_registry": ("kafka",), "connect": ("kafka", "postgres"), "flink": ("kafka",)}       # see Settings.registry_url and friends
+LABELS = {s["id"]: s["label"] for s in SERVICES}
+ENABLED = {s["id"]: s["enabled_key"] for s in SERVICES}
+
+
 def describe() -> dict[str, Any]:
     """Effective settings for the UI: value, where it comes from, and what the environment says. Secrets are never returned,
     and a password inside a URL (https://user:password@host) is shown as ***."""
@@ -539,6 +552,9 @@ def describe() -> dict[str, Any]:
         keys = [f["key"] for f in spec["fields"]]
         services.append({"id": spec["id"], "label": spec["label"], "role": spec["role"], "enabled_key": spec["enabled_key"],
                          "enabled": getattr(settings, spec["enabled_key"]) if spec["enabled_key"] else None,
+                         # what has to be on for this one to work, and which of those are switched off right now
+                         "needs": [LABELS[d] for d in NEEDS.get(spec["id"], ())],
+                         "blocked_by": [LABELS[d] for d in NEEDS.get(spec["id"], ()) if not getattr(settings, ENABLED[d])],
                          "overridden": sorted(k for k in keys if k in overrides), "fields": fields})
     return {"editable": settings.ALLOW_UI_CONNECTIONS, "overrides": len(overrides), "services": services,
             "flavors": FLAVORS, "kafka_flavor": settings.kafka_flavor, "pod": settings.POD_NAME}

@@ -22,7 +22,7 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 
 from . import connections, kube, locales, logs, pg_admin, probe, schemas, service, validation
 from .config import settings
-from .redact import scrub
+from .redact import mask_url, scrub
 from .features import analytics as f_analytics, cron as f_cron, history as f_history, pipeline as f_pipeline, schema_tools as f_schema_tools, mcp as f_mcp
 from .sinks.postgres import CUSTOMER_COLUMNS as CUSTOMER_COLS, POLICY_COLUMNS as POLICY_COLS, PostgresSink, connect as pg_connect
 
@@ -34,6 +34,23 @@ app = FastAPI(title="Insurance Bublex API", version="2.0.0",
                           "and validates the pipeline PostgreSQL -> Debezium -> Kafka -> Flink SQL.",
               docs_url="/swagger", redoc_url=None)
 templates = Jinja2Templates(directory=str(BASE / "templates"))
+
+
+def explainer_file() -> Optional[Path]:
+    """The solution guide as one HTML file: built into the image by scripts/deploy.sh, or read from the repository when the app
+    runs from a checkout."""
+    for p in (BASE / "static" / "explainer.html", BASE.parent.parent.parent / "docs" / "explainer.html"):
+        if p.is_file():
+            return p
+    return None
+
+
+def explainer_link() -> str:
+    """Where the pages link to for "how Kafka, Debezium, Schema Registry and Flink work": '' when there is no guide to link to."""
+    return (settings.EXPLAINER_URL or "").strip() or ("/explainer" if explainer_file() else "")
+
+
+templates.env.globals["explainer"] = explainer_link
 # A new image must not be served with the script and stylesheet a browser cached from the old one: the URL carries their change time.
 templates.env.globals["asset_v"] = int(max(f.stat().st_mtime for f in (BASE / "static").iterdir() if f.is_file()))
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
@@ -51,6 +68,25 @@ async def use_current_connections(request: Request, call_next):
 
 
 QUIET_PATHS = ("/static", "/healthz", "/readyz", "/api/logs", "/favicon")
+WRITING = ("POST", "PUT", "PATCH", "DELETE")
+
+
+@app.middleware("http")
+async def same_site_writes_only(request: Request, call_next):
+    """The app has no login, so a page of another site open in the same browser must not be able to start a round, create a
+    database or change a setting. A browser names the page a request comes from (Origin): when that is not this host, a
+    writing request is refused. curl, scripts and the CLI send no Origin and are not affected. /mcp has its own guard."""
+    origin = request.headers.get("origin")
+    if request.method in WRITING and origin and not request.url.path.startswith("/mcp"):
+        asked = origin.split("://", 1)[-1].split("/")[0].lower()
+        mine = {h.strip().lower() for h in (request.headers.get("host", ""), request.headers.get("x-forwarded-host", "")) if h.strip()}
+        # A proxy may rewrite Host; the browser's own word that the request comes from this very page counts too (a page
+        # cannot set Sec-Fetch-Site).
+        if asked not in mine and request.headers.get("sec-fetch-site", "").lower() != "same-origin":
+            request.state.refusal = f"writing request from another site ({origin[:80]})"
+            log.warning("request_refused_other_site", method=request.method, path=request.url.path, origin=origin[:120])
+            return JSONResponse({"detail": "This request comes from another site and was refused."}, status_code=403)
+    return await call_next(request)
 
 
 @app.middleware("http")
@@ -73,8 +109,9 @@ async def request_log(request: Request, call_next):
     # A request that worked is not news: the action behind it has its own line (generation, send, round, validation, saved
     # settings). At INFO the console therefore shows refusals and errors only; LOG_LEVEL=DEBUG shows every request.
     say = log.error if response.status_code >= 500 else log.warning if response.status_code >= 400 and not quiet else log.debug
-    say("request", method=request.method, path=path, status=response.status_code, ms=ms,
-        **({"detail": request.state.refusal} if hasattr(request.state, "refusal") else {}))
+    if not (quiet and response.status_code < 400):       # the page's own polling must not fill the log, at any level
+        say("request", method=request.method, path=path, status=response.status_code, ms=ms,
+            **({"detail": request.state.refusal} if hasattr(request.state, "refusal") else {}))
     response.headers["X-Request-ID"] = rid
     return response
 
@@ -117,6 +154,8 @@ def _startup_block(listen: Optional[str]) -> None:
     except OSError:
         pass
     on_off = lambda on, text: text if on else "off"
+    # an address that is set but not used: the service or what it builds on (Kafka, for Connect also PostgreSQL) is switched off
+    reads = lambda set_, used: mask_url(used) if used else "off, switched off or its base is off" if set_ else "not set"
     writes = [("PostgreSQL", on_off(s.POSTGRES_ENABLED, f"{s.POSTGRES_HOST}:{s.POSTGRES_PORT}/{s.POSTGRES_DB}, schema {s.POSTGRES_SCHEMA}")),
               ("Kafka", on_off(s.KAFKA_ENABLED, f"{s.KAFKA_BOOTSTRAP_SERVERS}, messages as {s.kafka_message_format}")),
               ("Oracle", on_off(s.ORACLE_ENABLED, "on"))]
@@ -129,9 +168,9 @@ def _startup_block(listen: Optional[str]) -> None:
             ("Runs as", f"pod {s.POD_NAME}" + (f" in namespace {namespace}" if namespace else "") + f", Python {platform.python_version()}, pid {os.getpid()}"),
             ("Started", datetime.fromtimestamp(STARTED_AT, timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")),
             *[(name, text) for name, text in writes],
-            ("Schema Registry", s.KAFKA_SCHEMA_REGISTRY_URL or "not set"),
-            ("Kafka Connect", s.CONNECT_URL or "not set"),
-            ("Flink (CMF)", s.CMF_URL or "not set"),
+            ("Schema Registry", reads(s.KAFKA_SCHEMA_REGISTRY_URL, s.registry_url)),
+            ("Kafka Connect", reads(s.CONNECT_URL, s.connect_url)),
+            ("Flink (CMF)", reads(s.CMF_URL, s.cmf_url)),
             ("Files", str(s.OUTPUT_DIR.resolve())),
             ("Settings", "can be changed on the page" if s.ALLOW_UI_CONNECTIONS else "from the environment only"),
             ("Logging", f"level {logs.level()}, LOG_LEVEL=DEBUG adds every request, LOG_FORMAT=json for a log collector"),
@@ -276,6 +315,8 @@ def status_of(job_id: str) -> dict:
     meta = service.read_meta(job_id)
     if meta is None:
         raise HTTPException(404, "Job not found (it may have been cleaned up)")
+    if service.stale(meta, job_id):                      # the page would otherwise wait for it without end
+        meta = {**meta, "status": "failed", "error": "The pod that generated this dataset was restarted before it finished. Generate it again."}
     return meta
 
 
@@ -538,7 +579,10 @@ async def rows(limit: int = 25, flagged: bool = False, changed: bool = False):
     if not pg.enabled:
         return {"rows": [], "error": None, "enabled": False}
     s, n = settings.POSTGRES_SCHEMA, max(1, min(limit, 200))
-    where = [w for w, on in (("c.governance <> ''", flagged), ("c.updated_at > c.created_at + interval '1 second'", changed)) if on]
+    # "With a defect" asks the real fields with the four rules, never the governance note of the generator.
+    broken = ("(c.email_address IS NULL OR c.email_address !~ %(email_re)s OR c.marital_status IS NULL OR (c.date_of_birth IS NOT NULL "
+              "AND extract(year FROM age(c.created_at::date, c.date_of_birth)) NOT BETWEEN 18 AND 90))")
+    where = [w for w, on in ((broken, flagged), ("c.updated_at > c.created_at + interval '1 second'", changed)) if on]
 
     def q():
         with pg_connect() as conn:
@@ -546,7 +590,7 @@ async def rows(limit: int = 25, flagged: bool = False, changed: bool = False):
                 f"""SELECT {', '.join('c.' + c for c in CUSTOMER_COLS)}, {', '.join('p.' + c + ' AS p_' + c for c in POLICY_COLS)}
                     FROM {s}.customers c LEFT JOIN LATERAL (SELECT * FROM {s}.policies p WHERE p.cust_id = c.cust_id
                                                             ORDER BY p.contract_id LIMIT 1) p ON true
-                    {'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY c.updated_at DESC, c.cust_id DESC LIMIT %s""", (n,))
+                    {'WHERE ' + ' AND '.join(where) if where else ''} ORDER BY c.updated_at DESC, c.cust_id DESC LIMIT %(n)s""", {"n": n, "email_re": validation.EMAIL_RE})
             out = []
             for r in cur.fetchall():
                 vals = [v.isoformat() if hasattr(v, "isoformat") else float(v) if isinstance(v, Decimal) else v for v in r]
@@ -606,8 +650,8 @@ async def get_logs(level: Literal["DEBUG", "INFO", "WARNING", "ERROR"] = "DEBUG"
 async def put_log_level(body: LogLevel):
     """What this pod logs from now on, until it restarts. The lasting setting is LOG_LEVEL in the environment."""
     before = logs.level()
+    log.info("log_level_changed", before=before, now=body.level)     # first, so the line is there whatever the new level is
     logs.set_level(body.level)
-    log.warning("log_level_changed", before=before, now=body.level)
     return {"level": logs.level(), "pod": settings.POD_NAME}
 
 
@@ -616,6 +660,15 @@ async def get_schemas():
     """The subjects of the Schema Registry with their versions and what each version changed, plus the two schemas this
     application registers on its first Avro send. Read only."""
     return await run_in_threadpool(schemas.versions)
+
+
+@app.get("/explainer", include_in_schema=False)
+async def explainer():
+    """The solution guide: how the platform behind this generator works (Kafka, Connect, Schema Registry, Flink)."""
+    p = explainer_file()
+    if p is None:
+        raise HTTPException(404, "The solution guide is not part of this build. It is docs/explainer.html in the repository.")
+    return FileResponse(p, media_type="text/html")
 
 
 @app.get("/docs", response_class=HTMLResponse)

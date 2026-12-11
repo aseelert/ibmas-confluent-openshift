@@ -219,6 +219,7 @@
 
   async function load() {
     const my = ++seq;
+    if (typeof stackOn === 'function' && !stackOn('postgres')) { data = {available: false, reason: 'PostgreSQL is switched off under Connections.'}; return render(); }
     try { const d = await j('/api/history/series?minutes=' + minutes); if (my !== seq) return; data = d; keep(d); }
     catch (e) { if (my !== seq) return; data = {available: false, reason: e.message}; }
     render();

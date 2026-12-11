@@ -29,7 +29,7 @@ def start_line(command: str, action: str | None = None) -> None:
     pg = f"{s.POSTGRES_HOST}:{s.POSTGRES_PORT}/{s.POSTGRES_DB}" if s.POSTGRES_ENABLED or command == "init-db" else "off"
     kafka = s.KAFKA_BOOTSTRAP_SERVERS if s.KAFKA_ENABLED else "off"
     log.info("cli_started", command=f"{command} {action}" if action else command, release=os.environ.get("APP_RELEASE") or "not set",
-             pod=s.POD_NAME, postgres=pg, kafka=kafka, schema_registry=s.KAFKA_SCHEMA_REGISTRY_URL or "not set",
+             pod=s.POD_NAME, postgres=pg, kafka=kafka, schema_registry=s.registry_url or "not set",
              sinks=s.STREAM_SINKS if command == "stream" else None)
 
 

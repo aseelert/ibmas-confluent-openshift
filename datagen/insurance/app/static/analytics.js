@@ -45,7 +45,7 @@
   function unavailable(reason) {
     const text = reason || 'No data from Kafka.';
     BOXES.forEach(id => { const el = $(id); if (el) el.innerHTML = `<div class="empty">${esc(text)}</div>`; });
-    $('anConsumer').textContent = ''; paint('off'); note(''); vNote('');
+    $('anConsumer').textContent = ''; isOff = true; paint('off'); note(''); vNote('');
   }
   function note(html, cls) { $('anNote').innerHTML = html ? `<div class="note ${cls || 'note-warn'}" style="margin-bottom:14px">${html}</div>` : ''; }
 
@@ -129,6 +129,7 @@
     $('anStamp').textContent = 'Updated ' + clock();
   }
   async function refresh() {                       // the polling path: used until the stream delivers, and when the stream does not work
+    if (!kafkaOn()) return showOff();
     if (busy) return; busy = true;
     try {
       const d = await j('/api/analytics/overview?minutes=' + minutes);
@@ -377,7 +378,11 @@
     }
   }
   function renderValues(d) {
-    if (!d.available) { unavailable(d.reason); $('vCaption').textContent = 'Nothing to show yet.'; return; }
+    if (!d.available) {            // no silver rows (no Flink, or nothing yet): only the value cards are empty, the topics above still have data
+      const text = d.reason || 'No data from Kafka.';
+      BOXES.filter(id => /^[vsfg][A-Z]/.test(id)).forEach(id => { const el = $(id); if (el) el.innerHTML = `<div class="empty">${esc(text)}</div>`; });
+      vNote(''); $('vCaption').textContent = 'Nothing to show yet.'; return;
+    }
     vNote(d.notes && d.notes.length ? esc(d.notes.join(' ')) : '');
     vdata = d; $('vStatus').className = 'vc';
     $('vCaption').textContent = `As of ${hhmm(d.as_of, true)}, ${fmt(d.policies_n)} policies, ${fmt(d.customers_n)} clean customers read${d.partial ? ' (catching up, the numbers are not complete yet)' : ''}. The arrow shows the change since the last refresh.`;
@@ -392,7 +397,7 @@
 
 
   /* ================= live: Server-Sent Events ================= */
-  let es = null, fails = 0, live = false, lastEvent = 0, ageTimer = null, got = false;
+  let es = null, fails = 0, live = false, lastEvent = 0, ageTimer = null, got = false, isOff = false;   // isOff: Kafka is off, the chip must not say "live"
   function paint(state) {
     const chip = $('anLive'); if (!chip) return;
     const age = lastEvent ? Math.max(0, Math.round((Date.now() - lastEvent) / 1000)) : null;
@@ -415,16 +420,16 @@
       c.state === 'error' ? `Consumer problem: ${c.error || ''}` : `Consumer on pod ${m.pod}: ${fmt(c.assigned || 0)} partitions, lag ${m.lag == null ? '–' : fmt(m.lag)}, ${fmt(c.messages || 0)} records read`;
     if (m.pod) { $('podName').textContent = m.pod; }
     if (m.pod_url) setPod(m);
-    paint('on');
+    isOff = false; paint('on');
   }
   function openStream() {
-    closeStream();
+    closeStream(); clearInterval(timer); timer = null;        // the stream and the polling fallback never run side by side
     if (!window.EventSource || !$('anAuto').checked || document.hidden || location.hash.slice(1) !== 'analytics') return;
     const q = `minutes=${minutes}&topic=${encodeURIComponent($('anTopic').value)}&vtopic=${encodeURIComponent($('vTopic').value)}`;
     es = new EventSource('/api/analytics/stream?' + q);
     es.addEventListener('state', onEvent);
     es.onerror = () => { fails++; paint('wait'); if (fails >= 3) { closeStream(); live = false; paint('poll'); schedule(true); } };   // EventSource reconnects by itself until then
-    clearInterval(ageTimer); ageTimer = setInterval(() => paint(es ? 'on' : 'poll'), 1000);
+    clearInterval(ageTimer); ageTimer = setInterval(() => paint(isOff ? 'off' : es ? (es.readyState === 1 ? 'on' : 'wait') : 'poll'), 1000);
     paint('wait');
   }
   function closeStream() { if (es) { es.close(); es = null; } clearInterval(ageTimer); live = false; }
@@ -432,7 +437,23 @@
     if (location.hash.slice(1) !== 'analytics') return;
     if (document.hidden) { closeStream(); paint('paused'); } else { fails = 0; start(); }
   });
-  function start() { if ($('anAuto').checked) { openStream(); if (!es) refresh(); } else { paint('poll'); refresh(); } }
+  /* Kafka switched off under Connections: nothing is asked, the page is greyed out and says so once. */
+  const kafkaOn = () => typeof stackOn !== 'function' || stackOn('kafka');
+  function showOff() {
+    closeStream(); clearInterval(timer);
+    BOXES.forEach(id => { const el = $(id); if (el) el.innerHTML = '<div class="empty">–</div>'; });
+    ['anTable', 'vTable'].forEach(id => { const el = $(id); if (el) el.innerHTML = '<div class="empty">–</div>'; });
+    $('anConsumer').textContent = ''; $('vCaption').textContent = ''; vNote('');
+    note('<b>Kafka is switched off.</b> Nothing is read from the topics, so this page is empty. Switch Kafka on under <a href="#connections">Connections</a>.', 'note-info');
+    $('view-analytics').classList.add('is-off'); isOff = true; paint('off');
+  }
+  function start() {
+    if (!kafkaOn()) return showOff();
+    if ($('view-analytics').classList.contains('is-off')) { $('view-analytics').classList.remove('is-off'); note(''); isOff = false; }
+    if ($('anAuto').checked) { openStream(); if (!es) refresh(); } else { paint('poll'); refresh(); }
+  }
+  // switched on or off while the page is open
+  document.addEventListener('bublex:probes', () => { if (location.hash.slice(1) === 'analytics' && kafkaOn() === $('view-analytics').classList.contains('is-off')) start(); });
 
   $('anWindow').addEventListener('click', e => {
     const b = e.target.closest('button[data-min]'); if (!b) return;

@@ -294,6 +294,7 @@ class RegistryDown(Exception):
 def avro_sink(monkeypatch, serializer):
     monkeypatch.setattr(settings, "KAFKA_ENABLED", True)
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_URL", "http://user:registry-pw@127.0.0.1:1")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     sink = kafkamod.KafkaSink("avro")
     sink._producer = FakeProducer()
     sink._ser = {"customers": serializer, "policies": serializer}
@@ -505,3 +506,51 @@ def test_provision_fails_when_the_application_role_cannot_be_created(monkeypatch
     assert res["ok"] is False and res["steps"][-1]["step"] == "role" and res["steps"][-1]["status"] == "fail"
     assert "POSTGRES_PASSWORD" in res["steps"][-1]["detail"] and "run this again" in res["steps"][-1]["detail"]
     assert not any(s.startswith("CREATE") for s in log)
+
+
+# ---- on/off switches: what builds on Kafka goes off with it ---------------------------------------------------------------------
+def test_switching_kafka_off_switches_off_what_builds_on_it(client, env, tmp_path):
+    env(KAFKA_ENABLED="true", POSTGRES_ENABLED="true", KAFKA_BOOTSTRAP_SERVERS="127.0.0.1:1", KAFKA_SCHEMA_REGISTRY_URL="http://127.0.0.1:1",
+        CONNECT_URL="http://127.0.0.1:1", CMF_URL="http://127.0.0.1:1")
+    by_id = lambda d: {s["id"]: s for s in d["services"]}
+    d = by_id(client.get("/api/connections").json())
+    assert d["schema_registry"]["needs"] == ["Kafka"] and d["connect"]["needs"] == ["Kafka", "PostgreSQL"] and d["flink"]["needs"] == ["Kafka"]
+    assert all(d[s]["enabled"] and not d[s]["blocked_by"] for s in ("schema_registry", "connect", "flink"))
+    assert settings.registry_url and settings.connect_url and settings.cmf_url
+
+    d = by_id(client.put("/api/connections", json={"values": {"KAFKA_ENABLED": False}}).json())
+    assert [d[s]["blocked_by"] for s in ("schema_registry", "connect", "flink")] == [["Kafka"]] * 3
+    assert (settings.registry_url, settings.connect_url, settings.cmf_url) == (None, None, None)
+    assert settings.KAFKA_SCHEMA_REGISTRY_URL and settings.kafka_message_format == "avro"         # the address stays, it is only not used
+    assert settings.why_off("registry") == "Schema Registry is off because Kafka is switched off"
+    states = {p["service"]: (p["state"], p["headline"]) for p in client.get("/api/probe?service=schema_registry,connect,flink").json()["services"]}
+    assert all(state == "disabled" and "Kafka is switched off" in text for state, text in states.values()), states
+    assert client.get("/api/analytics/values").json()["available"] is False
+
+    client.put("/api/connections", json={"values": {"KAFKA_ENABLED": None}})                     # back to the environment: nothing stays stored
+    stored = tmp_path / connections.FILE_NAME
+    assert (not stored.exists() or json.loads(stored.read_text()) == {}) and settings.registry_url
+
+    d = by_id(client.put("/api/connections", json={"values": {"POSTGRES_ENABLED": False}}).json())      # Debezium also needs PostgreSQL
+    assert d["connect"]["blocked_by"] == ["PostgreSQL"] and not d["flink"]["blocked_by"] and settings.connect_url is None and settings.cmf_url
+    client.delete("/api/connections")
+
+    for key, name in (("SCHEMA_REGISTRY_ENABLED", "registry_url"), ("CONNECT_ENABLED", "connect_url"), ("FLINK_ENABLED", "cmf_url")):
+        assert client.put("/api/connections", json={"values": {key: False}}).status_code == 200
+        assert getattr(settings, name) is None
+        assert client.put("/api/connections", json={"values": {key: None}}).status_code == 200 and getattr(settings, name)
+
+
+def test_the_registry_cannot_be_switched_off_while_kafka_sends_avro(client, env):
+    env(KAFKA_ENABLED="true", KAFKA_MESSAGE_FORMAT="avro", KAFKA_SCHEMA_REGISTRY_URL="http://127.0.0.1:1")
+    r = client.put("/api/connections", json={"values": {"SCHEMA_REGISTRY_ENABLED": False}})
+    assert r.status_code == 422 and "cannot be switched off while Kafka sends Avro" in r.json()["detail"]
+    assert settings.registry_url
+
+
+def test_a_page_of_another_site_cannot_start_a_write(client):
+    assert client.post("/api/stream/run", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.delete("/api/connections", headers={"Origin": "https://evil.example"}).status_code == 403
+    assert client.get("/api/connections", headers={"Origin": "https://evil.example"}).status_code == 200        # reading is open
+    assert client.delete("/api/connections", headers={"Origin": "http://testserver"}).status_code == 200         # the page itself
+    assert client.delete("/api/connections").status_code == 200                                                  # curl, scripts

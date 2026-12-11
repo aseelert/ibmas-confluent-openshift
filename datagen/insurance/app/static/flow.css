@@ -34,6 +34,9 @@
 .fx-card.c-fl{--cb:#f1edff;--cl:#d8cffa;align-items:center;overflow:visible}.fx-card.c-or{--cb:#fff;--cl:#e3e6ee}
 .fx-card.c-ok{--cb:#e7f0ff;--cl:#c4d8fb}.fx-card.c-gold{--cb:#fff5d2;--cl:#f0d98a}.fx-card.c-bad{--cb:#ffebe8;--cl:#f6cdc6}
 .fx-card.ghost{border-style:dashed;border-color:#cfd4e3;background:color-mix(in srgb,var(--cb) 38%,#fff);box-shadow:none}
+/* switched off under Connections: grey and not clickable, unlike a dashed card that is only missing in this setup */
+.fx-card.dead{filter:grayscale(1);opacity:.42;border-style:dashed;border-color:#c9cdd8;background:#f1f2f6;box-shadow:none;pointer-events:none}
+.fx-card.dead.err{filter:none;opacity:1;pointer-events:auto}.fx-lane.dead{opacity:.18}.fx-label.dead{opacity:.35}
 .fx-card.ghost .fx-svg{opacity:.5}.fx-card.ghost .fx-tt b{color:var(--ink-3)}
 .fx-card.clickable,.fx-card.err{cursor:pointer}
 .fx-card.clickable:hover{border-color:var(--accent)}

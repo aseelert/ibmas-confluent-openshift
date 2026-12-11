@@ -50,6 +50,9 @@ POLICY_COLUMNS = ["contract_id", "cust_id", "policy_type", "policy_start_date", 
                   "special_benefits", "locale", "source_system", "created_at", "updated_at"]
 
 
+EMAIL_RULE = r"^[^@ ]+@[^@ ]+\.[^@ ]+$"        # the e-mail rule of the Flink statement and the validation
+
+
 def conninfo(admin: bool = False, dbname: str | None = None, s=None) -> dict[str, Any]:
     """`s` is only passed by the connection probe and the provisioning (a candidate that is not saved yet)."""
     s = s or settings
@@ -57,6 +60,8 @@ def conninfo(admin: bool = False, dbname: str | None = None, s=None) -> dict[str
                 user=s.POSTGRES_ADMIN_USER if admin else s.POSTGRES_USER,
                 password=s.POSTGRES_ADMIN_PASSWORD if admin else s.POSTGRES_PASSWORD,
                 sslmode=s.POSTGRES_SSLMODE, connect_timeout=s.POSTGRES_CONNECT_TIMEOUT,
+                # a database that went away without closing the connection must not hold a request for ever
+                keepalives=1, keepalives_idle=30, keepalives_interval=10, keepalives_count=3,
                 application_name=f"datagen-{s.POD_NAME}")
 
 
@@ -172,8 +177,9 @@ class PostgresSink:
                       email_address = regexp_replace(email_address, '@([^.]+)$', '@\\1.com'),
                       governance = coalesce(nullif(array_to_string(array_remove(string_to_array(governance, ','), 'wrongmail'), ','), ''), ''),
                       updated_at = now()
-                    WHERE cust_id IN (SELECT cust_id FROM {c} WHERE governance LIKE '%%wrongmail%%' ORDER BY random() LIMIT %s)""")
-                    .format(c=sql.Identifier(s, "customers")), (max(1, cust_n // 2),))
+                    WHERE cust_id IN (SELECT cust_id FROM {c} WHERE email_address !~ %s AND email_address ~ '@[^.@ ]+$'
+                                      ORDER BY random() LIMIT %s)""")         # chosen by the address itself, never by the governance note
+                    .format(c=sql.Identifier(s, "customers")), (EMAIL_RULE, max(1, cust_n // 2)))
                 repaired = cur.rowcount
                 changed += repaired
                 rest = cust_n - repaired                 # the repairs count towards n: asking for 3 updates makes 3, not 4

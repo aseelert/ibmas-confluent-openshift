@@ -4,6 +4,7 @@
    every round and after a repair. */
 (function () {
   const card = document.getElementById('repairCard'); if (!card) return;
+  const cdcOn = () => { try { return ['ready', 'attention'].includes(probes.connect.state); } catch (e) { return false; } };     // is Debezium there to pick the change up?
   const WHAT = {
     missingmail: 'Adds an address built from the name, with a domain that other customers already use.',
     wrongmail: 'Completes the domain when only the ending is missing, otherwise builds an address from the name.',
@@ -36,6 +37,7 @@
 
   async function load() {
     const mine = ++seq;
+    if (typeof stackOn === 'function' && !stackOn('postgres')) { state = {available: false, reason: 'PostgreSQL is switched off under Connections, so there is nothing to repair.'}; return render(); }
     try { const d = await j('/api/defects'); if (mine === seq) state = d; }
     catch (e) { if (mine === seq) state = {available: false, reason: 'The numbers could not be read: ' + e.message}; }
     render();
@@ -52,7 +54,7 @@
     const SHOW = 5, lines = (s, f) => Object.keys(s.after).filter(k => k !== 'governance' && s.before[k] !== s.after[k]).map(k => `<div>${f(k)}</div>`).join('');
     const rows = r.sample.slice(0, SHOW).map(s => `<tr><td>${esc(s.name)} <span class="muted">#${esc(s.cust_id)}</span></td><td>${lines(s, k => esc(FIELD[k] || k))}</td>
       <td>${lines(s, k => val(s.before[k]))}</td><td>${lines(s, k => val(s.after[k]))}</td></tr>`).join('');
-    return `<div class="note note-ok"><b>Repaired ${plural(r.repaired, 'customer')}</b> (${esc(parts)}) at ${esc(clock())}. Each one was updated in PostgreSQL, so a change event is on its way to Kafka.</div>` +
+    return `<div class="note note-ok"><b>Repaired ${plural(r.repaired, 'customer')}</b> (${esc(parts)}) at ${esc(clock())}. Each one was updated in PostgreSQL${cdcOn() ? ', so a change event is on its way to Kafka' : ''}.</div>` +
       (rows ? `<div class="tablewrap"><table class="data"><thead><tr><th>Customer</th><th>Field</th><th>Before</th><th>After</th></tr></thead><tbody>${rows}</tbody></table></div>` +
         `<p class="hint">${r.repaired > SHOW ? `The first ${SHOW} of ${fmt(r.repaired)} customers are shown. ` : ''}The tags of the repaired rules were also removed from the Governance column, which is only shown for information.</p>` : '');
   }
@@ -62,7 +64,7 @@
     const n = all ? Math.min(counted, MAX) : Math.min(10, counted), label = rule ? (state.rules.find(r => r.id === rule) || {}).label.toLowerCase() : 'all four rules';
     if (!n) return;
     const ok = await ask({title: `Repair ${plural(n, 'customer')}?`, ok: `Repair ${fmt(n)}`,
-      text: `Up to ${plural(n, 'customer')} with a defect (${label}), the newest first, will be changed in PostgreSQL. Each one is updated, so Debezium sends a change event for it.` +
+      text: `Up to ${plural(n, 'customer')} with a defect (${label}), the newest first, will be changed in PostgreSQL. Each one is updated${cdcOn() ? ', so Debezium sends a change event for it' : ''}.` +
         (all && counted > MAX ? ` At most ${fmt(MAX)} are repaired at a time; press the button again for the rest.` : '')});
     if (!ok) return;
     working = true; render(); busy(btn, true);

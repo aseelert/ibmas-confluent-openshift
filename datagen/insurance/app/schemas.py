@@ -63,10 +63,11 @@ def local_schemas(cfg: Optional[Settings] = None) -> list[dict[str, Any]]:
 
 def versions(cfg: Optional[Settings] = None) -> dict[str, Any]:
     cfg = cfg or settings
-    url = (cfg.KAFKA_SCHEMA_REGISTRY_URL or "").rstrip("/")
+    url = (cfg.registry_url or "").rstrip("/")
     out: dict[str, Any] = {"configured": bool(url), "url": mask_url(url), "format": cfg.kafka_message_format, "local": local_schemas(cfg),
                            "subjects": [], "total": 0, "compatibility": None, "error": None}
     if not url:
+        out["why"] = cfg.why_off("registry")
         return out
     auth = tuple(cfg.schema_registry_auth.split(":", 1)) if cfg.schema_registry_auth and ":" in cfg.schema_registry_auth else None
     ca = cfg.KAFKA_SSL_CA_LOCATION

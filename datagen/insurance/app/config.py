@@ -59,6 +59,7 @@ class Settings(BaseSettings):
     KAFKA_SASL_CREDENTIALS_FILE: Optional[str] = None   # CFK style file with username=... / password=... lines (secret key plain.txt)
     KAFKA_MESSAGE_FORMAT: str = "auto"      # auto = avro when KAFKA_SCHEMA_REGISTRY_URL is set, otherwise json
     KAFKA_SCHEMA_REGISTRY_URL: Optional[str] = None
+    SCHEMA_REGISTRY_ENABLED: bool = True    # off: the registry is not used although its URL is set (also off while Kafka is off)
     KAFKA_SCHEMA_REGISTRY_API_KEY: Optional[str] = None
     KAFKA_SCHEMA_REGISTRY_API_SECRET: Optional[str] = None
     KAFKA_SCHEMA_REGISTRY_BASIC_AUTH_USER_INFO: Optional[str] = None
@@ -101,9 +102,14 @@ class Settings(BaseSettings):
     ORACLE_POLICIES_TABLE: str = "ibmas_policies"
 
     # --- end-to-end validation (Connect, Flink, topics written by Debezium and Flink) ---
+    # The solution guide "Confluent Platform on OpenShift" (docs/explainer.html of the repository). Empty: the copy built into the
+    # image is served at /explainer. Set an address to link to a hosted copy instead.
+    EXPLAINER_URL: Optional[str] = None
     CONNECT_URL: Optional[str] = None
+    CONNECT_ENABLED: bool = True            # off: Debezium is not looked at (also off while Kafka or PostgreSQL is off)
     CONNECTOR_NAME: str = "cfk-connect-insurance-postgres"
     CMF_URL: Optional[str] = None
+    FLINK_ENABLED: bool = True              # off: Flink is not looked at (also off while Kafka is off)
     CMF_ENVIRONMENT: str = "insurance-demo"
     FLINK_STATEMENT_PREFIX: str = "insurance-"
     CDC_CUSTOMER_TOPIC: str = "insurance.bronze.customers"
@@ -174,7 +180,7 @@ class Settings(BaseSettings):
     def _ident(cls, v):
         if not IDENT_RE.match(v):
             raise ValueError(f"{v!r} is not a safe SQL identifier (letters, digits, '_', max 30)")
-        return v
+        return v.lower()                 # PostgreSQL folds an unquoted name to lower case: one spelling everywhere
 
     @field_validator("ORACLE_SCHEMA", "ORACLE_CUSTOMERS_TABLE", "ORACLE_POLICIES_TABLE")
     @classmethod
@@ -255,6 +261,9 @@ class Settings(BaseSettings):
                     raise ValueError(f"KAFKA_BOOTSTRAP_SERVERS: {entry!r} has an invalid port (1 to 65535)") from None
             if self.KAFKA_MESSAGE_FORMAT == "avro" and not self.KAFKA_SCHEMA_REGISTRY_URL:
                 raise ValueError("KAFKA_SCHEMA_REGISTRY_URL is required when KAFKA_MESSAGE_FORMAT=avro")
+            if self.KAFKA_MESSAGE_FORMAT == "avro" and not self.SCHEMA_REGISTRY_ENABLED:
+                raise ValueError("Schema Registry cannot be switched off while Kafka sends Avro (KAFKA_MESSAGE_FORMAT=avro). "
+                                 "Set the message format of Kafka to json or auto first.")
         if self.ORACLE_ENABLED and ("/" not in self.ORACLE_CONNECTION_STRING):
             raise ValueError("ORACLE_CONNECTION_STRING must look like host:port/service")
         return self
@@ -263,7 +272,38 @@ class Settings(BaseSettings):
     def kafka_message_format(self) -> str:
         """The format a send really uses: an explicit json or avro, or for auto: avro when a Schema Registry is set, else json."""
         f = (self.KAFKA_MESSAGE_FORMAT or "auto").lower()
-        return f if f in ("json", "avro") else ("avro" if self.KAFKA_SCHEMA_REGISTRY_URL else "json")
+        # Kafka being switched off does not change the answer: the pages still say what a send would use once it is on.
+        return f if f in ("json", "avro") else ("avro" if (self.KAFKA_SCHEMA_REGISTRY_URL and self.SCHEMA_REGISTRY_ENABLED) else "json")
+
+    def why_off(self, what: str) -> str:
+        """Why Schema Registry ("registry"), Kafka Connect ("connect") or Flink ("flink") is not in use, in one sentence for the
+        pages and the checks. '' when it is in use."""
+        name, url, key, flag, on = {"registry": ("Schema Registry", self.KAFKA_SCHEMA_REGISTRY_URL, "KAFKA_SCHEMA_REGISTRY_URL", "SCHEMA_REGISTRY_ENABLED", self.SCHEMA_REGISTRY_ENABLED),
+                                    "connect": ("Kafka Connect", self.CONNECT_URL, "CONNECT_URL", "CONNECT_ENABLED", self.CONNECT_ENABLED),
+                                    "flink": ("Flink", self.CMF_URL, "CMF_URL", "FLINK_ENABLED", self.FLINK_ENABLED)}[what]
+        if not url:
+            return f"No {name} address is set ({key})"
+        if not on:
+            return f"{name} is switched off ({flag}=false)"
+        if not self.KAFKA_ENABLED:
+            return f"{name} is off because Kafka is switched off"
+        if what == "connect" and not self.POSTGRES_ENABLED:
+            return f"{name} is off because PostgreSQL is switched off"
+        return ""
+
+    # The addresses the app really uses. A service that is switched off, or whose base is switched off, has none:
+    # Schema Registry and Flink need Kafka, Debezium (Kafka Connect) needs Kafka and PostgreSQL.
+    @property
+    def registry_url(self) -> Optional[str]:
+        return self.KAFKA_SCHEMA_REGISTRY_URL if (self.KAFKA_ENABLED and self.SCHEMA_REGISTRY_ENABLED) else None
+
+    @property
+    def connect_url(self) -> Optional[str]:
+        return self.CONNECT_URL if (self.KAFKA_ENABLED and self.POSTGRES_ENABLED and self.CONNECT_ENABLED) else None
+
+    @property
+    def cmf_url(self) -> Optional[str]:
+        return self.CMF_URL if (self.KAFKA_ENABLED and self.FLINK_ENABLED) else None
 
     @property
     def stream_sink_list(self) -> list[str]:

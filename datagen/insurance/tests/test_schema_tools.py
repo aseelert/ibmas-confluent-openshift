@@ -99,7 +99,7 @@ class FakeRegistry:
 
 
 def cfg(**kw):
-    base = {"KAFKA_SCHEMA_REGISTRY_URL": "http://registry:8081"}
+    base = {"KAFKA_ENABLED": True, "KAFKA_SCHEMA_REGISTRY_URL": "http://registry:8081"}
     return Settings(**{**base, **kw})
 
 
@@ -133,6 +133,7 @@ def test_the_cli_register_says_when_no_registry_is_set():
 
 def test_export_gives_schema_body_and_a_curl_without_credentials(client, monkeypatch):
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_URL", "https://psrc-1.example.cloud")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_API_KEY", "REALKEY123")
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_API_SECRET", "REALSECRET456")
     r = client.get("/api/schemas/export")
@@ -161,6 +162,7 @@ def test_curl_without_a_login_and_without_an_address(monkeypatch):
 
 def test_an_address_with_a_password_is_masked_in_the_curl(monkeypatch):
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_URL", "https://user:hunter2@registry.example")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     assert "hunter2" not in json.dumps(st.export())
 
 
@@ -209,6 +211,7 @@ def test_register_missing_reports_the_registrys_reason():
 
 def test_register_missing_when_the_registry_is_not_reachable(client, monkeypatch):
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_URL", "http://127.0.0.1:9")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     r = client.post("/api/schemas/register")
     assert r.status_code == 200 and r.json()["ok"] is False and "not reachable" in r.json()["message"]
     d = client.get("/api/schemas/demo")
@@ -284,6 +287,7 @@ def test_the_demo_endpoints(client, monkeypatch):
     reg = FakeRegistry()
     monkeypatch.setattr(st, "make_registry", lambda cfg=None: reg)
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_URL", "http://registry:8081")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     s = client.get("/api/schemas/demo").json()
     assert s["subject"] == "insurance.demo.evolution-value" and s["next"] == "start" and s["steps"]["start"] is True
     assert client.post("/api/schemas/demo", json={"step": "start"}).json()["outcome"] == "registered"

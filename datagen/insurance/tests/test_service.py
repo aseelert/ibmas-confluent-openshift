@@ -43,7 +43,7 @@ def test_job_id_cannot_escape_output_dir():
 def test_send_to_disabled_sink_is_a_clear_failure(monkeypatch):
     monkeypatch.setattr(settings, "POSTGRES_ENABLED", False)
     r = service.send_job(run(), "postgres")
-    assert not r.ok and "not enabled" in r.message
+    assert not r.ok and "switched off" in r.message
 
 
 def test_cleanup_removes_only_old_jobs(monkeypatch):

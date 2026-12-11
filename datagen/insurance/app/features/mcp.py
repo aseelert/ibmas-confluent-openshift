@@ -2,7 +2,7 @@
 and run it: pipeline state, live topic values, a stream round, the validation, the Flink statements and the data model.
 
 Every tool calls the matching REST route of this app in process (ASGI), so a tool answers exactly like the page and the API do and
-there is one code path. Read tools are open to every client; the two tools that write (`run_round`, `set_stream_settings`) are
+there is one code path. Read tools are open to every client; the one tool that writes (`run_round`) is
 only offered when MCP_WRITE=true (default true in the demo, set false for a shared environment). Nothing here returns a secret:
 the routes already scrub them.
 
@@ -19,7 +19,7 @@ from ..config import settings
 
 router = APIRouter()
 PROTOCOL = "2025-03-26"
-SERVER = {"name": "insurance-bublex", "version": "1.0.0"}
+SERVER = {"name": "insurance-bublex", "version": "2.0.0"}
 
 FLINK = [
     {"statement": "insurance-customers-postgres", "reads": "insurance.bronze.customers", "writes": "insurance.silver.customers",
@@ -33,7 +33,7 @@ FLINK = [
     {"statement": "insurance-gold-segments", "reads": "insurance.silver.customers", "writes": "insurance.gold.income_by_segment",
      "logic": "customers and avg_income per marital status and per age group"},
     {"statement": "insurance-gold-minute", "reads": "insurance.silver.customers", "writes": "insurance.gold.customers_per_minute",
-     "logic": "tumbling 1 minute window: new_customers, avg_age, avg_income, total_income"},
+     "logic": "grouped by the minute of the change: new_customers, avg_age, avg_income, total_income"},
 ]
 
 TOPIC_KEYS = ["bronze_customers", "bronze_policies", "direct_customers", "direct_policies", "silver_customers", "silver_policies",
@@ -51,7 +51,7 @@ def _tools() -> list[dict[str, Any]]:
          obj({"key": {"type": "string", "enum": TOPIC_KEYS}, "limit": {"type": "integer", "default": 10}}, ["key"])),
         ("validate_setup", "Run the end to end validation (PostgreSQL, Kafka, Schema Registry, Connect, Flink, canary) and return every check.",
          obj({"canary": {"type": "boolean", "default": True}})),
-        ("list_runs", "The newest generator rounds (trigger, sinks, rows, ok, duration, error).", obj({"limit": {"type": "integer", "default": 10}})),
+        ("list_runs", "The newest streaming rounds started on the page or the API, as the pod that answers remembers them (trigger, sinks, rows, ok, duration, error). Rounds of the CronJob run in their own pods and are not listed.", obj({"limit": {"type": "integer", "default": 10}})),
         ("data_settings", "How the data is generated: realistic distribution on or off, the four defect shares, the share of rows the Avro schema refuses.", obj()),
         ("flink_statements", "The Flink SQL statements: what each reads, writes and which rules it applies.", obj()),
         ("data_model", "The layers and topics: bronze, silver (correct rows), violations (rejected rows with reason), gold (aggregates from silver).", obj()),
@@ -77,6 +77,14 @@ async def _call(request: Request, method: str, path: str, **kw) -> Any:
     return body
 
 
+def _bool(a: dict, key: str, default: bool) -> bool:
+    """A real true or false. The text \"false\" would otherwise count as true."""
+    v = a.get(key, default)
+    if not isinstance(v, bool):
+        raise ValueError(f"{key} must be true or false")
+    return v
+
+
 def _int(a: dict[str, Any], key: str, default: int, low: int, high: int) -> int:
     v = a.get(key, default)
     if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or abs(v) == float("inf"):
@@ -94,7 +102,7 @@ async def _run_tool(request: Request, name: str, a: dict[str, Any]) -> Any:
             raise ValueError("key must be one of: " + ", ".join(TOPIC_KEYS))
         return await _call(request, "GET", f"/api/analytics/topic/{a['key']}", params={"limit": _int(a, "limit", 10, 1, 50)})
     if name == "validate_setup":
-        return await _call(request, "GET", "/api/validate", params={"canary": str(bool(a.get("canary", True))).lower()})
+        return await _call(request, "GET", "/api/validate", params={"canary": str(_bool(a, "canary", True)).lower()})
     if name == "list_runs":
         return await _call(request, "GET", "/api/runs", params={"limit": _int(a, "limit", 10, 1, 50)})
     if name == "data_settings":
@@ -163,7 +171,7 @@ async def _handle(request: Request, msg: Any) -> dict | None:
 def _refuse(request: Request) -> Response | None:
     """A browser page of another site must not be able to start `run_round`: JSON only (this forces a CORS preflight, which the app never
     answers) and, when the browser names an origin, it must be this host (also protects against DNS rebinding)."""
-    if "application/json" not in request.headers.get("content-type", "").lower():
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
         return JSONResponse(_err(None, -32600, "Content-Type must be application/json"), status_code=415)
     origin = request.headers.get("origin")
     if origin:
@@ -193,4 +201,4 @@ async def mcp(request: Request):
 async def mcp_info():
     return {"server": SERVER, "protocol": PROTOCOL, "transport": "streamable HTTP, POST JSON-RPC to /mcp",
             "tools": [t["name"] for t in _tools()], "write_tools": settings.MCP_WRITE,
-            "connect": "claude mcp add --transport http insurance <this url>/mcp"}
+            "connect": "claude mcp add --transport http --scope user insurance <address of this app>/mcp"}

@@ -83,6 +83,7 @@ def test_counts_are_the_messages_of_every_partition_and_a_missing_topic_says_why
 def test_a_missing_topic_of_a_part_that_is_set_up_is_not_called_absent(client, monkeypatch):
     monkeypatch.setattr(settings, "POSTGRES_ENABLED", False)
     monkeypatch.setattr(settings, "CONNECT_URL", "http://connect:8083")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True); monkeypatch.setattr(settings, "POSTGRES_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     monkeypatch.setattr(settings, "CMF_URL", "http://cmf")
     fake_kafka(monkeypatch, {settings.KAFKA_CUSTOMER_TOPIC: {0: (0, 4)}})
     st = stations(client)

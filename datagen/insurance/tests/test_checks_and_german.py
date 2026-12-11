@@ -18,6 +18,7 @@ NOW = 1_800_000_000.0
 def stack(monkeypatch):
     """Connect and Flink configured, the default topic names."""
     monkeypatch.setattr(settings, "CONNECT_URL", "http://connect:8083")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True); monkeypatch.setattr(settings, "POSTGRES_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     monkeypatch.setattr(settings, "CMF_URL", "http://cmf:8080")
     monkeypatch.setattr(settings, "FLINK_STATEMENT_PREFIX", "insurance-")
 

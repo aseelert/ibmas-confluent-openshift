@@ -42,12 +42,12 @@
       </div>
     </div>
 
-    <div class="section-title"><h2>Targets</h2><p>The generator writes here. Each one is checked in four steps: settings, network, login, objects. Click a card to change its settings.</p></div>
+    <div class="section-title"><h2>Targets</h2><p>The generator writes here. Each one is checked in four steps: settings, network, login, objects. Click a card to change its settings, or use its switch to turn it off and on.</p></div>
     <div class="svc-grid" id="svcGrid"></div>
-    <div class="section-title"><h2>Observed only</h2><p>Nothing is written here. Each card lists what is registered or running there right now. Leave a card empty if you do not use it.</p></div>
+    <div class="section-title"><h2>Observed only</h2><p>Nothing is written here. Each card lists what is registered or running there right now. They build on Kafka: with Kafka off, Schema Registry, Kafka Connect and Flink are off too (Kafka Connect also needs PostgreSQL).</p></div>
     <div class="svc-grid" id="infoGrid"></div>
 
-    <div class="section-title"><h2>What differs per platform</h2><p>The producer is the same everywhere. What this page can show depends on where Kafka runs. Your setup is highlighted. <a href="#g-platforms">What you get with each platform, compared with Amazon MSK</a></p></div>
+    <div class="section-title"><h2>What differs per platform</h2><p>The producer is the same everywhere. What this page can show depends on where Kafka runs. <span id="platformMine">Your setup is highlighted.</span> <a href="#g-platforms">What you get with each platform, compared with Amazon MSK</a></p></div>
     <div class="card"><table class="data cmp" id="platformTable">
       <tr><th></th><th data-fl="kafka">Apache Kafka</th><th data-fl="confluent_platform">Confluent Platform</th><th data-fl="confluent_cloud">Confluent Cloud</th></tr>
       <tr><td>Brokers</td><td data-fl="kafka">Host and port, often without login</td><td data-fl="confluent_platform">SASL_SSL with users and the platform's own CA file</td><td data-fl="confluent_cloud">One public endpoint, SASL_SSL, cluster API key and secret</td></tr>
@@ -216,14 +216,14 @@
         <div class="flow-foot"><div class="flow-errors" id="flowErrors" role="alert" hidden></div><div class="flow-legend" id="flowLegend"></div>
           <div class="flow-note"><span id="flowRound">Run a round to see its rows travel.</span> <span id="flowNote"></span></div></div>
         <div class="flow-info">
-          <div class="fi fi-a"><h4>What&rsquo;s happening?</h4><p>A step-by-step view of how streaming data flows, is validated, joined, and turned into curated results.</p></div>
-          <div class="fi fi-b"><h4><i class="live-dot"></i> Live Run</h4><p>Rows come from the real round: PostgreSQL, Debezium, the Kafka topics and Flink SQL are measured where they run (green); everything else is calculated in this page.</p></div>
-          <div class="fi fi-c"><h4>Try it yourself</h4><p>About {{ "%g"|format(stream.schema_breakers) }} % of the customers sent to Kafka as Avro carry an income as text (&ldquo;about 50k&rdquo; where the schema wants a number): Schema Registry stops them at the wall. With few rows per round that is rare, so switch on &ldquo;Also try a row with the wrong shape&rdquo; to see one stopped in every round.</p></div>
+          <div class="fi fi-a"><h4>What&rsquo;s happening?</h4><p>A step-by-step view of how streaming data flows, is validated, joined, and turned into curated results.{% if explainer() %} <a href="{{ explainer() }}#/flow" target="_blank" rel="noopener">How the platform does it: the solution guide</a>.{% endif %}</p></div>
+          <div class="fi fi-b"><h4><i class="live-dot"></i> Live Run</h4><p>Rows come from the real round: the customers in PostgreSQL and the events in the Kafka topics are measured where they run (green); everything else is calculated in this page.</p></div>
+          <div class="fi fi-c"><h4>Try it yourself</h4><p>In a streaming round, about {{ "%g"|format(stream.schema_breakers) }} % of the customers sent to Kafka as Avro carry an income as text (&ldquo;about 50k&rdquo; where the schema wants a number): Schema Registry stops them at the wall. With few rows per round that is rare, so switch on &ldquo;Also try a row with the wrong shape&rdquo; to see one stopped in every round.</p></div>
         </div>
       </div>
 
     {% include "_repair.html" %}
-    <div class="section-title"><h2>Activity</h2><p>Newest first, the last 30 rounds from this browser. Every round is also stored under <a href="#runs">History</a>.</p></div>
+    <div class="section-title"><h2>Activity</h2><p>Newest first, the last 30 rounds from this browser. The pod that ran a round also keeps it under <a href="#runs">History</a>.</p></div>
     <div class="card pad"><div class="log" id="streamLog"><p class="muted">No round yet.</p></div></div>
 
     {% include "_cron.html" %}
@@ -231,7 +231,7 @@
 
   <!-- ============ Streaming Analytics ============ -->
   <section class="view" id="view-analytics">
-    <header class="page-head"><div><h1>Streaming Analytics</h1><p class="tagline">What the Kafka topics hold, live. Reads Kafka only, PostgreSQL is not needed.</p></div>
+    <header class="page-head"><div><h1>Streaming Analytics</h1><p class="tagline">What the Kafka topics hold, live. Reads Kafka only, PostgreSQL is not needed.{% if explainer() %} <a href="{{ explainer() }}#/gold" target="_blank" rel="noopener">Bronze, silver and gold explained</a>{% endif %}</p></div>
       <div class="head-actions">
         <div class="seg" id="anWindow" role="group" aria-label="Time window"><button type="button" data-min="5">5 min</button><button type="button" data-min="15" class="on">15 min</button><button type="button" data-min="60">1 h</button><button type="button" data-min="360">6 h</button><button type="button" data-min="1440">24 h</button></div>
         <label class="switch"><input type="checkbox" id="anAuto" checked><span>Auto refresh</span></label>
@@ -322,7 +322,7 @@
     <div class="kpis" id="runStats"></div>
     {% include "_charts.html" %}
 
-    <div class="section-title"><h2>Streaming rounds</h2><p>Every round of every pod: the CronJob and the rounds started on the Live stream page. Kept in the memory of the pod that ran them (the last 2000 rounds, lost when the pod restarts) and a copy in this browser. Nothing is written to your database.</p></div>
+    <div class="section-title"><h2>Streaming rounds</h2><p>Rounds started on the Live stream page or through the API, as the pod that answers remembers them (the last 2000, lost when the pod restarts), plus a copy in this browser. Rounds of the scheduled CronJob run in their own pods and are not listed here. Nothing is written to your database.</p></div>
     <div class="card">
       <div class="card-pad" id="runChartBox"><div class="runchart" id="runChart"></div><div class="runchart-legend"><span><i class="ok"></i>successful round</span><span><i class="bad"></i>failed round</span><span>bar height: duration</span></div></div>
       <div id="runTable"></div>
@@ -396,7 +396,8 @@
   </div>
 </div>
 
-<script>window.DATAGEN = {kafkaDefaultFormat: {{ kafka_default_format|tojson }}, stream: {{ stream|tojson }}};</script>
+<script>window.DATAGEN = {kafkaDefaultFormat: {{ kafka_default_format|tojson }}, stream: {{ stream|tojson }}, explainer: {{ explainer()|tojson }}};</script>
+<script src="/static/logos.js?v={{ asset_v }}"></script>
 <script src="/static/app.js?v={{ asset_v }}"></script>
 <script src="/static/flow.js?v={{ asset_v }}"></script>
 <script src="/static/schematools.js?v={{ asset_v }}"></script>

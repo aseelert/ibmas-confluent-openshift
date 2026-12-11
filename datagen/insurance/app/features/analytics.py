@@ -103,15 +103,46 @@ def read_end_offsets(topics: list[str], timeout: float = READ_TIMEOUT) -> dict[s
 
 _admin_lock = threading.Lock()
 _admin_client: Any = None
+_start_lock = threading.Lock()            # one thread per reader: a page load fires several requests at the same moment
+_settings_lock = threading.Lock()
+_settings_seen: Any = None
+
+
+def _follow_settings() -> None:
+    """The Kafka or registry connection was changed on the Connections page (or Kafka switched off): the clients built for the
+    old one are dropped and the live reader is stopped, so the next request works with what is set now."""
+    global _settings_seen, _admin_client, _deser
+    try:
+        now = (settings.KAFKA_ENABLED, repr(sorted(client_config("signature").items())), settings.registry_url, settings.schema_registry_auth)
+    except Exception:                      # settings that give no client configuration: nothing to follow
+        return
+    with _settings_lock:
+        if now == _settings_seen:
+            return
+        first, _settings_seen = _settings_seen is None, now
+    if first:
+        return
+    with _admin_lock:
+        _admin_client = None
+    with _deser_lock:
+        _deser = None
+    live.stop(wait=0)
+    with sampler.lock:
+        sampler.samples.clear()
+    log.info("analytics_follows_new_settings", kafka="on" if settings.KAFKA_ENABLED else "off")
 
 
 def _admin():
     global _admin_client
+    _follow_settings()
     with _admin_lock:
         if _admin_client is None:
             from confluent_kafka.admin import AdminClient
             _admin_client = AdminClient(client_config("datagen-analytics-admin"))
         return _admin_client
+
+
+KAFKA_OFF = "Kafka is switched off. Switch it on under Connections to see the topics."
 
 
 def _at_end(m: Any) -> bool:
@@ -176,7 +207,7 @@ def _deserializer():
     global _deser
     with _deser_lock:
         if _deser is None:
-            if not settings.KAFKA_SCHEMA_REGISTRY_URL:
+            if not settings.registry_url:
                 return None
             from confluent_kafka.schema_registry.avro import AvroDeserializer
             _deser = AvroDeserializer(schema_registry_client())
@@ -290,9 +321,10 @@ class Sampler:
         self.last_request = time.time()
         if not self.samples:
             self.sample_once()
-        if self.thread is None or not self.thread.is_alive():
-            self.thread = threading.Thread(target=self._run, name="analytics-sampler", daemon=True)
-            self.thread.start()
+        with _start_lock:
+            if self.thread is None or not self.thread.is_alive():
+                self.thread = threading.Thread(target=self._run, name="analytics-sampler", daemon=True)
+                self.thread.start()
 
     def _run(self) -> None:
         while time.time() - self.last_request < IDLE_STOP_SECONDS:
@@ -675,7 +707,7 @@ def build_topic(key: str, limit: int) -> dict:
     topic = topic_name(key)
     base = {"key": key, "topic": topic, "limit": limit, **pod_info()}
     if not settings.KAFKA_ENABLED:
-        return {**base, "available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false)."}
+        return {**base, "available": False, "reason": KAFKA_OFF}
     try:
         if live.serving():
             out = live.recent(key, limit)
@@ -691,7 +723,7 @@ def build_topic(key: str, limit: int) -> dict:
     for r in out[:5]:
         columns += [c for c in r["row"] if c not in columns]
     reading = live.serving() and not live.topics[key].caught_up        # an empty answer while still reading does not mean an empty topic
-    return {**base, "available": True, "columns": columns[:16], "rows": out,
+    return {**base, "available": True, "columns": columns[:20], "rows": out,
             "reason": "" if out else f"Still reading {topic}. Its records show here in a moment." if reading else f"{topic} holds no records yet."}
 
 
@@ -770,11 +802,16 @@ class Live:
     def touch(self) -> None:
         """A viewer is there: start the consumer if it does not run."""
         self.last_viewer = time.time()
-        if self.thread is None or not self.thread.is_alive():
-            self.stop_event.clear()
-            self.state = "starting"
-            self.thread = threading.Thread(target=self._run, name="analytics-live", daemon=True)
-            self.thread.start()
+        _follow_settings()
+        if not settings.KAFKA_ENABLED:                 # switched off while a page is still open: nothing reads on
+            self.stop_event.set()
+            return
+        with _start_lock:
+            if self.thread is None or not self.thread.is_alive():
+                self.stop_event.clear()
+                self.state = "starting"
+                self.thread = threading.Thread(target=self._run, name="analytics-live", daemon=True)
+                self.thread.start()
 
     def stop(self, wait: float = 5.0) -> None:
         self.stop_event.set()
@@ -792,7 +829,7 @@ class Live:
         self.started_at = time.time()
         log.info("analytics_consumer_started", starts=self.starts)
         try:
-            while not self.stop_event.is_set() and time.time() - self.last_viewer < self.idle_seconds:
+            while not self.stop_event.is_set() and settings.KAFKA_ENABLED and time.time() - self.last_viewer < self.idle_seconds:
                 try:
                     self._consume_loop()
                 except Exception as e:
@@ -893,7 +930,8 @@ class Live:
         if tkey is None:
             return
         with self.lock:
-            self.behind.pop((topic, partition), None)
+            if self.behind.pop((topic, partition), None) is not None:
+                self.data_version += 1           # "still reading" must leave the cached answer, also when no further record comes
             st = self.topics[tkey]
             if partition in st.end:
                 del st.end[partition]
@@ -1048,7 +1086,8 @@ class Live:
             # Behind: a partition that has delivered records for more than ten seconds without reaching its end. The lag number is
             # no measure for this: it counts up to the high watermark, which includes the records of Flink's open transactions,
             # and those are not readable before the next checkpoint commits them.
-            late = any(now - since > 10 for since in self.behind.values())
+            mine = {topic_name(k) for k in (*sts, "silver_violations")}      # the topics these values are made of, not bronze or direct
+            late = any(now - since > 10 for (t, _), since in self.behind.items() if t in mine)
             partial = not all(st.caught_up for st in sts.values()) or late
             notes = [f"{topic_name(k)} does not exist yet." for k, st in sts.items() if not st.exists]
             if late:
@@ -1148,7 +1187,7 @@ async def analytics_stream(request: Request, minutes: int = 15, topic: str = "si
     if not settings.KAFKA_ENABLED:
         async def off():
             yield "retry: 60000\n\n"
-            off_ = {"available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false).", "minutes": minutes, **pod_info()}
+            off_ = {"available": False, "reason": KAFKA_OFF, "minutes": minutes, **pod_info()}
             yield sse_event(1, {**pod_info(), "overview": off_, "values": off_, "consumer": live.info(), "lag": None})
             while not await request.is_disconnected():
                 yield sse_comment()
@@ -1162,7 +1201,7 @@ async def analytics_stream(request: Request, minutes: int = 15, topic: str = "si
 async def analytics_overview(minutes: int = 15):
     minutes = max(1, min(int(minutes), MAX_MINUTES))
     if not settings.KAFKA_ENABLED:
-        return JSONResponse({"available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false).", "minutes": minutes, **pod_info()})
+        return JSONResponse({"available": False, "reason": KAFKA_OFF, "minutes": minutes, **pod_info()})
     try:
         await run_in_threadpool(sampler.touch)
         await run_in_threadpool(live.touch)
@@ -1177,7 +1216,7 @@ async def analytics_overview(minutes: int = 15):
 async def analytics_values(minutes: int = 15):
     minutes = max(1, min(int(minutes), MAX_MINUTES))
     if not settings.KAFKA_ENABLED:
-        return JSONResponse({"available": False, "reason": "Kafka is switched off in this setup (KAFKA_ENABLED=false).", "minutes": minutes, **pod_info()})
+        return JSONResponse({"available": False, "reason": KAFKA_OFF, "minutes": minutes, **pod_info()})
     try:
         await run_in_threadpool(live.touch)
         return JSONResponse(await run_in_threadpool(build_values, minutes))

@@ -96,6 +96,12 @@ async def cron_suspend(req: SuspendRequest):
 async def cron_settings(body: Any = Body(...)):
     try:
         values = kube.validate_settings(body)
+        # The CronJob reads the environment, not the switches of the page: a target that is off there would fail every round.
+        env = Settings()
+        off = [s for s in values.get("STREAM_SINKS", "").split(",") if s and not getattr(env, f"{s.upper()}_ENABLED", False)]
+        if off:
+            raise ValueError(f"{', '.join(off)} is switched off in the environment ({', '.join(s.upper() + '_ENABLED' for s in off)}=false), "
+                             "so the scheduled stream cannot write to it. Leave it out, or switch it on in the ConfigMap.")
     except ValueError as err:
         raise HTTPException(422, str(err))
     live, why = await run_in_threadpool(lambda: kube.patch_settings(_cm_name(), values))

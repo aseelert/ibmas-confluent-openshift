@@ -10,6 +10,7 @@ import json
 import random
 import re
 import shutil
+import threading
 import time
 import uuid
 import zipfile
@@ -56,7 +57,7 @@ def sink_status() -> dict[str, dict[str, Any]]:
 
 # ---- jobs ----------------------------------------------------------------------------------------------------------
 def job_dir(job_id: str) -> Path:
-    if not job_id.replace("-", "").isalnum():          # path traversal guard: ids are uuid hex
+    if not job_id or len(job_id) > 64 or not job_id.replace("-", "").isalnum():      # path traversal guard: ids are uuid hex
         raise ValueError("invalid job id")
     return settings.OUTPUT_DIR / job_id
 
@@ -64,7 +65,7 @@ def job_dir(job_id: str) -> Path:
 def read_meta(job_id: str) -> Optional[dict[str, Any]]:
     try:
         return json.loads((job_dir(job_id) / "meta.json").read_text())
-    except (FileNotFoundError, ValueError, json.JSONDecodeError):
+    except (OSError, ValueError):                       # no such job, a name the file system refuses, half a file
         return None
 
 
@@ -73,7 +74,7 @@ def write_meta(job_id: str, **changes) -> dict[str, Any]:
     d.mkdir(parents=True, exist_ok=True)
     meta = read_meta(job_id) or {"job_id": job_id, "created_at": time.time(), "status": "pending", "progress": 0.0}
     meta.update(changes)
-    tmp = d / "meta.json.tmp"
+    tmp = d / f"meta.json.{uuid.uuid4().hex[:8]}.tmp"      # its own name: two writers (a send per pod) must not share one
     tmp.write_text(json.dumps(meta))
     tmp.replace(d / "meta.json")                        # atomic: a reader on the other pod never sees half a file
     return meta
@@ -143,13 +144,34 @@ def sample_records(locale: str = "en_US", ages: Optional[dict] = None) -> dict[s
     return {"locale": locale, "customers": customers, "policies": policies,
             "csv": {kind: {"header": CSV_HEADERS[kind][locale], "row": csv_row(rec, fields, locale)}
                     for kind, rec, fields in (("customers", first_c, CUSTOMER_FIELDS), ("policies", first_p, POLICY_FIELDS))},
-            "kafka": {"customer_key": str(first_c["CustID"]), "customer_value": first_c,
-                      "policy_key": str(first_p["ContractID"]), "policy_value": first_p,
+            "kafka": {"customer_key": str(first_c["CustID"]), "customer_value": {**first_c, "Locale": locales.code(locale)},      # as the sink sends it
+                      "policy_key": str(first_p["ContractID"]), "policy_value": {**first_p, "Locale": locales.code(locale)},
                       "customer_topic": settings.KAFKA_CUSTOMER_TOPIC, "policy_topic": settings.KAFKA_POLICY_TOPIC,
                       "format": settings.kafka_message_format}}
 
 
+# One large job at a time per pod: a 100,000 row generation and a send of it each hold several hundred MiB, two at once
+# would cross the memory limit of the pod and take every running job with it. A second one waits its turn.
+HEAVY = threading.Lock()
+STALE_SECONDS = 180
+
+
+def stale(meta: dict[str, Any], job_id: str) -> bool:
+    """A job that says "running" but whose file has not moved for minutes: the pod that ran it was restarted."""
+    if meta.get("status") != "running":
+        return False
+    try:
+        return time.time() - (job_dir(job_id) / "meta.json").stat().st_mtime > STALE_SECONDS
+    except OSError:
+        return False
+
+
 def run_generation(job_id: str, config: GeneratorConfig) -> None:
+    with HEAVY:
+        _run_generation(job_id, config)
+
+
+def _run_generation(job_id: str, config: GeneratorConfig) -> None:
     t0 = time.time()
     log.info("generation_started", job_id=job_id, records=config.record_count, locale=config.locale)
     try:
@@ -198,19 +220,26 @@ def load_job_records(job_id: str) -> tuple[list[dict], list[dict], str]:
 def make_zip(job_id: str) -> Path:
     d = job_dir(job_id)
     z = d / "insurance_data.zip"
-    with zipfile.ZipFile(z, "w", zipfile.ZIP_DEFLATED) as zf:
+    tmp = d / f"insurance_data.{uuid.uuid4().hex[:8]}.zip.tmp"       # never rewrite the file another download is reading
+    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as zf:
         for kind in ("customers", "policies"):
             if (d / f"{kind}.csv").exists():
                 zf.write(d / f"{kind}.csv", f"{kind}.csv")
+    tmp.replace(z)
     return z
 
 
 def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, force: bool = False) -> WriteResult:
+    with HEAVY:
+        return _send_job(job_id, sink_name, message_format, force)
+
+
+def _send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, force: bool = False) -> WriteResult:
     customers, policies, locale = load_job_records(job_id)
     sink = get_sink(sink_name, message_format=message_format, force=force)
     if not sink.enabled:
         log.warning("send_refused", job_id=job_id, sink=sink_name, reason="not enabled")
-        return WriteResult(sink_name, False, message=f"{sink_name} is not enabled in this deployment")
+        return WriteResult(sink_name, False, message=f"{sink_name} is switched off (see Connections)")
     t0 = time.time()
     log.debug("send_started", job_id=job_id, sink=sink_name, customers=len(customers), format=message_format)
     ok, msg = sink.test_connection()
@@ -235,7 +264,7 @@ def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, 
         res.message += " | check: " + ("topic content verified" if res.verify["ok"] else "; ".join(
             x for x in (vc.get("summary"), vp.get("summary")) if x and not (vc.get("ok") and x == vc.get("summary"))))
         if not res.verify["ok"]:
-            res.errors = list(res.errors) + [p for v in (vc, vp) for p in v.get("problems", [])][:4]
+            res.notes = [p for v in (vc, vp) for p in v.get("problems", [])][:4]      # the send itself worked: remarks, not errors
     (log.info if res.ok else log.error)("send_finished" if res.ok else "send_failed", job_id=job_id, sink=sink_name,
                                         customers=res.customers, policies=res.policies, ms=int((time.time() - t0) * 1000),
                                         message=res.message, errors=len(res.errors), first_error=(res.errors[0] if res.errors else None))
@@ -309,7 +338,7 @@ def shape_test(record: dict[str, Any]) -> dict[str, Any]:
     except Exception:
         rejected = True
     return {"record": broken, "rejected": rejected, "problems": problems, "schema": f"{CUSTOMER_SCHEMA['namespace']}.{CUSTOMER_SCHEMA['name']}",
-            "format": settings.kafka_message_format.lower(), "registry": bool(settings.KAFKA_SCHEMA_REGISTRY_URL)}
+            "format": settings.kafka_message_format.lower(), "registry": bool(settings.registry_url)}
 
 
 def stream_defaults() -> dict[str, Any]:
@@ -341,8 +370,9 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
     for name in sinks:
         sink = get_sink(name)
         if not sink.enabled:
-            results.append(WriteResult(name, False, message=f"{name} is not enabled in this deployment").as_dict())
+            results.append(WriteResult(name, False, message=f"{name} is switched off (see Connections)").as_dict())
             continue
+        sink.plant = True                               # streaming rounds carry the planted wrong-type rows, one-shot sends do not
         if n:                                           # a round of updates only writes no new rows: that is not a failure
             try:                                        # one failing target must not stop the others, and must show with its reason
                 r = sink.write(c_recs, p_recs, cfg.locale)
@@ -367,7 +397,8 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
     ok = all(r["ok"] for r in results) and (bool(results) or updated > 0)
     ms = int((time.time() - t0) * 1000)
     err = "; ".join(r["message"] for r in results if not r["ok"]) or None
-    runlog.record(trigger, ",".join(sinks), n, n, updated, ok, ms, err[:400] if err else None, ts=t0)
+    wrote = max((r.get("customers", 0) for r in results), default=0)      # what really arrived, not what was asked for
+    runlog.record(trigger, ",".join(sinks), wrote, max((r.get("policies", 0) for r in results), default=0), updated, ok, ms, err[:400] if err else None, ts=t0)
     out = {"ok": ok, "trigger": trigger, "customers": n, "policies": n, "updates": updated, "deleted": trimmed, "duration_ms": ms, "results": results,
            "pod": settings.POD_NAME,
            # what the rows of this round were made with, so the answer says whose settings applied

@@ -33,6 +33,7 @@ class Producer:
 def sink_for(fmt, monkeypatch):
     monkeypatch.setattr(settings, "KAFKA_ENABLED", True)
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_URL", "http://127.0.0.1:1")
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True)       # the registry, Debezium and Flink count as off while Kafka is off
     sink = kafkamod.KafkaSink(fmt)
     sink._producer = Producer()
     sink._ser = {"customers": lambda r, c: json.dumps(r).encode(), "policies": lambda r, c: json.dumps(r).encode()}   # records as they reach Avro

@@ -80,7 +80,7 @@ and Confluent Cloud implement the same calls; if one of them answers differently
 ## Make sure the subjects exist (also locally)
 
 An Avro send registers the schema by itself with the first message (the serializer's default). `KAFKA_MESSAGE_FORMAT` defaults to `auto`:
-Avro when `KAFKA_SCHEMA_REGISTRY_URL` is set, JSON otherwise. With JSON (or `KAFKA_MESSAGE_FORMAT=json`) nothing is registered. So on a fresh
+Avro when `KAFKA_SCHEMA_REGISTRY_URL` is set and the registry is switched on (`SCHEMA_REGISTRY_ENABLED`, true by default), JSON otherwise. With JSON (or `KAFKA_MESSAGE_FORMAT=json`) nothing is registered. So on a fresh
 local stack (`docker compose -f docker-compose.local.yml up -d`) the Schema Registry is empty until the first Avro send, and stays empty for a
 setup that sends JSON. `docker-compose.local.yml` needs no extra container for this: the application has its own register action.
 

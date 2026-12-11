@@ -28,19 +28,22 @@ data:
   CONNECT_URL: https://connect.confluent.svc.cluster.local:8083
   CMF_URL: http://cmf-service.confluent.svc.cluster.local:80
   CMF_ENVIRONMENT: insurance-demo
-  ORACLE_ENABLED: "false"              # set true plus ORACLE_* in Secret datagen-credentials (optional keys) to use Oracle
+  # Schema Registry, Kafka Connect and Flink are in use as long as their address is set. To switch one off without removing the address, add
+  # SCHEMA_REGISTRY_ENABLED, CONNECT_ENABLED or FLINK_ENABLED with "false" (default "true"), or use the switch on its card of the Connections page.
+  # Schema Registry and Flink also count as off while Kafka is off, Kafka Connect while Kafka or PostgreSQL is off. With KAFKA_MESSAGE_FORMAT: avro the registry must stay on.
+  ORACLE_ENABLED: "false"             # set true plus ORACLE_* in Secret datagen-credentials (optional keys) to use Oracle
   STREAM_SINKS: postgres
   STREAM_CUSTOMERS: "5"
   STREAM_UPDATES: "3"
   STREAM_INTERVAL_SECONDS: "10"
-  STREAM_DURATION_SECONDS: "50"
+  STREAM_DURATION_SECONDS: "50"        # how long one CronJob run keeps looping; 55 when the variable is not set, always below the 60 s schedule
   STREAM_MAX_CUSTOMERS: "20000"
   STREAM_LOCALE: en_US                 # en or de (en_US and de_DE mean the same)
   STREAM_MISSING_EMAILS: "5"           # share of customers without e-mail, in percent
   STREAM_MALFORMED_EMAILS: "2"         # share with a malformed e-mail
   STREAM_MISSING_MARITAL: "3"          # share without marital status
   STREAM_OUT_OF_RANGE_AGES: "1"        # share with an age outside 18..90
-  STREAM_SCHEMA_BREAKERS: "0.5"        # share of Kafka customers with a text income that the Avro schema refuses (needs STREAM_SINKS with kafka)
+  STREAM_SCHEMA_BREAKERS: "0.5"        # share of Kafka customers with a text income that the Avro schema refuses; streaming rounds only (needs STREAM_SINKS with kafka), a send from Generate delivers every row
   MCP_WRITE: "true"                    # MCP endpoint /mcp: run_round writes data; "false" keeps the MCP tools read only
   REALISTIC_DATA: "true"               # age, marital status, income, premium, claims follow Census based shapes; false = flat random values
 ---
@@ -152,7 +155,8 @@ spec:
           securityContext: {allowPrivilegeEscalation: false, capabilities: {drop: [ALL]}, runAsNonRoot: true}
 ---
 # Data generation every 10 seconds: the CronJob starts every minute; one run loops (round, sleep 10 s, round ...) for STREAM_DURATION_SECONDS.
-# concurrencyPolicy Forbid: a slow run is never doubled up (the next minute is skipped, visible as a gap in the Runs tab).
+# concurrencyPolicy Forbid: a slow run is never doubled up (the next minute is skipped, visible in the last runs of the scheduled stream on the
+# Live stream page and as a gap in the charts on History; the rounds of the CronJob are not in the list of rounds there, which is the memory of a web pod).
 # 2 web replicas are NOT used for this: a Job is exactly-once per minute, a second pod would double the rate and break the 10 s cadence.
 apiVersion: batch/v1
 kind: CronJob

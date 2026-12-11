@@ -9,7 +9,7 @@
   const SINKS = [['postgres', 'PostgreSQL'], ['kafka', 'Kafka'], ['oracle', 'Oracle']];
   const GENERATE = {STREAM_MISSING_EMAILS: 'missing_emails', STREAM_MALFORMED_EMAILS: 'malformed_emails', STREAM_MISSING_MARITAL: 'missing_marital_status', STREAM_OUT_OF_RANGE_AGES: 'out_of_range_ages'};
   const duration = Number(box.dataset.duration) || 50;
-  let state = null, built = false, timer = null, loading = false, formDirty = false;
+  let state = null, built = false, timer = null, loading = false, formDirty = false, formOpen = false;     // the form stays folded until asked for: the page has the same fields twice already
 
   const stp = (key, label, lo, hi, step) => `<span class="stepper"><button type="button" data-step="-1" tabindex="-1" aria-label="Less">−</button><input type="number" data-ckey="${key}" min="${lo}" max="${hi}" step="${step || 1}" aria-label="${esc(label)}"><button type="button" data-step="1" tabindex="-1" aria-label="More">+</button></span>`;
   const field = (key, hint, lo, hi, step) => `<div><label class="lbl">${esc(NAMES[key])}</label>${stp(key, NAMES[key], lo, hi, step)}<div class="hint">${hint}</div></div>`;
@@ -23,7 +23,8 @@
       <div class="note" id="cronNote" hidden></div>
       <div class="facts facts-4" id="cronFacts"></div>
       <div><div class="lbl">Last runs</div><div class="cron-runs" id="cronRuns"></div></div>
-      <div class="cron-form" id="cronForm">
+      <div class="cron-now"><p class="cron-sum" id="cronSum"></p><button class="btn btn-sm" type="button" id="cronEdit" aria-expanded="false">Change settings</button></div>
+      <div class="cron-form" id="cronForm" hidden>
         <div class="card-top"><div><h3>Settings of the scheduled stream</h3><p>Stored in the ConfigMap <code id="cronCm"></code>. The next run of the CronJob uses them.</p></div></div>
         <div class="fields cron-fields">
           ${field('STREAM_CUSTOMERS', 'New customers per round.', 0, 5000)}
@@ -93,9 +94,27 @@
   const saved = () => Object.fromEntries(Object.entries(state.settings).map(([k, v]) => [k, k === 'STREAM_SINKS' ? v.split(',').map(x => x.trim()).filter(Boolean).join(',') : norm(k, v)]));
   const changes = () => { const f = formValues(), s = saved(); return Object.keys(f).filter(k => f[k] !== s[k]); };
 
+  /* The switches under Connections belong to this application. The CronJob reads the ConfigMap and does not see them. */
+  function offNote(s) {
+    const off = (s.STREAM_SINKS || '').split(',').map(x => x.trim()).filter(id => id && typeof stackOn === 'function' && !stackOn(id));
+    return !off.length ? '' : `<span class="cron-warn"><b>${esc(off.join(', '))} is switched off under Connections, but the scheduled stream still writes to it.</b> The switch applies to this application; the CronJob reads the ConfigMap. To stop it, take the target out under Change settings, or pause the CronJob.</span>`;
+  }
+  document.addEventListener('bublex:probes', () => { if (built && state && state.settings) fillSum(); });
+  function fillSum() {
+    const s = state.settings;
+    const pct = k => String(Number(s && s[k]) || 0);
+    $('cronSum').innerHTML = !s ? '' : `Each run loops for about ${duration} s: a round every <b>${esc(s.STREAM_INTERVAL_SECONDS)} s</b> with <b>${esc(s.STREAM_CUSTOMERS)} new customers</b> and <b>${esc(s.STREAM_UPDATES)} updates</b>, written to <b>${esc(s.STREAM_SINKS || 'nothing')}</b>, ${s.STREAM_LOCALE === 'de' ? 'German' : 'English (US)'}, defects ${pct('STREAM_MISSING_EMAILS')} / ${pct('STREAM_MALFORMED_EMAILS')} / ${pct('STREAM_MISSING_MARITAL')} / ${pct('STREAM_OUT_OF_RANGE_AGES')} %.` + offNote(s);
+  }
+  function fold() {
+    const editable = !!(state && state.settings && state.can.settings);
+    $('cronForm').hidden = !formOpen;
+    $('cronEdit').textContent = formOpen ? 'Close settings' : editable ? 'Change settings' : 'Show settings'; $('cronEdit').setAttribute('aria-expanded', formOpen);
+  }
   function fillForm() {
     const s = state.settings, form = $('cronForm'), editable = !!s && state.can.settings;
-    form.hidden = false;
+    if (!s) formOpen = true;                              // the reason the settings cannot be read is inside the form
+    fold();
+    fillSum();
     $('cronCm').textContent = state.names.configmap;
     const sec = form.querySelectorAll('.card-top ~ *'); // everything below the heading
     if (!s) { sec.forEach(e => e.hidden = true); note($('cronResult'), 'warn', `The settings cannot be read. ${state.settings_reason}`); return; }
@@ -145,6 +164,7 @@
   if (here && here.classList.contains('on')) load(true).then(() => { if (state && state.available) start(); });
 
   /* ---- actions ------------------------------------------------------------------------------------------------------------- */
+  live.addEventListener('click', e => { if (e.target.id === 'cronEdit') { formOpen = !formOpen; fold(); } });
   live.addEventListener('input', e => { if (e.target.closest('[data-ckey],[data-csink]')) { formDirty = true; syncSave(); } });
   live.addEventListener('change', e => { if (e.target.closest('[data-csink]')) { formDirty = true; syncSave(); } });
   live.addEventListener('click', e => {

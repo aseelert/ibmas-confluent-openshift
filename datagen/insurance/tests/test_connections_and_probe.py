@@ -177,8 +177,11 @@ def test_flavour_detection():
 
 def test_schema_registry_string_checks():
     def sr(**kw):
-        return probe.probe_schema_registry(Settings(**kw))
+        return probe.probe_schema_registry(Settings(**{"KAFKA_ENABLED": True, **kw}))
     assert sr()["state"] == "unconfigured"
+    off = sr(KAFKA_ENABLED=False, KAFKA_SCHEMA_REGISTRY_URL="http://sr:8081")             # follows Kafka
+    assert off["state"] == "disabled" and "Kafka is switched off" in off["headline"]
+    assert sr(SCHEMA_REGISTRY_ENABLED=False, KAFKA_SCHEMA_REGISTRY_URL="http://sr:8081")["state"] == "disabled"
     assert sr(KAFKA_SCHEMA_REGISTRY_URL="sr:8081")["stages"][0]["status"] == "fail"
     half = sr(KAFKA_SCHEMA_REGISTRY_URL="https://127.0.0.1:1", KAFKA_SCHEMA_REGISTRY_API_KEY="k")
     assert half["stages"][0]["status"] == "fail" and "secret" in half["headline"].lower()

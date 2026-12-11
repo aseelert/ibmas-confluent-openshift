@@ -10,7 +10,7 @@ Checked 2026-12-09 against the repo and the live cluster (topics, PostgreSQL). L
 | Domain | Schema | Tables | Debezium slot / publication | Connector |
 |---|---|---|---|---|
 | retail | `public` | `customers`, `orders` | `debezium_demo` / `dbz_demo` | `cfk-connect-postgres` |
-| insurance | `insurance` | `customers`, `policies`, `generator_runs` | `debezium_insurance` / `dbz_insurance` | `insurance-cdc-postgres` |
+| insurance | `insurance` | `customers`, `policies` | `debezium_insurance` / `dbz_insurance` | `insurance-cdc-postgres` |
 
 Both domains share the instance (and its WAL, `wal_level` and `max_replication_slots`) but each has its own database, schema, slot, publication and connector. A slot belongs to one database. The `debezium` role is cluster-wide and shared, so both connectors use the same login.
 

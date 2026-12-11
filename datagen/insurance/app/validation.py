@@ -92,9 +92,9 @@ CATALOG: list[tuple[str, str, str, str]] = [
      "The change topic must hold at least one event for every row that was created or changed in the last 24 hours (older rows "
      "may have left the topic by retention). Fails when Debezium runs and fewer events than that arrived. Rows written less "
      "than two minutes ago only warn. Without a Debezium connector in this setup the check is skipped."),
-    ("reconcile", "reconcile.curated.", "Database rows and curated topic",
+    ("reconcile", "reconcile.curated.", "Database rows and silver topic",
      "The merged topic that Flink writes should hold about as many events as there are rows (at least 90 %). Fails when the "
-     "change topic has events, the Flink statement runs and the curated topic is still empty. Skipped without Flink."),
+     "change topic has events, the Flink statement runs and the silver topic is still empty. Skipped without Flink."),
     ("reconcile", "reconcile.governance", "Defective customers and violation events",
      "Customers with a defect are counted in PostgreSQL on the real fields: e-mail missing or malformed, marital status "
      "missing, age outside 18 to 90. The Governance column is not used. Flink writes one violation event per violated rule and "
@@ -163,7 +163,9 @@ def check_postgres() -> list[Check]:
                       f"{settings.PUBLICATION_NAME} covers {tabs}" if pub else f"publication {settings.PUBLICATION_NAME} missing (run init-db)"))
         slot = conn.execute("SELECT active, pg_wal_lsn_diff(pg_current_wal_lsn(), confirmed_flush_lsn) FROM pg_replication_slots WHERE slot_name=%s",
                             (settings.SLOT_NAME,)).fetchone()
-        if slot is None:
+        if slot is None and not settings.connect_url:
+            out.append(_c("postgres.slot", "skip", f"slot {settings.SLOT_NAME}: {settings.why_off('connect')}, so no connector creates it"))
+        elif slot is None:
             out.append(_c("postgres.slot", "warn", f"slot {settings.SLOT_NAME} does not exist yet (the connector creates it)"))
         else:
             lag_mb = round((slot[1] or 0) / 1048576, 2)
@@ -239,7 +241,7 @@ def check_kafka(kafka: KafkaSink | None = None, canary: bool = True) -> list[Che
     for t, d in kafka.describe_topics(list(topics)).items():
         if not d["exists"]:
             who = topics.get(t, "")
-            absent = (who == by_debezium and not settings.CONNECT_URL) or (who == by_flink and not settings.CMF_URL)
+            absent = (who == by_debezium and not settings.connect_url) or (who == by_flink and not settings.cmf_url)
             out.append(_c(f"topic.{t}", "skip" if absent else "warn",
                           f"does not exist: {who}, which this setup does not have" if absent
                           else "does not exist" + (f" ({who})" if who else " (created by the first send)")))
@@ -257,9 +259,9 @@ def check_kafka(kafka: KafkaSink | None = None, canary: bool = True) -> list[Che
 
 
 def check_schema_registry() -> list[Check]:
-    url = (settings.KAFKA_SCHEMA_REGISTRY_URL or "").rstrip("/")
+    url = (settings.registry_url or "").rstrip("/")
     if not url:
-        return [_c("schema_registry", "skip", "No Schema Registry address is set (KAFKA_SCHEMA_REGISTRY_URL)")]
+        return [_c("schema_registry", "skip", settings.why_off("registry"))]
     auth = tuple(settings.schema_registry_auth.split(":", 1)) if settings.schema_registry_auth else None
     r = _http().get(f"{url}/subjects", timeout=8, auth=auth)
     r.raise_for_status()
@@ -283,9 +285,9 @@ def check_schema_registry() -> list[Check]:
 
 # ---- Connect and Flink -----------------------------------------------------------------------------------------------------
 def check_connect() -> list[Check]:
-    if not settings.CONNECT_URL:
-        return [_c("connect", "skip", "No Kafka Connect address is set (CONNECT_URL)")]
-    r = _http().get(f"{settings.CONNECT_URL.rstrip('/')}/connectors/{settings.CONNECTOR_NAME}/status", timeout=10)
+    if not settings.connect_url:
+        return [_c("connect", "skip", settings.why_off("connect"))]
+    r = _http().get(f"{settings.connect_url.rstrip('/')}/connectors/{settings.CONNECTOR_NAME}/status", timeout=10)
     if r.status_code == 404:
         return [_c("connect.connector", "fail", f"connector {settings.CONNECTOR_NAME} not found (oc apply -f openshift/connector.yaml)")]
     r.raise_for_status()
@@ -298,9 +300,9 @@ def check_connect() -> list[Check]:
 
 
 def check_flink() -> list[Check]:
-    if not settings.CMF_URL:
-        return [_c("flink", "skip", "No Flink address is set (CMF_URL)")]
-    r = _http().get(f"{settings.CMF_URL.rstrip('/')}/cmf/api/v1/environments/{settings.CMF_ENVIRONMENT}/statements", timeout=15)
+    if not settings.cmf_url:
+        return [_c("flink", "skip", settings.why_off("flink"))]
+    r = _http().get(f"{settings.cmf_url.rstrip('/')}/cmf/api/v1/environments/{settings.CMF_ENVIRONMENT}/statements", timeout=15)
     r.raise_for_status()
     items = [s for s in r.json().get("items", []) if s["metadata"]["name"].startswith(settings.FLINK_STATEMENT_PREFIX)]
     if not items:
@@ -394,7 +396,7 @@ def _lookup(fn: Callable[[], list[Check]], enabled: bool) -> list[Check]:
 def _cdc_check(label: str, topic: str, db: dict[str, Any], st: dict[str, Any], connector: str | None) -> Check:
     name = f"reconcile.cdc.{label}"
     k = st.get("messages") if st.get("exists") else None
-    if k is None and not settings.CONNECT_URL:
+    if k is None and not settings.connect_url:
         # Without a connector there is no change stream to compare with: a setup without Debezium is not a broken one.
         return _c(name, "skip", f"topic {topic} does not exist and CONNECT_URL is not set (no Debezium in this setup)")
     n, have = db["rows"], k or 0
@@ -431,7 +433,7 @@ def _flink_stage_check(name: str, topic: str, k: int | None, feeding: int | None
     expect: what makes events expected, for the failure text."""
     stmt, age = state
     full = f"{settings.FLINK_STATEMENT_PREFIX}{statement}"
-    if k is None and not settings.CMF_URL:
+    if k is None and not settings.cmf_url:
         return _c(name, "skip", f"topic {topic} does not exist and CMF_URL is not set (no Flink in this setup)")
     if k:
         return _c(name, "warn" if k < threshold else "pass", short if k < threshold else ok, topic_events=k)
@@ -537,9 +539,9 @@ def reconcile(kafka: KafkaSink | None = None, connect: Any = _LOOKUP, flink: Any
     topics = {t: kafka.topic_stats(t) for t in (settings.CDC_CUSTOMER_TOPIC, settings.CDC_POLICY_TOPIC, settings.CURATED_CUSTOMER_TOPIC,
                                                 settings.CURATED_POLICY_TOPIC, settings.GOVERNANCE_TOPIC)}
     if connect is _LOOKUP:
-        connect = _lookup(check_connect, bool(settings.CONNECT_URL))
+        connect = _lookup(check_connect, bool(settings.connect_url))
     if flink is _LOOKUP:
-        flink = _lookup(check_flink, bool(settings.CMF_URL))
+        flink = _lookup(check_flink, bool(settings.cmf_url))
     return judge(facts, topics, _connector_state(connect), flink)
 
 
@@ -580,7 +582,7 @@ def run_all(canary: bool = True, scope: set[str] | None = None) -> dict[str, Any
             (log.error if c["status"] == "fail" else log.warning)("validation_check", check=c["name"], status=c["status"],
                                                                  detail=mask_url(c["detail"])[:400])
     (log.info if counts["fail"] == 0 else log.error)("validation_finished", scope=",".join(sorted(scope)), canary=canary, **counts,
-                                                     not_checked=",".join(not_checked) or None, ms=int((time.time() - t0) * 1000))
+                                                     not_checked=",".join(not_checked) or "nothing", ms=int((time.time() - t0) * 1000))
     return {"ok": counts["pass"] > 0 and counts["fail"] == 0, "counts": counts, "checks": checks, "canary": canary,
             "not_checked": not_checked,
             "canary_topic": settings.KAFKA_CANARY_TOPIC,

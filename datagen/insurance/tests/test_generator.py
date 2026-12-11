@@ -94,7 +94,57 @@ def test_schema_breakers_are_refused_by_avro_and_counted(monkeypatch):
     monkeypatch.setattr(settings, "STREAM_SCHEMA_BREAKERS", 100.0)
     recs = [{"CustID": i, "AnnualIncome": 50000.0} for i in range(5)]
     ok, errors = sink._send("t", "customers", recs, "CustID", CUSTOMER_SCHEMA["fields"])
+    assert (ok, errors, sink._blocked, len(sent)) == (5, [], 0, 5)          # a one-shot send (Generate page) delivers every row
+    sent.clear(); sink.plant = True; sink._reset_blocked()                  # a streaming round plants them
+    ok, errors = sink._send("t", "customers", recs, "CustID", CUSTOMER_SCHEMA["fields"])
     assert (ok, errors, sink._blocked, len(sent)) == (0, [], 5, 0)
-    monkeypatch.setattr(settings, "STREAM_SCHEMA_BREAKERS", 0.0)
+    monkeypatch.setattr(settings, "STREAM_SCHEMA_BREAKERS", 0.0); sink._reset_blocked()
     ok, errors = sink._send("t", "customers", recs, "CustID", CUSTOMER_SCHEMA["fields"])
     assert (ok, errors, sink._blocked) == (5, [], 0)
+
+
+def test_a_round_with_refused_rows_stays_a_success_and_their_policies_are_not_sent(monkeypatch):
+    """The refused customers are counted over the whole write (the policies are a second send and must not forget them), the round
+    is ok, and a refused customer's policy stays out of the topic."""
+    from app.config import settings
+    from app.sinks.kafka import KafkaSink
+
+    sent = []
+
+    class FakeProducer:
+        def produce(self, topic, value=None, key=None, on_delivery=None):
+            sent.append((topic, key))
+            on_delivery(None, type("M", (), {"topic": lambda s: topic, "partition": lambda s: 0})())
+        def poll(self, t): pass
+        def flush(self, t): return 0
+
+    sink = KafkaSink.__new__(KafkaSink)
+    sink.name, sink.enabled, sink.error, sink.force, sink.message_format, sink._stopped, sink.plant = "kafka", True, None, False, "avro", None, True
+    monkeypatch.setattr(sink, "_get_producer", lambda: FakeProducer())
+    monkeypatch.setattr(sink, "_serializer", lambda kind: (lambda record, ctx: b"x"))
+    monkeypatch.setattr(sink, "ensure_topics", lambda topics: (True, ""))
+    monkeypatch.setattr(sink, "format_conflict", lambda topics: "")
+    monkeypatch.setattr(settings, "STREAM_SCHEMA_BREAKERS", 100.0)
+    customers = [{"CustID": i, "AnnualIncome": 50000.0} for i in range(4)]
+    policies = [{"ContractID": 100 + i, "CustID": i, "PremiumAmount": 1, "CoverageAmount": 1, "Deductible": 1, "ClaimCount": 0} for i in range(4)]
+    r = sink.write(customers, policies, "de_DE")
+    assert (r.ok, r.customers, r.policies, r.blocked, r.errors, sent) == (True, 0, 0, 4, [], [])
+    assert "refused on purpose" in r.message and r.blocked_record["AnnualIncome"].startswith("about")
+
+    sink.plant = False                                   # a one-shot send: every row is delivered
+    r = sink.write(customers, policies, "en")
+    assert (r.ok, r.customers, r.policies, r.blocked) == (True, 4, 4, 0) and r.message == "4 customers and 4 policies delivered as AVRO"
+
+
+def test_the_configured_format_is_never_locked_out_of_its_topic(monkeypatch):
+    from app.config import settings
+    from app.sinks.kafka import KafkaSink
+
+    sink = KafkaSink.__new__(KafkaSink)
+    sink.force = False
+    monkeypatch.setattr(sink, "topic_format", lambda t: "json")             # someone forced a JSON send before
+    monkeypatch.setattr(settings, "KAFKA_ENABLED", True); monkeypatch.setattr(settings, "KAFKA_MESSAGE_FORMAT", "avro")
+    sink.message_format = "avro"
+    assert sink.format_conflict(["t"]) == ""
+    monkeypatch.setattr(settings, "KAFKA_MESSAGE_FORMAT", "json")
+    assert "already holds JSON" in sink.format_conflict(["t"])               # the other format still needs "Send anyway"

@@ -38,7 +38,7 @@ spec:
     publication.autocreate.mode: disabled
     snapshot.mode: initial
     decimal.handling.mode: double
-    # Dates arrive as epoch days (int) by default; keep it, the Flink statements convert them with DATE '1970-01-01' + days.
+    # Dates arrive as epoch days (int) by default; keep it, the Flink statements convert them with TIMESTAMPADD(DAY, days, TIMESTAMP '1970-01-01 00:00:00').
     tombstones.on.delete: "false"
     topic.creation.enable: "false"
     topic.creation.default.replication.factor: "3"

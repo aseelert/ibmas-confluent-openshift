@@ -111,7 +111,10 @@ def test_postgres_settings_do_not_change_kafka_or_oracle(no_env):
 
 
 def test_auto_format_follows_the_schema_registry(no_env):
-    assert Settings(KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "avro"     # auto + registry
+    assert Settings(KAFKA_ENABLED=True, KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "avro"     # auto + registry
+    assert Settings(KAFKA_ENABLED=True, SCHEMA_REGISTRY_ENABLED=False, KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "json"   # registry switched off
+    with pytest.raises(ValueError, match="cannot be switched off"):
+        Settings(KAFKA_ENABLED=True, SCHEMA_REGISTRY_ENABLED=False, KAFKA_MESSAGE_FORMAT="avro", KAFKA_SCHEMA_REGISTRY_URL="http://r:8081")
     assert Settings().kafka_message_format == "json"                                                # auto, no registry
     assert Settings(KAFKA_MESSAGE_FORMAT="json", KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "json"
     assert Settings(KAFKA_MESSAGE_FORMAT="avro", KAFKA_SCHEMA_REGISTRY_URL="http://r:8081").kafka_message_format == "avro"
