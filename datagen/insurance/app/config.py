@@ -121,6 +121,7 @@ class Settings(BaseSettings):
     STREAM_UPDATES: int = 3
     STREAM_LOCALE: str = "en_US"
     STREAM_SCHEMA_BREAKERS: float = 0.5      # percent of customers sent to Kafka with a text income ("about 50k"); the Avro schema refuses them (0 = none)
+    MCP_WRITE: bool = True                   # the MCP tool run_round writes data; false = read only tools
     REALISTIC_DATA: bool = True              # age, marital status, income, premium and claims follow Census based distributions (false = flat random values)
     STREAM_INTERVAL_SECONDS: int = 10        # a CronJob fires at most once a minute: one run loops with this interval
     STREAM_DURATION_SECONDS: int = 55        # how long one CronJob run keeps looping (must be below the 60 s schedule)

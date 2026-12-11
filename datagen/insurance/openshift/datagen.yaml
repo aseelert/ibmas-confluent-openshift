@@ -40,6 +40,9 @@ data:
   STREAM_MALFORMED_EMAILS: "2"         # share with a malformed e-mail
   STREAM_MISSING_MARITAL: "3"          # share without marital status
   STREAM_OUT_OF_RANGE_AGES: "1"        # share with an age outside 18..90
+  STREAM_SCHEMA_BREAKERS: "0.5"        # share of Kafka customers with a text income that the Avro schema refuses (needs STREAM_SINKS with kafka)
+  MCP_WRITE: "true"                    # MCP endpoint /mcp: run_round writes data; "false" keeps the MCP tools read only
+  REALISTIC_DATA: "true"               # age, marital status, income, premium, claims follow Census based shapes; false = flat random values
 ---
 # The web pods run as their own service account. It has no rights by itself: the optional Role at the end of this file gives it the
 # few it needs to pause the CronJob and edit the STREAM_* values from the Live stream page. Keep this ServiceAccount even if you delete that block.

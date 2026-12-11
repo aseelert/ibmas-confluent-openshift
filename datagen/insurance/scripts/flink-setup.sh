@@ -78,8 +78,9 @@ submit() { # submit <name> <sql-file> : create the statement if missing, then wa
 }
 
 if [ $RECREATE = 1 ]; then
+  # the last four create statements are names of an older layout: an old cluster is cleaned as well
   for n in insurance-gold-minute insurance-gold-segments insurance-gold-kpis insurance-aggregate insurance-policies insurance-violations-postgres insurance-violations-kafka insurance-customers-postgres insurance-customers-kafka \
-           insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations insurance-create-aggregate insurance-create-gold-kpis insurance-create-gold-segments insurance-create-gold-minute; do
+           insurance-create-silver-customers insurance-create-silver-policies insurance-create-silver-violations insurance-create-gold-kpis insurance-create-gold-segments insurance-create-gold-minute insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations insurance-create-aggregate; do
     api DELETE "/environments/$ENV/statements/$n" | tail -1
     for _ in $(seq 1 30); do
       status=$(CMF_ALLOW_NOT_FOUND=1 api GET "/environments/$ENV/statements/$n" | tail -1)
@@ -132,9 +133,9 @@ if "__SRC__" in rendered or "__BASE__" in rendered:
 open(out, "w").write(rendered)
 PY
 }
-submit insurance-create-curated-customers "$SQL/10-create-curated-customers.sql"
-submit insurance-create-curated-policies "$SQL/11-create-curated-policies.sql"
-submit insurance-create-violations "$SQL/12-create-governance-violations.sql"
+submit insurance-create-silver-customers "$SQL/10-create-silver-customers.sql"
+submit insurance-create-silver-policies "$SQL/11-create-silver-policies.sql"
+submit insurance-create-silver-violations "$SQL/12-create-silver-violations.sql"
 submit insurance-create-gold-kpis "$SQL/13-create-gold-kpis.sql"
 submit insurance-create-gold-segments "$SQL/14-create-gold-segments.sql"
 submit insurance-create-gold-minute "$SQL/15-create-gold-minute.sql"

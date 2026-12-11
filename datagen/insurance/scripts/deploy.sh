@@ -45,7 +45,7 @@ if want connector; then
 fi
 
 if want flink; then
-  step "6 Flink SQL: curated customers/policies, governance violations, quality aggregate"
+  step "6 Flink SQL: silver customers (correct rows), silver violations (rejected rows), silver policies, three gold topics from silver"
   bash "$D/scripts/flink-setup.sh"
 fi
 echo "=== INSURANCE-DATAGEN-DEPLOY-DONE"

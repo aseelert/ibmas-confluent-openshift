@@ -949,10 +949,12 @@ html[data-theme=dark] .strip a.on{background:#2a2450;border-color:#332494;color:
   <h2 id="insurance">The insurance statements <a class="a" href="#insurance">#</a></h2>
   <div class="tbl"><table>
     <tr><th>Statement</th><th>Reads</th><th>Writes</th><th>What it does</th></tr>
-    <tr><td><code>insurance-customers-*</code></td><td>bronze customers</td><td><code>insurance.silver.customers</code></td><td>Merges the sources and applies governance rules. No name or e-mail survives, only <code>has_email</code>, <code>email_domain</code> and <code>age</code>.</td></tr>
-    <tr><td><code>insurance-violations-*</code></td><td>bronze customers</td><td><code>insurance.silver.violations</code></td><td>One row per violated rule: an append-only audit trail.</td></tr>
-    <tr><td><code>insurance-policies</code></td><td>bronze policies, silver customers</td><td><code>insurance.silver.policies_enriched</code></td><td>Left join: the policy plus customer age and compliance, with an <code>orphan</code> flag.</td></tr>
-    <tr><td><code>insurance-aggregate</code></td><td>silver customers</td><td><code>insurance.gold.quality_by_source</code></td><td>Group by: data quality counters per source system.</td></tr>
+    <tr><td><code>insurance-customers-*</code></td><td>bronze customers</td><td><code>insurance.silver.customers</code></td><td>Merges the sources and keeps only customers that pass the four rules (e-mail present and valid, marital status present, age 18 to 90). No name or e-mail survives, only <code>email_domain</code>, <code>age</code>, <code>marital_status</code> and <code>annual_income</code>.</td></tr>
+    <tr><td><code>insurance-violations-*</code></td><td>bronze customers</td><td><code>insurance.silver.violations</code></td><td>The rejected customers: one row per violated rule with the reason, an append-only audit trail.</td></tr>
+    <tr><td><code>insurance-policies</code></td><td>bronze policies, silver customers</td><td><code>insurance.silver.policies_enriched</code></td><td>Left join: the policy plus customer age, with a <code>customer_clean</code> flag (false when the customer is in violations or not seen yet).</td></tr>
+    <tr><td><code>insurance-gold-kpis</code></td><td>silver customers</td><td><code>insurance.gold.customer_kpis</code></td><td>Group by source system: customers, average age and income, total income.</td></tr>
+    <tr><td><code>insurance-gold-segments</code></td><td>silver customers</td><td><code>insurance.gold.income_by_segment</code></td><td>Customers and average income per marital status and age group.</td></tr>
+    <tr><td><code>insurance-gold-minute</code></td><td>silver customers</td><td><code>insurance.gold.customers_per_minute</code></td><td>New customers, average age and income per minute (tumbling window).</td></tr>
   </table></div>
   <div class="related"><b>Related content</b><br>
     <a href="https://docs.confluent.io/platform/current/flink/overview.html" target="_blank" rel="noopener">Confluent Platform for Apache Flink</a>
@@ -1352,11 +1354,11 @@ const UC={
    pg:{x:190,y:70,c:'db',t:'PostgreSQL',l:['database insurance','customers, policies'],d:'The system of record. Every insert, update and delete is first written to the database log (WAL). That log is what Debezium reads.'},
    cdc:{x:370,y:70,c:'con',t:'Debezium CDC',l:['connector','insurance-postgres'],d:'A Connect connector (one task in a worker pod). It reads the log through the slot <code>debezium_insurance</code>. First a snapshot of existing rows, then live changes. The application does not know it exists.'},
    br:{x:550,y:70,c:'br',t:'insurance.bronze.*',l:['customers, policies','raw change events'],d:'Topics <code>insurance.bronze.customers</code> and <code>.policies</code>. Raw events with <code>before</code>, <code>after</code> and <code>op</code>. 3 partitions, 3 copies, kept 4 days.'},
-   fl:{x:730,y:70,c:'fl',t:'Flink SQL',l:['merge, govern,','join, aggregate'],d:'Several statements: merge customers from every source, apply governance rules, left join policies with customers, and count data quality per source system.'},
-   o1:{x:900,y:20,w:190,h:46,c:'si',t:'silver.customers',l:['no name or e-mail'],d:'<code>insurance.silver.customers</code>: one merged customer. Only <code>has_email</code>, <code>email_domain</code> and <code>age</code> survive, no personal data.'},
-   o2:{x:900,y:76,w:190,h:46,c:'si',t:'silver.violations',l:['one row per rule broken'],d:'<code>insurance.silver.violations</code>: an append-only audit trail of broken governance rules.'},
+   fl:{x:730,y:70,c:'fl',t:'Flink SQL',l:['filter, reject,','join, aggregate'],d:'Several statements: merge customers from every source, keep the correct ones, send the rejected ones to violations, left join policies with customers, and aggregate the correct customers into three gold topics.'},
+   o1:{x:900,y:20,w:190,h:46,c:'si',t:'silver.customers',l:['correct rows only'],d:'<code>insurance.silver.customers</code>: one merged customer that passed all four rules. Only <code>email_domain</code>, <code>age</code>, <code>marital_status</code> and <code>annual_income</code> survive, no personal data.'},
+   o2:{x:900,y:76,w:190,h:46,c:'si',t:'silver.violations',l:['rejected, with reason'],d:'<code>insurance.silver.violations</code>: an append-only audit trail of the rejected rows and the rule each one broke.'},
    o3:{x:900,y:132,w:190,h:46,c:'si',t:'silver.policies_enriched',l:['policy + customer'],d:'<code>insurance.silver.policies_enriched</code>: left join of policies and customers, with an <code>orphan</code> flag when the customer is unknown.'},
-   o4:{x:900,y:188,w:190,h:46,c:'go',t:'gold.quality_by_source',l:['counters per source'],d:'<code>insurance.gold.quality_by_source</code>: data quality counters per source system. Compacted, one row per source.'}
+   o4:{x:900,y:188,w:190,h:46,c:'go',t:'gold.customer_kpis',l:['from silver only'],d:'<code>insurance.gold.customer_kpis</code> plus <code>income_by_segment</code> and <code>customers_per_minute</code>: aggregates computed from the correct silver rows only. Compacted, one row per key.'}
   },
   edges:[['gen','pg','pu'],['pg','cdc','gr'],['cdc','br','bl'],['br','fl','or'],['fl','o1','te'],['fl','o2','te'],['fl','o3','te'],['fl','o4','go']],
   steps:[[0,'<b>1. The app writes.</b> The generator inserts customers and policies into PostgreSQL, like a real business application.'],

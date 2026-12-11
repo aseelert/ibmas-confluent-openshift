@@ -244,8 +244,8 @@ del_insurance() {
   if [ "${DRY_RUN:-0}" != 1 ]; then route=$(oc get route cmf -n "$NS" --ignore-not-found -o name) || return 1; fi
   if [ "${DRY_RUN:-0}" = 1 ] || [ -n "${route:-}" ]; then
     for n in insurance-aggregate insurance-gold-kpis insurance-gold-segments insurance-gold-minute insurance-policies insurance-violations-postgres insurance-violations-kafka \
-             insurance-customers-postgres insurance-customers-kafka insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations \
-             insurance-create-aggregate insurance-create-gold-kpis insurance-create-gold-segments insurance-create-gold-minute; do
+             insurance-customers-postgres insurance-customers-kafka insurance-create-silver-customers insurance-create-silver-policies insurance-create-silver-violations insurance-create-gold-kpis insurance-create-gold-segments insurance-create-gold-minute \
+             insurance-create-curated-customers insurance-create-curated-policies insurance-create-violations insurance-create-aggregate; do
       path="/environments/insurance-demo/statements/$n"
       CMF_ALLOW_NOT_FOUND=1 cmf DELETE "$path" >/dev/null || true
       if [ "${DRY_RUN:-0}" != 1 ]; then

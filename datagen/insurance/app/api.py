@@ -23,7 +23,7 @@ from structlog.contextvars import bind_contextvars, clear_contextvars
 from . import connections, kube, logs, pg_admin, probe, schemas, service, validation
 from .config import settings
 from .redact import scrub
-from .features import analytics as f_analytics, cron as f_cron, history as f_history, pipeline as f_pipeline, schema_tools as f_schema_tools
+from .features import analytics as f_analytics, cron as f_cron, history as f_history, pipeline as f_pipeline, schema_tools as f_schema_tools, mcp as f_mcp
 from .sinks.postgres import CUSTOMER_COLUMNS as CUSTOMER_COLS, POLICY_COLUMNS as POLICY_COLS, PostgresSink, connect as pg_connect
 
 logs.setup()
@@ -37,7 +37,7 @@ templates = Jinja2Templates(directory=str(BASE / "templates"))
 # A new image must not be served with the script and stylesheet a browser cached from the old one: the URL carries their change time.
 templates.env.globals["asset_v"] = int(max(f.stat().st_mtime for f in (BASE / "static").iterdir() if f.is_file()))
 app.mount("/static", StaticFiles(directory=str(BASE / "static")), name="static")
-for _feature in (f_schema_tools, f_pipeline, f_history, f_cron, f_analytics):
+for _feature in (f_schema_tools, f_pipeline, f_history, f_cron, f_analytics, f_mcp):
     app.include_router(_feature.router)
 
 

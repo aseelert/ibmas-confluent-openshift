@@ -1,6 +1,6 @@
 # Data model: tables, topics, SQL and the impact of the data
 
-Naming scheme: `<domain>.<layer>.<entity>` (see NAMING.md). Domains: `retail`, `insurance`. Layers: **bronze** (raw as it arrives), **silver** (cleaned, merged, governed), **gold** (aggregates for consumers), **ops** (technical).
+Naming scheme: `<domain>.<layer>.<entity>` (see NAMING.md). Domains: `retail`, `insurance`. Layers: **bronze** (raw as it arrives), **silver** (correct rows only, merged; rejected rows go to the violations topic), **gold** (aggregates for consumers), **ops** (technical).
 
 How to read the tables below:
 
@@ -19,10 +19,12 @@ RETAIL     PG retail.customers, retail.orders
 INSURANCE  PG insurance.customers, insurance.policies   (+ insurance.generator_runs, not replicated)
              --Debezium cfk-connect-insurance-postgres-> insurance.bronze.customers, insurance.bronze.policies
            generator Kafka sink -----------------------> insurance.bronze.customers_direct, insurance.bronze.policies_direct   (optional second source)
-             --Flink 20-customers-merge (+governance)--> insurance.silver.customers      (upsert by source_system + cust_id)
-             --Flink 21-violations--------------------> insurance.silver.violations     (append, audit trail)
-             --Flink 22-policies-enriched (left join)-> insurance.silver.policies_enriched (upsert by contract_id)
-             --Flink 23-quality-aggregate-------------> insurance.gold.quality_by_source (upsert by source_system)
+             --Flink 20-customers-merge (4 rules, WHERE passes)--> insurance.silver.customers (correct rows only, upsert by source_system + cust_id)
+             --Flink 21-violations (same 4 rules, fails)------> insurance.silver.violations (rejected rows with rule and detail, append)
+             --Flink 22-policies-enriched (left join)---------> insurance.silver.policies_enriched (upsert by contract_id)
+             --Flink 23-gold-kpis (from silver)---------------> insurance.gold.customer_kpis (upsert by source_system)
+             --Flink 24-gold-segments (from silver)-----------> insurance.gold.income_by_segment (upsert by segment_type + segment)
+             --Flink 25-gold-minute (from silver)-------------> insurance.gold.customers_per_minute (upsert by source_system + window_start)
            generator canary ---------------------------> insurance.ops.healthcheck
 ```
 
@@ -32,7 +34,7 @@ INSURANCE  PG insurance.customers, insurance.policies   (+ insurance.generator_r
 |---|---|---|---|---|
 | PG table | `retail.retail.customers` (database.schema.table) | `manifests/postgres.yaml` setup job | slot `debezium_retail`, publication `dbz_retail` | source of truth for retail; loses all customers, CDC topics stop |
 | PG table | `retail.retail.orders` | same | same | source of truth for orders; silver and gold lose their input |
-| PG table | `insurance.insurance.customers` (database.schema.table) | `datagen/insurance` (`app.cli init-db`) | slot `debezium_insurance`, publication `dbz_insurance` | source of truth; silver customers and gold quality lose input |
+| PG table | `insurance.insurance.customers` (database.schema.table) | `datagen/insurance` (`app.cli init-db`) | slot `debezium_insurance`, publication `dbz_insurance` | source of truth; silver customers, violations and gold lose input |
 | PG table | `insurance.insurance.policies` | same | same | source of truth; silver policies_enriched loses input |
 | PG table | `insurance.insurance.generator_runs` | same | not replicated | only the generator run log |
 | Slot / publication | `debezium_retail` / `dbz_retail`, `debezium_insurance` / `dbz_insurance` | setup job / init-db | - | dropping a slot loses the read position: Debezium takes a new snapshot, topics get duplicates (replay) unless they are recreated. An unused slot also makes PostgreSQL keep WAL until the disk is full. |
@@ -48,10 +50,12 @@ INSURANCE  PG insurance.customers, insurance.policies   (+ insurance.generator_r
 | Flink table + topic | `retail.gold.sales_by_country` | gold | Flink `retail-gold-sales-by-country` | orders and revenue per country (upsert, key `country`) | compact | counts restart from what bronze still holds (4 days): **totals shrink** |
 | Topic | `insurance.bronze.customers`, `insurance.bronze.policies` | bronze | Debezium | CDC envelope | delete, 4 days | re-snapshot, downstream replays |
 | Topic | `insurance.bronze.customers_direct`, `insurance.bronze.policies_direct` | bronze | generator Kafka sink | Avro rows straight to Kafka | delete, 4 days | data is lost for good (no database behind it) |
-| Flink table + topic | `insurance.silver.customers` | silver | Flink `insurance-customers-postgres` (and `-kafka`) | governed customer: no name, e-mail or address, only `has_email`, `email_domain`, `age`, compliance flags | compact | rebuilt from bronze (4 days); older changes only survive in compaction |
-| Flink table + topic | `insurance.silver.violations` | silver | Flink `insurance-violations-*` | one row per violated rule per change (audit trail) | delete, 4 days | audit history older than the retention is lost, **cannot be rebuilt** |
+| Flink table + topic | `insurance.silver.customers` | silver | Flink `insurance-customers-postgres` (and `-kafka`) | only customers that pass the four rules (e-mail present and valid, marital status present, age 18..90); no name, e-mail or address, only `email_domain`, `age`, `marital_status`, `annual_income` | compact | rebuilt from bronze (4 days); older changes only survive in compaction |
+| Flink table + topic | `insurance.silver.violations` | silver | Flink `insurance-violations-*` | the rejected customers: one row per violated rule per change, with the rule and a detail text (audit trail) | delete, 4 days | audit history older than the retention is lost, **cannot be rebuilt** |
 | Flink table + topic | `insurance.silver.policies_enriched` | silver | Flink `insurance-policies` | policy plus customer age and compliance, `orphan` flag | compact | rebuilt from bronze plus silver customers |
-| Flink table + topic | `insurance.gold.quality_by_source` | gold | Flink `insurance-aggregate` | data quality counters per source system | compact | recomputed from silver customers; short gap in the numbers |
+| Flink table + topic | `insurance.gold.customer_kpis` | gold | Flink `insurance-gold-kpis` | customers, average age and income, total income per source system, from silver only | compact | recomputed from silver; short gap in the numbers |
+| Flink table + topic | `insurance.gold.income_by_segment` | gold | Flink `insurance-gold-segments` | customers and average income per marital status and per age group, from silver only | compact | same |
+| Flink table + topic | `insurance.gold.customers_per_minute` | gold | Flink `insurance-gold-minute` | new customers, average age and income per source system and minute | delete, 4 days | history older than the retention is lost |
 | Topic | `insurance.ops.healthcheck` | ops | generator canary | one message per check | delete, 1 hour | none |
 
 Avro subjects in Schema Registry follow the topic name (`<topic>-key`, `<topic>-value`). Dropping a topic does not drop its subjects: delete them as well (`scripts/lib/lifecycle.sh` does this for the retail topics).
@@ -64,11 +68,13 @@ Avro subjects in Schema Registry follow the topic name (`<topic>-key`, `<topic>-
 | `flink-sql/statements/02-orders-flat.sql` | `retail-silver-orders-flat` | streaming INSERT | `retail.bronze.orders` | `retail.silver.orders_flat` | stopping it stops silver; restart reads from the topic start |
 | `flink-sql/statements/03-create-sales-by-country.sql` | `retail-create-gold-sales-by-country` | DDL | - | creates the gold table | none |
 | `flink-sql/statements/04-sales-by-country.sql` | `retail-gold-sales-by-country` | streaming INSERT with join and GROUP BY | `retail.bronze.orders`, `retail.bronze.customers` | `retail.gold.sales_by_country` | keeps state in Flink; counts only created orders (`op = 'c'`), deletes are not subtracted |
-| `datagen/insurance/flink-sql/10..13-create-*.sql` | `insurance-create-*` | DDL | - | silver customers, silver policies_enriched, silver violations, gold quality_by_source | none |
-| `20-customers-merge.sql.tpl` | `insurance-customers-postgres` / `-kafka` | streaming INSERT, one per source | bronze customers (or customers_direct) | `insurance.silver.customers` | evaluates the governance rules itself and compares them with the generator's flag (`governance_match`) |
+| `datagen/insurance/flink-sql/10..15-create-*.sql` | `insurance-create-*` | DDL | - | silver customers, policies_enriched, violations and the three gold tables | none |
+| `20-customers-merge.sql.tpl` | `insurance-customers-postgres` / `-kafka` | streaming INSERT, one per source | bronze customers (or customers_direct) | `insurance.silver.customers` | computes the four rules from the real columns (never the generator's `governance` column) and keeps only rows that pass |
 | `21-violations.sql.tpl` | `insurance-violations-postgres` / `-kafka` | streaming INSERT | same | `insurance.silver.violations` | append only |
 | `22-policies-enriched.sql` | `insurance-policies` | streaming INSERT, left join | bronze policies, silver customers | `insurance.silver.policies_enriched` | tracks active policy and customer state by key; PostgreSQL deletes retract the corresponding current-state rows |
-| `23-quality-aggregate.sql` | `insurance-aggregate` | streaming INSERT, GROUP BY | silver customers | `insurance.gold.quality_by_source` | upsert, one row per source system |
+| `23-gold-kpis.sql` | `insurance-gold-kpis` | streaming INSERT, GROUP BY | silver customers | `insurance.gold.customer_kpis` | upsert, one row per source system |
+| `24-gold-segments.sql` | `insurance-gold-segments` | streaming INSERT, GROUP BY | silver customers | `insurance.gold.income_by_segment` | upsert per segment |
+| `25-gold-minute.sql` | `insurance-gold-minute` | streaming INSERT, tumbling window | silver customers | `insurance.gold.customers_per_minute` | upsert per source and minute |
 
 ## 5. Impact of the data, read this before changing something
 
