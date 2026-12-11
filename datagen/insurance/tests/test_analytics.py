@@ -455,7 +455,7 @@ def test_the_end_of_a_transactional_partition_is_recognised():
     lv.reached_end("some.other.topic", 0)                       # unknown topics are ignored
 
 
-def test_the_lag_is_read_from_the_cache_and_marks_the_values_as_partial(monkeypatch):
+def test_the_lag_is_read_from_the_cache_and_a_reader_that_stays_behind_marks_the_values_as_partial(monkeypatch):
     monkeypatch.undo()                                          # the real Live.touch, like the lifecycle test
     seen = []
 
@@ -476,9 +476,14 @@ def test_the_lag_is_read_from_the_cache_and_marks_the_values_as_partial(monkeypa
     for st in quiet.topics.values():
         st.caught_up = True
     quiet.topics["silver_customers"].rows["1"] = {"cust_id": 1, "age": 40, "annual_income": 1000.0, "source_system": "postgres"}
-    quiet.lag = 20000
-    assert quiet.aggregate(_time.time())[2] is True                         # far behind: the numbers are not complete yet
-    quiet.lag = 0
-    quiet.data_version += 1
+    now = _time.time()
+    quiet.lag = 4500                                            # records of Flink's open transactions: not readable yet, not "behind"
+    assert quiet.aggregate(now)[2] is False
+    quiet.handle(settings.GOVERNANCE_TOPIC, 0, 5, 1000, None, j({"rule": "missingmail", "entity_id": 1, "source_system": "postgres"}))
     quiet._agg = None
-    assert quiet.aggregate(_time.time())[2] is False
+    assert quiet.aggregate(now + 2)[2] is False                 # a record just arrived: the end event follows
+    quiet._agg = None
+    assert quiet.aggregate(now + 30)[2] is True                 # still no end after half a minute: the reader is behind
+    quiet.reached_end(settings.GOVERNANCE_TOPIC, 0)
+    quiet._agg = None
+    assert quiet.aggregate(now + 30)[2] is False

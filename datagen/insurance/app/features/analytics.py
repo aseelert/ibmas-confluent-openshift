@@ -760,6 +760,7 @@ class Live:
             self.viol.clear()
             self._agg = None
             self.lag, self.assigned, self.messages = None, 0, 0
+            self.behind: dict[tuple[str, int], float] = {}      # partition -> since when it has unread records (cleared at its end)
             self.bump()
 
     def bump(self) -> None:
@@ -892,6 +893,7 @@ class Live:
         if tkey is None:
             return
         with self.lock:
+            self.behind.pop((topic, partition), None)
             st = self.topics[tkey]
             if partition in st.end:
                 del st.end[partition]
@@ -908,6 +910,7 @@ class Live:
         val = merge_key(dk, decode(topic, value_b))
         now = time.time()
         with self.lock:
+            self.behind.setdefault((topic, partition), now)
             st = self.topics[tkey]
             st.read += 1
             self.messages += 1
@@ -1042,10 +1045,14 @@ class Live:
             gld = [v for v in sts["gold_kpis"].rows.values() if isinstance(v, dict) and v.get("source_system")]
             seg = [v for v in sts["gold_segments"].rows.values() if isinstance(v, dict)]
             mrows = [v for v in sts["gold_minute"].rows.values() if isinstance(v, dict)]
-            partial = not all(st.caught_up for st in sts.values()) or (self.lag or 0) > 500
+            # Behind: a partition that has delivered records for more than ten seconds without reaching its end. The lag number is
+            # no measure for this: it counts up to the high watermark, which includes the records of Flink's open transactions,
+            # and those are not readable before the next checkpoint commits them.
+            late = any(now - since > 10 for since in self.behind.values())
+            partial = not all(st.caught_up for st in sts.values()) or late
             notes = [f"{topic_name(k)} does not exist yet." for k, st in sts.items() if not st.exists]
-            if (self.lag or 0) > 500:
-                notes.append(f"Still reading: {self.lag:,} records behind the topics.")
+            if late:
+                notes.append("Still reading new records from the topics.")
             progress = self._progress_text()
         if not pol and not cus:
             why = (f"Catching up with the topics: {progress}." if partial else
