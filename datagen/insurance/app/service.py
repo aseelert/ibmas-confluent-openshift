@@ -8,10 +8,12 @@ import csv
 import dataclasses
 import json
 import random
+import re
 import shutil
 import time
 import uuid
 import zipfile
+from datetime import date
 from pathlib import Path
 from typing import Any, Optional
 
@@ -225,8 +227,8 @@ def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, 
     if sink_name == "kafka" and res.ok and hasattr(sink, "verify_sent"):
         from .sinks.kafka import CUSTOMER_SCHEMA as _CS, POLICY_SCHEMA as _PS
         try:
-            vc = sink.verify_sent(settings.KAFKA_CUSTOMER_TOPIC, "customers", customers[-5:], "CustID", _CS["fields"])
-            vp = sink.verify_sent(settings.KAFKA_POLICY_TOPIC, "policies", policies[-5:], "ContractID", _PS["fields"])
+            vc = sink.verify_sent(settings.KAFKA_CUSTOMER_TOPIC, "customers", [{**c, "Locale": locale} for c in customers[-5:]], "CustID", _CS["fields"])   # what the sink wrote
+            vp = sink.verify_sent(settings.KAFKA_POLICY_TOPIC, "policies", [{**p, "Locale": locale} for p in policies[-5:]], "ContractID", _PS["fields"])
         except Exception as e:                       # the check is an extra: a send that worked stays a success
             vc = vp = {"ok": False, "problems": [str(e)[:200]], "summary": f"read-back not possible: {str(e)[:120]}"}
         res.verify = {"customers": vc, "policies": vp, "ok": bool(vc.get("ok") and vp.get("ok"))}
@@ -249,6 +251,39 @@ def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, 
 
 # ---- streaming round (CronJob / "run now" in the UI) -----------------------------------------------------------------
 AVRO_WORDS = {"int": "a whole number", "double": "a number", "string": "text"}
+
+
+MAIL_OK = re.compile(r"^[^@ ]+@[^@ ]+\.[^@ ]+$")
+
+
+def rule_hits(record: dict[str, Any], today: Optional[date] = None) -> list[str]:
+    """The rules a customer record breaks, judged on the real fields like flink-sql/21-violations (never on the Governance column)."""
+    hits, mail = [], record.get("EmailAddress")
+    if mail is None:
+        hits.append("missingmail")
+    elif not MAIL_OK.match(str(mail)):
+        hits.append("wrongmail")
+    if record.get("MaritalStatus") in (None, ""):
+        hits.append("missingmarital")
+    try:
+        born, t = date.fromisoformat(str(record.get("DateOfBirth"))[:10]), today or date.today()
+        age = t.year - born.year - ((t.month, t.day) < (born.month, born.day))
+        if age < 18 or age > 90:
+            hits.append("outofrangeage")
+    except ValueError:
+        pass
+    return hits
+
+
+def round_quality(records: list[dict[str, Any]]) -> dict[str, Any]:
+    """Clean and defective customers of a round and the hits per rule, over all rows (the page only draws a sample of them)."""
+    rules, defective = {"missingmail": 0, "wrongmail": 0, "missingmarital": 0, "outofrangeage": 0}, 0
+    for r in records:
+        hits = rule_hits(r)
+        defective += 1 if hits else 0
+        for h in hits:
+            rules[h] += 1
+    return {"clean": len(records) - defective, "defective": defective, "rules": rules}
 
 
 def shape_test(record: dict[str, Any]) -> dict[str, Any]:
@@ -279,7 +314,7 @@ def shape_test(record: dict[str, Any]) -> dict[str, Any]:
 
 def stream_defaults() -> dict[str, Any]:
     """Language and defect shares of the environment (STREAM_*): what the CronJob uses and what the Generate page starts with."""
-    return {"locale": settings.STREAM_LOCALE,
+    return {"locale": settings.STREAM_LOCALE, "schema_breakers": settings.STREAM_SCHEMA_BREAKERS,
             "quality_rules": dict(missing_emails=settings.STREAM_MISSING_EMAILS, malformed_emails=settings.STREAM_MALFORMED_EMAILS,
                                   missing_marital_status=settings.STREAM_MISSING_MARITAL, out_of_range_ages=settings.STREAM_OUT_OF_RANGE_AGES)}
 
@@ -345,6 +380,7 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
     if sample:                                         # the page draws these rows; the CronJob does not ask for them
         out["sample"] = [{"customer": c, "policy": p} for c, p in zip(c_recs[:sample], p_recs[:sample])]
         out["sample_of"] = n
+        out["quality"] = round_quality(c_recs)         # over all rows of the round, so the counters of the picture are exact
     out["blocked"] = sum(r.get("blocked", 0) for r in results)
     out["blocked_reason"] = next((r["blocked_reason"] for r in results if r.get("blocked_reason")), "")
     rec = next((r["blocked_record"] for r in results if r.get("blocked_record")), None)

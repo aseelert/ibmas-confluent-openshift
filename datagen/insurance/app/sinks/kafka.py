@@ -33,17 +33,19 @@ CUSTOMER_SCHEMA = {"type": "record", "name": "Customer", "namespace": "com.ibm.i
     {"name": "EmailAddress", "type": ["null", "string"], "default": None},
     {"name": "MaritalStatus", "type": ["null", "string"], "default": None}, {"name": "Occupation", "type": "string"},
     {"name": "DateJoined", "type": "string"}, {"name": "AnnualIncome", "type": "double"}, {"name": "HealthStatus", "type": "string"},
-    {"name": "PreferredContact", "type": "string"}, {"name": "Governance", "type": ["null", "string"], "default": None}]}
+    {"name": "PreferredContact", "type": "string"}, {"name": "Governance", "type": ["null", "string"], "default": None},
+    {"name": "Locale", "type": ["null", "string"], "default": None}]}      # added in version 2: "en_US" or "de", null in older messages
 POLICY_SCHEMA = {"type": "record", "name": "Policy", "namespace": "com.ibm.insurance", "fields": [
     {"name": "ContractID", "type": "int"}, {"name": "CustID", "type": "int"}, {"name": "PolicyType", "type": "string"},
     {"name": "PolicyStartDate", "type": "string"}, {"name": "PolicyEndDate", "type": "string"},
     {"name": "PremiumAmount", "type": "double"}, {"name": "CoverageAmount", "type": "double"}, {"name": "Deductible", "type": "double"},
     {"name": "PolicyStatus", "type": "string"}, {"name": "ClaimCount", "type": "int"}, {"name": "LastPaymentDate", "type": "string"},
-    {"name": "InsurerName", "type": "string"}, {"name": "PaymentFrequency", "type": "string"}, {"name": "SpecialBenefits", "type": "string"}]}
+    {"name": "InsurerName", "type": "string"}, {"name": "PaymentFrequency", "type": "string"}, {"name": "SpecialBenefits", "type": "string"},
+    {"name": "Locale", "type": ["null", "string"], "default": None}]}
 STR_FIELDS = {"FirstName", "LastName", "Gender", "DateOfBirth", "StreetAddress", "City", "PhoneNumber", "Occupation", "DateJoined",
               "HealthStatus", "PreferredContact", "PolicyType", "PolicyStartDate", "PolicyEndDate", "PolicyStatus",
               "LastPaymentDate", "InsurerName", "PaymentFrequency", "SpecialBenefits"}
-OPT_FIELDS = {"EmailAddress", "MaritalStatus", "Governance"}
+OPT_FIELDS = {"EmailAddress", "MaritalStatus", "Governance", "Locale"}
 MAX_REGISTRY_FAILURES = 5                # in a row; every failed attempt waits for the registry for seconds
 
 
@@ -264,6 +266,8 @@ class KafkaSink:
             if clash:
                 log.error("kafka_format_conflict", message=clash[:200])
                 return WriteResult(self.name, False, message=clash, errors=[clash])
+            customers = [{**c, "Locale": locale} for c in customers]       # new dicts: the other sinks get the same lists
+            policies = [{**p, "Locale": locale} for p in policies]
             c_ok, c_err = self._send(settings.KAFKA_CUSTOMER_TOPIC, "customers", customers, "CustID", CUSTOMER_SCHEMA["fields"])
             if self._stopped:                           # the policies need the same registry: do not wait for it a second time
                 return WriteResult(self.name, False, c_ok, 0, self._stopped, c_err)

@@ -4,8 +4,8 @@ The generator writes two kinds of Kafka messages when `KAFKA_MESSAGE_FORMAT=avro
 
 | File | Record | Default subject | Default topic |
 |---|---|---|---|
-| `customer.avsc` | `com.ibm.insurance.Customer` (16 fields) | `insurance.bronze.customers_direct-value` | `insurance.bronze.customers_direct` |
-| `policy.avsc` | `com.ibm.insurance.Policy` (14 fields) | `insurance.bronze.policies_direct-value` | `insurance.bronze.policies_direct` |
+| `customer.avsc` | `com.ibm.insurance.Customer` (17 fields) | `insurance.bronze.customers_direct-value` | `insurance.bronze.customers_direct` |
+| `policy.avsc` | `com.ibm.insurance.Policy` (15 fields) | `insurance.bronze.policies_direct-value` | `insurance.bronze.policies_direct` |
 
 The files are written from the constants `CUSTOMER_SCHEMA` and `POLICY_SCHEMA` in `app/sinks/kafka.py`. A test (`tests/test_schema_tools.py`)
 fails when a file differs from the code. After a change in the code, write them again:
@@ -111,8 +111,8 @@ a new field needs a default and the type of a field cannot change.
 ## English and German data use the same schema
 
 `locale` (`en_US` or `de`) only changes the values the generator invents. Both are written with the same Avro schema, the same field
-names (English), ISO dates and the same schema id, and the message key is the customer id. Nothing in the Kafka message says which language it is.
-The language is stored only in the column `locale` of the PostgreSQL tables. What differs are the values:
+names (English), ISO dates and the same schema id, and the message key is the customer id. The language is also in each message: the last field, `Locale`, is optional (`["null","string"]`, default null) and holds `en_US` or `de`; it is null in messages written before it was added (schema version 1).
+The PostgreSQL tables store it in the column `locale`. What differs are the values:
 
 * names, streets and cities (German Faker data, umlauts and ß are sent as UTF-8);
 * phone numbers (`+49-...` against `(xxx) xxx-xxxx`);

@@ -78,7 +78,7 @@ def test_schemas_endpoint_without_a_registry(client, monkeypatch):
     monkeypatch.setattr(settings, "KAFKA_SCHEMA_REGISTRY_URL", "")
     d = client.get("/api/schemas").json()
     assert d["configured"] is False and d["subjects"] == [] and d["error"] is None
-    assert [len(x["fields"]) for x in d["local"]] == [16, 14]
+    assert [len(x["fields"]) for x in d["local"]] == [17, 15]
 
 
 def test_shape_test_damages_a_real_row_and_the_schema_rejects_it():
@@ -210,3 +210,25 @@ def test_http_client_success_lines_only_at_debug():
         assert logging.getLogger("httpx").getEffectiveLevel() == logging.DEBUG
     finally:
         logs.set_level("INFO")
+
+
+def test_round_quality_counts_every_row_on_the_real_fields():
+    """The picture draws a sample of a round but counts all of its rows: the answer carries clean, defective and hits per rule."""
+    from datetime import date
+    from app import service
+    ok = {"EmailAddress": "a@b.de", "MaritalStatus": "Single", "DateOfBirth": "1980-05-01", "Governance": "missingmail"}
+    assert service.rule_hits(ok) == []                                  # the Governance column is never read
+    assert service.rule_hits({**ok, "EmailAddress": None}) == ["missingmail"]
+    assert service.rule_hits({**ok, "EmailAddress": "a@b"}) == ["wrongmail"]
+    assert service.rule_hits({**ok, "MaritalStatus": None, "DateOfBirth": "2020-01-01"}) == ["missingmarital", "outofrangeage"]
+    today = date(2026, 12, 11)
+    assert service.rule_hits({**ok, "DateOfBirth": "2008-12-12"}, today) == ["outofrangeage"]      # 17, one day before the birthday
+    assert service.rule_hits({**ok, "DateOfBirth": "2008-12-11"}, today) == []                     # 18 today
+    q = service.round_quality([ok, {**ok, "EmailAddress": None, "MaritalStatus": ""}, {**ok, "EmailAddress": "x"}])
+    assert q == {"clean": 1, "defective": 2, "rules": {"missingmail": 1, "wrongmail": 1, "missingmarital": 1, "outofrangeage": 0}}
+
+
+def test_page_defaults_name_the_share_of_wrong_type_rows():
+    from app import service
+    from app.config import settings
+    assert service.stream_defaults()["schema_breakers"] == settings.STREAM_SCHEMA_BREAKERS

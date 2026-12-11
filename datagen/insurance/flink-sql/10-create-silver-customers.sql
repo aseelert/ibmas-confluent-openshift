@@ -11,6 +11,7 @@ CREATE TABLE IF NOT EXISTS `insurance.silver.customers` (
   `annual_income` DOUBLE,
   `change_type` STRING,
   `changed_at` BIGINT,
+  `locale` STRING,
   PRIMARY KEY (`source_system`, `cust_id`) NOT ENFORCED
 ) DISTRIBUTED INTO 3 BUCKETS
 WITH ('changelog.mode' = 'upsert', 'kafka.replication-factor' = '3', 'kafka.cleanup-policy' = 'compact')

@@ -75,10 +75,10 @@ def test_avro_schemas_are_the_original_ones():
     assert kafka_sink.CUSTOMER_SCHEMA["namespace"] == kafka_sink.POLICY_SCHEMA["namespace"] == "com.ibm.insurance"
     assert [f["name"] for f in kafka_sink.CUSTOMER_SCHEMA["fields"]] == [
         "CustID", "FirstName", "LastName", "Gender", "DateOfBirth", "StreetAddress", "City", "PhoneNumber", "EmailAddress",
-        "MaritalStatus", "Occupation", "DateJoined", "AnnualIncome", "HealthStatus", "PreferredContact", "Governance"]
+        "MaritalStatus", "Occupation", "DateJoined", "AnnualIncome", "HealthStatus", "PreferredContact", "Governance", "Locale"]      # Locale: optional, last, added in version 2
     assert [f["name"] for f in kafka_sink.POLICY_SCHEMA["fields"]] == [
         "ContractID", "CustID", "PolicyType", "PolicyStartDate", "PolicyEndDate", "PremiumAmount", "CoverageAmount", "Deductible",
-        "PolicyStatus", "ClaimCount", "LastPaymentDate", "InsurerName", "PaymentFrequency", "SpecialBenefits"]
+        "PolicyStatus", "ClaimCount", "LastPaymentDate", "InsurerName", "PaymentFrequency", "SpecialBenefits", "Locale"]
 
 
 def test_oracle_tables_and_sequences(no_env, monkeypatch):

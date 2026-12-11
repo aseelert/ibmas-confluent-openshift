@@ -58,6 +58,14 @@
     {
       "name": "SpecialBenefits",
       "type": "string"
+    },
+    {
+      "name": "Locale",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
     }
   ]
 }

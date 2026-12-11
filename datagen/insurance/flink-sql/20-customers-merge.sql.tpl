@@ -7,7 +7,7 @@ __SRC__
 )
 SELECT '__SOURCE__', cust_id,
        SUBSTRING(email FROM POSITION('@' IN email) + 1) AS email_domain,
-       marital, dob, age, income, change_type, ts
+       marital, dob, age, income, change_type, ts, locale
 FROM (
   SELECT *, CONCAT_WS(',',
            CASE WHEN email IS NULL THEN 'missingmail' WHEN NOT REGEXP(email, '^[^@ ]+@[^@ ]+\.[^@ ]+$') THEN 'wrongmail' END,

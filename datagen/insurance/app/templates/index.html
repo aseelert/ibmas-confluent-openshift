@@ -212,20 +212,13 @@
         <label class="switch" title="One real row is damaged and checked against the Avro schema. It is never sent."><input type="checkbox" id="flowShape" checked><span>Also try a row with the wrong shape</span></label>
         <button class="btn btn-sm" type="button" id="flowReplay">Play again</button></div>
       <div class="card flow-card">
-        <ol class="flow-steps" aria-label="The five steps of the pipeline">
-          <li class="st1"><b>1</b><div><strong>Generate Data</strong><span>Create a new row</span></div></li>
-          <li class="st2"><b>2</b><div><strong>Ingest &amp; Capture Changes</strong><span>Store in a database and capture change logs</span></div></li>
-          <li class="st3"><b>3</b><div><strong>Validate &amp; Organize</strong><span>Check schemas and prepare topics</span></div></li>
-          <li class="st4"><b>4</b><div><strong>Stream Process</strong><span>Join data and apply business rules</span></div></li>
-          <li class="st5"><b>5</b><div><strong>Get Results</strong><span>Curated tables and rule violations</span></div></li>
-        </ol>
         <div class="flow-stage" id="flowStage"></div>
         <div class="flow-foot"><div class="flow-errors" id="flowErrors" role="alert" hidden></div><div class="flow-legend" id="flowLegend"></div>
           <div class="flow-note"><span id="flowRound">Run a round to see its rows travel.</span> <span id="flowNote"></span></div></div>
         <div class="flow-info">
           <div class="fi fi-a"><h4>What&rsquo;s happening?</h4><p>A step-by-step view of how streaming data flows, is validated, joined, and turned into curated results.</p></div>
           <div class="fi fi-b"><h4><i class="live-dot"></i> Live Run</h4><p>Rows come from the real round: PostgreSQL, Debezium, the Kafka topics and Flink SQL are measured where they run (green); everything else is calculated in this page.</p></div>
-          <div class="fi fi-c"><h4>Try it yourself</h4><p>Switch on &ldquo;Also try a row with the wrong shape&rdquo; to send a row that fails schema validation and watch it stop at the Schema Registry wall.</p></div>
+          <div class="fi fi-c"><h4>Try it yourself</h4><p>About {{ "%g"|format(stream.schema_breakers) }} % of the customers sent to Kafka as Avro carry an income as text (&ldquo;about 50k&rdquo; where the schema wants a number): Schema Registry stops them at the wall. With few rows per round that is rare, so switch on &ldquo;Also try a row with the wrong shape&rdquo; to see one stopped in every round.</p></div>
         </div>
       </div>
 

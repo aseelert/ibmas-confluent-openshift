@@ -78,6 +78,14 @@
         "string"
       ],
       "default": null
+    },
+    {
+      "name": "Locale",
+      "type": [
+        "null",
+        "string"
+      ],
+      "default": null
     }
   ]
 }

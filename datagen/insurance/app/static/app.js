@@ -535,7 +535,8 @@ function renderStreamData() {
   const nx = ruleValues(Date.now() + (autoTimer ? autoLeft * 1000 : 0)), sc = SCEN[scenKey];
   box.innerHTML = `<span class="tag tag-accent">${LOCALE_NAME[locale]}</span>` +
     RULES.map(r => `<span class="pill pill-rule r-${r.flag} ${r.key in nx.over ? 'scen' : ''}">${nx.rules[r.key]} % ${r.short}</span>`).join('') +
-    `<span class="tag ${error ? 'tag-bad' : ''}">normal age ${lo} to ${hi}</span>`;
+    `<span class="tag ${error ? 'tag-bad' : ''}">normal age ${lo} to ${hi}</span>` +
+    (ENV_DATA.schema_breakers > 0 ? `<span class="tag" title="Only for Kafka with Avro: this share of the customers is sent with the income as text. The Avro schema refuses them, so they never reach the topic. Set with STREAM_SCHEMA_BREAKERS.">${ENV_DATA.schema_breakers} % wrong type, stopped by Schema Registry</span>` : '');
   const scenNote = !autoTimer || !sc ? '' : nx.left > 0 ? `Scenario ${sc.label.toLowerCase()}: ${leftText(nx.left)} left, then back to the Generate settings. The next round uses the shares above. ` :
     scenDone ? `The ${sc.label.toLowerCase()} scenario has ended. Rounds use the Generate settings. ` : '';
   $('sDataNote').innerHTML = error ? `<span class="bad">${esc(error)} Correct it on the Generate page before running a round.</span>` :
