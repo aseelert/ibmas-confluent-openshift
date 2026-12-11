@@ -221,14 +221,18 @@ UI without CDN dependencies and with correct button ids; job state shared betwee
 
 After a round the page shows up to 14 of its new rows as bubbles that float from left to right through six steps: Generator,
 PostgreSQL and Debezium (or directly), the Schema Registry wall, the Kafka topics, Flink SQL, then Silver and Violations, and
-from Silver on to Gold. Every bubble is a real row and opens it when clicked; the small bubble beside it is its policy, which is
+from Silver on to Gold. Inside the cards the bubbles drift freely over the whole height, behind the texts; at the Schema Registry
+wall they all squeeze through the small door, spread again in the topics and in Flink, and take straight lanes to the results. Every bubble is a real row and opens it when clicked; the small bubble beside it is its policy, which is
 joined to the customer in Flink. Light blue rows pass the four rules of `flink-sql/21-violations`, light red rows break one; the
 page applies the rules to the real fields and does not read the `Governance` column for that.
 
 - **Where the bubbles end:** correct rows line up in rows in Silver, every correct row sends one gold bubble on to Gold, where
   they stack as a pyramid, and rows that break a rule fall into the bin of Violations.
-- **Numbers on every card:** a green chip is measured (customers in PostgreSQL, events in the topics, with the change since the
-  last round and since the page was opened). A dashed chip and the numbers at Silver, Gold and Violations are counted in the page.
+- **Flink box:** a bubble visits "1 join" (its policy merges into it) and "2 checks" (the square of a broken rule lights up: red
+  e-mail missing, yellow e-mail malformed, purple marital status missing, blue age out of range). A click on one of the two steps
+  explains only that step; a click elsewhere on the card shows all statements.
+- **Numbers on every card:** a green value is measured (customers in PostgreSQL, events in the topics). The lines under it say how
+  much it grew in the last round and since the page was loaded; "unchanged since page load" means it is still the first number read. A dashed chip and the numbers at Silver, Gold and Violations are counted in the page.
   They count every row of the round, not only the bubbles: the answer of a round carries the clean and defective rows and the
   hits per rule (`quality`).
 - **Both sources feed Flink,** as the two merge statements do. A customer written to PostgreSQL and to Kafka arrives twice, once

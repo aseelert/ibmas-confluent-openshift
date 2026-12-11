@@ -41,9 +41,9 @@
   const sign = n => (n < 0 ? '\u2212' : '+') + short(Math.abs(n));
   function deltaText(id) {
     const v = meas.by[id].value, a = meas.round[id], o = meas.open[id], parts = [];
-    if (a != null && v !== a) parts.push(`${sign(v - a)} last round`);
-    if (o != null && v !== o) parts.push(`${sign(v - o)} opened`);
-    return parts.length ? parts.join(' \u00b7 ') : 'no change yet';
+    if (a != null && v !== a) parts.push(`${sign(v - a)} in the last round`);
+    if (o != null && v !== o) parts.push(`${sign(v - o)} since page load`);
+    return parts.length ? parts.join('\n') : 'unchanged since page load';
   }
   async function measure() {
     const mine = ++seq;
@@ -122,6 +122,26 @@
     const a = p.pts[i - 1], b = p.pts[i], f = (l - p.len[i - 1]) / ((p.len[i] - p.len[i - 1]) || 1);
     return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, b[0] - a[0], b[1] - a[1]];
   }
+  /* A drifting bubble: a soft curve (Catmull-Rom) through waypoints, as a polyline the engine can follow, cut where it enters a card. */
+  const lens = pts => { const len = [0]; for (let i = 1; i < pts.length; i++) len.push(len[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); return {pts, len, total: len[len.length - 1]}; };
+  function curve(P) {
+    const out = [P[0]], cr = (a, b, c, d, t) => .5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
+    for (let i = 0; i < P.length - 1; i++) {
+      const a = P[i - 1] || P[i], b = P[i], c = P[i + 1], d = P[i + 2] || c;
+      for (let s = 1; s <= 10; s++) out.push([cr(a[0], b[0], c[0], d[0], s / 10), cr(a[1], b[1], c[1], d[1], s / 10)]);
+    }
+    return out;
+  }
+  function cut(pts, xs) {
+    const out = []; let part = [pts[0]], k = 0;
+    for (let i = 1; i < pts.length; i++) {
+      part.push(pts[i]);
+      if (k < xs.length && pts[i][0] >= xs[k] && i < pts.length - 1) { out.push({p: lens(part)}); part = [pts[i]]; k++; }
+    }
+    out.push({p: lens(part)});
+    while (out.length < xs.length + 1) out.push({p: lens([pts[pts.length - 1], pts[pts.length - 1]])});
+    return out;
+  }
   const R_ = k => B[k][0] + B[k][2], GY = B.gen[1] + B.gen[3] / 2, ORY = B.or[1] + B.or[3] / 2, CANY = Y2 + 34;
   const PL = Object.fromEntries(Object.entries({
     a: [[R_('gen'), GY - 11], ['C', R_('gen') + 24, GY - 11, B.pg[0] - 24, Y1, B.pg[0], Y1]],
@@ -135,6 +155,44 @@
   const seg = (a, b, thin = true) => ({p: poly([a, ['L', ...b]]), thin});
   const thru = (key, y) => seg([B[key][0], y], [R_(key), y]);
   const act = fn => ({fn}), wait = ms => ({ms});
+  /* Where a bubble may float inside a card (the whole height), and waypoints from left to right whose level glides from `from`
+     to `to` and wobbles on the way. */
+  const span = key => [B[key][1] + 18, B[key][1] + B[key][3] - 18];
+  const level = ([a, b]) => a + Math.random() * (b - a);
+  function drift(P, x0, x1, [ya, yb], from, to) {
+    const n = Math.max(1, Math.round((x1 - x0) / 56));
+    for (let i = 0; i < n; i++) P.push([x0 + (x1 - x0) * (i + .5) / n, Math.max(ya, Math.min(yb, from + (to - from) * (i + 1) / n + (Math.random() - .5) * 46))]);
+    return to;
+  }
+  /* The way of a bubble as far as the topics. In the cards it drifts freely, like in a bubble bath. At the Schema Registry wall every
+     bubble has to squeeze through the small door, behind it they spread again. `upTo`: 'db' ends in PostgreSQL, 'gate' at the door. */
+  function wayIn(lane, upTo) {
+    const y = lane === 'pg' ? Y1 : Y2, P = [];
+    if (lane === 'pg') {
+      P.push([R_('gen'), GY - 11], [R_('gen') + 20, GY - 44]);
+      let l = drift(P, B.pg[0] + 8, R_('pg') - 6, span('pg'), Y1 - 12, level(span('pg')));
+      if (upTo === 'db') return P;
+      l = drift(P, B.dbz[0] + 8, B.dbz[0] + 76, span('dbz'), l, level(span('dbz')));
+      drift(P, B.dbz[0] + 76, R_('dbz') - 8, span('dbz'), l, y);
+    } else {
+      const free = [Y2 - 112, Y2 + 34];
+      P.push([R_('gen'), GY + 11]);
+      const l = drift(P, R_('gen') + 30, B.sr[0] - 180, free, Y2 - 20, level(free));
+      drift(P, B.sr[0] - 180, B.sr[0] - 30, free, l, y);
+    }
+    P.push([B.sr[0] - 10, y], [B.sr[0] + 26, y]);
+    if (upTo === 'gate') return P;
+    P.push([B.sr[0] + 52, y], [R_('sr') - 22, y], [R_('sr') + 8, y]);
+    const k = lane === 'pg' ? 'k1' : 'k2';
+    drift(P, B[k][0] + 16, R_(k) - 8, span(k), y, level(span(k)));
+    return P;
+  }
+  /* the middle of an element of the drawing, in the drawing's own pixels */
+  function spot(id, fallback) {
+    const el = document.getElementById(id), c = canvas.getBoundingClientRect(), s = c.width / W;
+    if (!el || !s) return fallback.slice();
+    const r = el.getBoundingClientRect(); return [(r.left + r.width / 2 - c.left) / s, (r.top + r.height / 2 - c.top) / s];
+  }
 
   /* ---- the drawing: cards with a logo, a title, a value; scaled as a whole so the proportions stay ---- */
   stage.innerHTML = '<div class="fx-sizer"><div class="fx-canvas"><div class="fx-back"></div><div class="fx-bubs"></div></div></div>';
@@ -155,7 +213,6 @@
     const on = {pg: live('postgres'), dbz: live('connect'), kafka: live('kafka'), flink: live('flink'), or: live('oracle')};
     const head = (ic, title, sub, col, size) => `<div class="fx-head${col ? ' col' : ''}">${icon(ic, size)}<div class="fx-tt"><b>${title}</b>${sub ? `<span>${sub}</span>` : ''}</div></div>`;
     const val = key => `<div class="fx-val"><span class="fx-chip" id="fxv-${key}"></span><small id="fxd-${key}"></small></div>`;
-    const pipe = '<i class="fx-pipe"></i>';
     /* a card: `isOn` false draws it dashed ("not in this setup"), a target that refused the round turns red and tells why */
     const card = (key, cls, isOn, topic, failKey, inner) => {
       const [x, y, w, h] = B[key], f = failKey && fail[failKey];
@@ -164,7 +221,7 @@
     };
     const why = f => `<div class="fx-why">${esc(f.message.length > 150 ? f.message.slice(0, 149) + '…' : f.message)}</div>`;
     const bin = (key, cls, ic, title, sub, topic, extra) => card(key, 'bin ' + cls, true, topic, null, () =>
-      `<div class="fx-head">${icon(ic, 28)}<div class="fx-tt"><b>${title}</b></div></div><div class="fx-count" title="Counted in this page from all rows of the rounds"><em class="fx-num" id="fxn-${key}">0</em><span>${sub}</span></div>${val(key)}${extra}`);
+      `<div class="fx-head">${icon(ic, 28)}<div class="fx-tt"><b>${title}</b><span>Kafka topic</span></div></div><div class="fx-count" title="Counted in this page from all rows of the rounds"><em class="fx-num" id="fxn-${key}">0</em><span>${sub}</span></div>${val(key)}${extra}`);
     const ghostLane = k => (k === 'o' && !on.or) || ('bcde'.includes(k) && !(on.dbz && on.kafka)) || ('gh'.includes(k) && !on.kafka) || ('ijk'.includes(k) && !on.flink) || (k === 'a' && !on.pg);
     const cells = Array.from({length: CAP.ok}, (_, n) => { const [x, y] = SLOT.ok(n); return `<i style="left:${x - B.ok[0] - 11}px;top:${y - B.ok[1] - 11}px"></i>`; }).join('');
     const sry = y => y - B.sr[1];
@@ -175,8 +232,8 @@
       STEPS.map(([x, w, t, s], i) => `<div class="fx-step s${i + 1}" style="left:${x}px;width:${w}px"><b>${i + 1}</b><div><strong>${t}</strong><span>${s}</span></div></div>`).join('') +
       `<div class="fx-label" style="left:${R_('gen') + 78}px;top:${Y2 - 34}px">Direct, without the database</div>` +
       card('gen', 'c-gen', true, null, 'gen', f => head('bolt', 'Generator', f ? '' : 'Customers and policies', true) + (f ? why(f) : val('gen'))) +
-      card('pg', 'c-pg', on.pg, null, 'pg', f => head('pg', 'PostgreSQL', f ? '' : on.pg ? 'Customers, policies' : 'Not in this setup') + (f ? why(f) : val('pg') + pipe)) +
-      card('dbz', 'c-dbz', on.dbz, 'cdc', null, () => head('dbz', 'Debezium', on.dbz ? 'Reads the change log' : 'Not in this setup', true, 28) + val('dbz') + pipe) +
+      card('pg', 'c-pg', on.pg, null, 'pg', f => head('pg', 'PostgreSQL', f ? '' : on.pg ? 'Customers, policies' : 'Not in this setup') + (f ? why(f) : val('pg'))) +
+      card('dbz', 'c-dbz', on.dbz, 'cdc', null, () => head('dbz', 'Debezium', on.dbz ? 'Reads the change log' : 'Not in this setup', true, 28) + val('dbz')) +
       card('sr', 'c-sr', avro, null, null, () => `${head('sr', 'Schema Registry', '', true, 30)}
         <span class="fx-tile good" title="Messages that passed the shape check, counted in this page"><b id="fxw-ok">0</b> checked</span>
         <button type="button" class="fx-tile stop" id="flowBlocked" title="Rows with a wrong type, for example an income sent as text where the schema wants a number: the Avro schema refuses them. Click for the last one."><b id="fxw-bad">0</b> blocked</button>
@@ -184,17 +241,17 @@
         <svg class="fx-wall" style="top:${sry(Y1) + 24}px" width="48" height="${Y2 - Y1 - 48}"><rect width="48" height="${Y2 - Y1 - 48}" rx="6" fill="url(#fxbrick)"/></svg>
         <svg class="fx-wall" style="top:${sry(Y2) + 24}px" width="48" height="${B.sr[1] + B.sr[3] - Y2 - 34}"><rect width="48" height="${B.sr[1] + B.sr[3] - Y2 - 34}" rx="6" fill="url(#fxbrick)"/></svg>
         <span class="fx-wallnote">${avro ? 'checks the shape of every message' : 'the wall for Avro, not used for JSON here'}</span>`) +
-      card('k1', 'c-topic', on.kafka && on.dbz, 'bronze_customers', null, () => head('topic', 'Change topics', on.kafka && on.dbz ? 'One event per change' : 'Not in this setup') + val('k1') + pipe) +
-      card('k2', 'c-topic', on.kafka, 'direct_customers', 'k2', f => head('topic', 'Direct topics', f ? '' : on.kafka ? 'Written by the generator' : 'Not in this setup') + (f ? why(f) : val('k2') + pipe)) +
+      card('k1', 'c-topic', on.kafka && on.dbz, 'bronze_customers', null, () => head('topic', 'Change topics', on.kafka && on.dbz ? 'One event per change' : 'Not in this setup') + val('k1')) +
+      card('k2', 'c-topic', on.kafka, 'direct_customers', 'k2', f => head('topic', 'Direct topics', f ? '' : on.kafka ? 'Written by the generator' : 'Not in this setup') + (f ? why(f) : val('k2'))) +
       card('or', 'c-or', on.or, null, 'or', f => head('or', 'Oracle', f ? '' : on.or ? 'Optional target' : 'Not in this setup') + (f ? why(f) : on.or ? val('or') : '')) +
       card('fl', 'c-fl', on.flink, 'flink', null, () => `${head('flink', 'Flink SQL', on.flink ? 'Joins the policy, checks four rules' : 'Not in this setup', true, 46)}
-        <div class="fx-machine"><div class="fx-row" id="fxJoin"><b>1 join</b><span>customer + policy</span></div>
-          <div class="fx-row" id="fxCheck"><b>2 checks</b><span>4 rules</span><div class="fx-dots">${Object.keys(RULE).map(k => `<i class="r-${k}" id="fxDot-${k}" title="${esc(RULE[k][0])}"></i>`).join('')}</div></div></div>
+        <div class="fx-machine"><div class="fx-row" id="fxJoin" data-topic="flink-join" role="button" tabindex="0" title="Click: what the join does"><b>1 join</b><span>customer + policy</span></div>
+          <div class="fx-row" id="fxCheck" data-topic="flink-check" role="button" tabindex="0" title="Click: the four rules and their colours"><b>2 checks</b><span>4 rules</span><div class="fx-dots">${Object.keys(RULE).map(k => `<i class="r-${k}" id="fxDot-${k}" title="${esc(RULE[k][0])}"></i>`).join('')}</div></div></div>
         <div class="fx-stats" title="Counted in this page from the rows of the rounds"><span><b id="fxs-in">0</b> in</span><span class="g"><b id="fxs-ok">0</b> clean</span><span class="r"><b id="fxs-bad">0</b> broken</span></div>
         <i class="fx-port" style="top:${Y1 - B.fl[1] - 9}px;left:-5px"></i><i class="fx-port" style="top:${Y2 - B.fl[1] - 9}px;left:-5px"></i><i class="fx-port" style="top:${Y1 - B.fl[1] - 9}px;right:-5px"></i><i class="fx-port" style="top:${Y2 - B.fl[1] - 9}px;right:-5px"></i>`) +
-      bin('ok', 'c-ok', 'silver', 'Silver', 'correct rows', 'silver_customers', `<div class="fx-cells">${cells}</div>`) +
-      bin('gold', 'c-gold', 'gold', 'Gold', 'from silver', 'gold_kpis', '') +
-      bin('bad', 'c-bad', 'bad', 'Violations', 'broken rows', 'silver_violations',
+      bin('ok', 'c-ok', 'topic', 'Silver', 'correct rows', 'silver_customers', `<div class="fx-cells">${cells}</div>`) +
+      bin('gold', 'c-gold', 'topic', 'Gold', 'from silver', 'gold_kpis', '') +
+      bin('bad', 'c-bad', 'topic', 'Violations', 'broken rows', 'silver_violations',
         `<svg class="fx-can" id="fxCan" style="left:${B.bad[2] / 2 - 52}px;top:${CANY - B.bad[1] + 2}px" width="104" height="92" viewBox="0 0 104 92" aria-hidden="true">
           <path class="can-body" d="M9 22H95L88 85Q87.4 90 82 90H22Q16.6 90 16 85Z"/><path class="can-rib" d="M33 32L36 80M52 32V80M71 32L68 80"/>
           <g class="can-lid"><rect x="3" y="12" width="98" height="9" rx="4.5"/><rect x="42" y="5" width="20" height="8" rx="4"/></g></svg>`);
@@ -203,8 +260,8 @@
     const mnote = meas.error ? `The real numbers could not be read (${esc(meas.error)}).` : meas.at ? `Real numbers read at ${new Date(meas.at).toLocaleTimeString()}.` : 'Reading the real numbers.';
     document.getElementById('flowNote').innerHTML = (there.length ? `<b>Live here:</b> ${there.join(', ')}. ` : '') +
       (not.length ? `<b>Drawn dashed, shown as it would work:</b> ${not.join(', ')}. ` : '') +
-      `<b>Measured</b> (green chip): customers in PostgreSQL and events in the Kafka topics. ${mnote} A topic holds events, not customers: every insert and update is one event, so the totals grow faster than the number of customers. ` +
-      '<b>Calculated here</b> (dashed chip, and the big numbers at Silver, Gold and Violations): counted in this page from all rows of the rounds, with the four rules of <code>flink-sql/21-violations</code> on the real fields. ' +
+      `<b>Measured</b> (green value): customers in PostgreSQL and events in the Kafka topics. ${mnote} The small lines under it say how much the value grew in the last round and since this page was loaded; "unchanged since page load" means it is still the number the page first read. A topic holds events, not customers: every insert and update is one event, so the totals grow faster than the number of customers. ` +
+      '<b>Calculated here</b> (dashed value, and the big numbers at Silver, Gold and Violations): counted in this page from all rows of the rounds, with the four rules of <code>flink-sql/21-violations</code> on the real fields. ' +
       'The bubbles are a sample of at most 14 rows of a round; the numbers count every row. In the real statements a customer that breaks a rule is kept out of silver and produces one violation event per broken rule; gold is aggregated from silver.';
     drawn = true; fit(); values();
   }
@@ -223,7 +280,7 @@
     chip('gen', 'calc', unit(roundRows, 'row'), `this round, ${short(N('gen'))} this session`, 'Rows of the last round, and of all rounds since this page was opened');
     station('pg', 'customer'); station('k1', 'event'); station('k2', 'event'); station('ok', 'event'); station('bad', 'event'); station('gold', 'update');
     const c = meas.by.cdc;
-    if (c && c.measured && meas.open.cdc != null) chip('dbz', 'meas', `${sign(c.value - meas.open.cdc)} events`, 'since opened', 'The change topic grew by this many events since this page was opened');
+    if (c && c.measured && meas.open.cdc != null) chip('dbz', 'meas', `${sign(c.value - meas.open.cdc)} events`, 'since page load', 'The change topic grew by this many events since this page was opened');
     else chip('dbz', 'calc', unit(N('dbz'), 'change'), c || meas.error ? 'calculated here' : 'reading …', c && c.reason ? c.reason : '');
     chip('or', 'calc', unit(N('or'), 'row'), 'written by this page', '');
     set('fxn-ok', short(N('ok'))); set('fxn-bad', short(N('bad'))); set('fxn-gold', short(N('gold')));
@@ -281,6 +338,7 @@
   /* The engine: a bubble has a list of legs (a lane, a crossing of a card, a pause, an action). It moves at one speed, a little
      beside the line and swaying, so a round looks like a stream of bubbles and not like beads on a string. */
   const fly = new Set(); let raf = 0;
+  const squeeze = x => { const d = Math.abs(x - B.sr[0] - B.sr[2] / 2); return d > 112 ? 1 : d < 56 ? .2 : .2 + .8 * (d - 56) / 56; };
   function go(el, legs) {
     const st = {el, legs, i: -1, t0: 0, dur: 0, off: (Math.random() - .5) * 15, ph: Math.random() * 6.3, stop: false};
     fly.add(st); advance(st, performance.now());
@@ -301,7 +359,7 @@
     fly.forEach(st => {
       for (let g = 0; g < 80 && fly.has(st); g++) {
         const leg = st.legs[st.i], u = fast ? 1 : Math.min(1, (now - st.t0) / (st.dur || 1));
-        if (leg.p) { const [x, y, dx, dy] = pointAt(leg.p, leg.p.total * u), d = Math.hypot(dx, dy) || 1, o = st.off + Math.sin(now / 380 + st.ph) * 3; put(st.el, x - dy / d * o, y + dx / d * o); }
+        if (leg.p) { const [x, y, dx, dy] = pointAt(leg.p, leg.p.total * u), d = Math.hypot(dx, dy) || 1, o = (st.off + Math.sin(now / 380 + st.ph) * 3.5) * squeeze(x); put(st.el, x - dy / d * o, y + dx / d * o); }
         if (u < 1) break;
         advance(st, now);
       }
@@ -331,24 +389,22 @@
     later(() => {
       const el = bubble(bad ? 'bad' : 'ok', name + (bad ? ' · ' + v.map(k => RULE[k][0]).join(', ') : ' · clean') + ' · click for the row', i);
       if (first) { hit(R, 'gen'); pulse('gen'); }
-      const y = lane === 'pg' ? Y1 : Y2, legs = [];
       if (lane === 'or') return go(el, [ln('o'), act(() => { hit(R, 'or'); pulse('or'); fade(el); })]);
-      if (lane === 'pg') {
-        legs.push(ln('a'), act(() => { hit(R, 'pg'); pulse('pg'); }));
-        if (endsInDb) return go(el, [...legs, seg([B.pg[0], Y1], [B.pg[0] + 78, Y1]), act(() => fade(el))]);
-        legs.push(thru('pg', Y1), ln('b'), act(() => { hit(R, 'dbz'); pulse('dbz'); }), thru('dbz', Y1), ln('c'), act(() => gate(1, true, R)), thru('sr', Y1), ln('d'), act(() => { hit(R, 'k1'); pulse('k1'); }));
-        if (!feedsFlink) return go(el, [...legs, seg([B.k1[0], Y1], [B.k1[0] + 80, Y1]), act(() => fade(el))]);
-        legs.push(thru('k1', Y1), ln('e'));
-      } else {
-        legs.push(ln('f'), act(() => gate(2, true, R)), thru('sr', Y2), ln('g'), act(() => { hit(R, 'k2'); pulse('k2'); }));
-        if (!feedsFlink) return go(el, [...legs, seg([B.k2[0], Y2], [B.k2[0] + 80, Y2]), act(() => fade(el))]);
-        legs.push(thru('k2', Y2), ln('h'));
-      }
-      /* Flink: the policy is joined to its customer, the four rules are checked, and the row leaves towards silver or towards the violations */
-      const yo = bad ? Y2 : Y1, x0 = B.fl[0], x1 = R_('fl');
-      legs.push(seg([x0 - 4, y], [x0 + 3, y]), act(() => { el.classList.add('in'); hit(R, 'flIn'); flash('fxJoin'); pulse('fl'); }), wait(430),
-        act(() => { el.classList.add('joined'); flash('fxCheck'); v.forEach(k => { hit(R, 'r_' + k); flash('fxDot-' + k); }); }), wait(430),
-        act(() => { put(el, x1 - 2, yo); el.classList.remove('in'); }), seg([x1 - 2, yo], [x1 + 4, yo], false), ln(bad ? 'j' : 'i'),
+      if (endsInDb) { const [a, b] = cut(curve(wayIn('pg', 'db')), [B.pg[0]]); return go(el, [a, act(() => { hit(R, 'pg'); pulse('pg'); }), b, act(() => fade(el))]); }
+      /* Flink: the bubble floats to "1 join", where its policy is joined to it, then to "2 checks", where the four rules are checked,
+         and leaves through the upper port towards silver or through the lower one towards the violations. */
+      const yo = bad ? Y2 : Y1, x1 = R_('fl'), P = wayIn(lane);
+      const J = spot('fxJoin', [B.fl[0] + 71, B.fl[1] + 152]), C = spot('fxCheck', [B.fl[0] + 71, B.fl[1] + 212]);
+      const side = R_('fl') - 22; J[0] = side - Math.random() * 30; C[0] = side - Math.random() * 30; J[1] += (Math.random() - .5) * 26; C[1] += (Math.random() - .5) * 30;
+      P.push([B.fl[0] + 12, (P[P.length - 1][1] + J[1]) / 2], J);
+      const legs = [], enter = {pg: () => { hit(R, 'pg'); pulse('pg'); }, dbz: () => { hit(R, 'dbz'); pulse('dbz'); }, g1: () => gate(1, true, R), g2: () => gate(2, true, R),
+        k1: () => { hit(R, 'k1'); pulse('k1'); }, k2: () => { hit(R, 'k2'); pulse('k2'); }, fl: () => { hit(R, 'flIn'); pulse('fl'); el.classList.add('mini'); }};      // small inside the Flink box, so its words stay readable
+      const stops = lane === 'pg' ? [['pg', B.pg[0]], ['dbz', B.dbz[0]], ['g1', B.sr[0] + 40], ['k1', B.k1[0]], ['fl', B.fl[0]]] : [['g2', B.sr[0] + 40], ['k2', B.k2[0]], ['fl', B.fl[0]]];
+      cut(curve(P), stops.map(s => s[1])).forEach((piece, n) => { legs.push(piece); if (stops[n]) legs.push(act(enter[stops[n][0]])); });
+      legs[legs.length - 2].thin = true;
+      legs.push(act(() => { el.classList.add('joined'); flash('fxJoin'); }), wait(240), seg(J, C),
+        act(() => { flash('fxCheck'); v.forEach(k => { hit(R, 'r_' + k); flash('fxDot-' + k); }); }), wait(240), act(() => el.classList.remove('mini')),
+        {p: lens(curve([C, [x1 - 30, (C[1] + yo) / 2], [x1 - 8, yo], [x1 + 4, yo]]))}, ln(bad ? 'j' : 'i'),
         act(() => {
           hit(R, bad ? 'bad' : 'ok'); pulse(bad ? 'bad' : 'ok');
           if (!bad) { rest(el, 'ok'); return toGold(R); }
@@ -367,8 +423,7 @@
     later(() => {
       const el = bubble('odd', 'A row with the wrong type · click for the reason', null);
       el.onclick = () => openShape(test);
-      const y = lane === 'pg' ? Y1 : Y2, pre = lane === 'pg' ? [ln('a'), thru('pg', Y1), ln('b'), thru('dbz', Y1), ln('c')] : [ln('f')];
-      go(el, [...pre, seg([B.sr[0], y], [B.sr[0] + 26, y]), act(st => {
+      go(el, [{p: lens(curve(wayIn(lane, 'gate')))}, act(st => {
         st.stop = true; landed(el); el.classList.add('burst'); lastShape = test; gate(lane === 'pg' ? 1 : 2, false); pulse('sr'); hit(R, 'blocked'); touch();
         later(() => el.remove(), still ? 0 : 700);
       })]);
@@ -455,7 +510,7 @@
   }
   function openTopic(key) {
     const title = {bronze_customers: 'Change topic: customers', direct_customers: 'Direct topic: customers', silver_customers: 'Silver, correct customers',
-      gold_kpis: 'Gold: customer KPIs', gold_segments: 'Gold: income by segment', gold_minute: 'Gold: customers per minute', silver_violations: 'Failed: violations'}[key] || key;
+      gold_kpis: 'Gold: customer KPIs', gold_segments: 'Gold: income by segment', gold_minute: 'Gold: customers per minute', silver_violations: 'Failed: violations', silver_policies: 'Silver: policies with their customer'}[key] || key;
     topicOpen = key; topicSeen = new Set(); clearInterval(topicTimer);
     openDlg({title, sub: 'The data in the topic, as a table', size: 'xl', body: '<div class="empty">Reading the topic \u2026</div>'});
     loadTopic(key, true);
@@ -551,7 +606,35 @@ GROUP BY source_system, CAST(FLOOR(changed_at / 60000) AS BIGINT) * 60000`},
       FLINK.map(f => `<section class="flink-st"><h4>${esc(f.title)} <code>${esc(f.topic)}</code></h4><p>${f.logic}</p><details><summary>Show the SQL</summary><pre class="code">${esc(f.sql)}</pre></details></section>`).join('');
     openDlg({title: 'Flink SQL: what happens to a row', sub: 'The statements per output topic, in words and in SQL', size: 'xl', body});
   }
-    /* ---- click Debezium: the PostgreSQL objects that change data capture needs (publication, replication slot), as tables ---- */
+  /* ---- click "1 join" or "2 checks" in the Flink box: only that step ---- */
+  const RULESQL = {missingmail: 'email IS NULL', wrongmail: "email IS NOT NULL AND NOT REGEXP(email, '^[^@ ]+@[^@ ]+\\.[^@ ]+$')",
+    missingmarital: 'marital IS NULL', outofrangeage: 'TIMESTAMPDIFF(YEAR, dob, CURRENT_DATE) NOT BETWEEN 18 AND 90'};
+  const RULECOLOUR = {missingmail: 'red', wrongmail: 'yellow', missingmarital: 'purple', outofrangeage: 'blue'};
+  const sqlOf = f => `<section class="flink-st"><h4>${esc(f.title)} <code>${esc(f.topic)}</code></h4><p>${f.logic}</p><details><summary>Show the SQL</summary><pre class="code">${esc(f.sql)}</pre></details></section>`;
+  function openJoin() {
+    if (typeof openDlg !== 'function') return;
+    openDlg({title: '1 join: every policy gets its customer', sub: 'The first step in the Flink box', size: 'xl', body:
+      `<p class="flink-lead">The generator writes two kinds of rows: a <b>customer</b> (the large bubble) and its <b>policy</b> (the small bubble beside it). They are stored in two tables and arrive in two topics.
+        Flink brings them together again on the key <code>cust_id</code>. In the picture the small bubble merges into the large one at this step.</p>
+      <div class="flink-pair"><i class="bub ok demo big"></i> customer <b>+</b> <i class="bub ok demo"></i> policy <b>&rarr;</b> one row in <code>insurance.silver.policies_enriched</code></div>
+      <ul class="flink-list"><li><b>What the joined row says:</b> the policy with its type, status, premium and coverage, plus the age of its customer and <code>customer_clean</code>.</li>
+        <li><b>customer_clean</b> is <b>yes</b> when the customer is in silver (it passed the four checks) and <b>no</b> when the customer broke a rule or has not arrived yet.</li>
+        <li><b>Left join:</b> a policy is never dropped. A policy whose customer was rejected stays in the result, marked with <code>customer_clean = no</code>.</li>
+        <li><b>Statement:</b> <code>insurance-policies</code>, file <code>flink-sql/22-policies-enriched.sql</code>. An update of the policy or of its customer replaces the row with the same key.</li></ul>
+      <p><button class="btn btn-sm" type="button" data-open-topic="silver_policies">Show the joined rows</button></p>` + sqlOf(FLINK[2])});
+  }
+  function openChecks() {
+    if (typeof openDlg !== 'function') return;
+    const rows = Object.keys(RULETXT).map(k => `<tr><td><i class="fx-sw r-${k}"></i> ${RULECOLOUR[k]}</td><td><b>${esc(RULETXT[k])}</b><br><span class="muted">field <code>${esc(RULE[k][1])}</code></span></td><td><code>${esc(RULESQL[k])}</code></td><td class="num">${short(N('r_' + k))}</td></tr>`).join('');
+    openDlg({title: '2 checks: four rules on every customer', sub: 'The second step in the Flink box', size: 'xl', body:
+      `<p class="flink-lead">Every customer row is checked against four rules on its real fields. Each rule has one colour: the square of that colour lights up in the Flink box when a bubble that breaks the rule passes, and the counter of the same colour under the picture goes up.</p>
+      <div class="tablewrap"><table class="data rule-table"><thead><tr><th>Colour</th><th>Rule</th><th>Broken when (as in the SQL)</th><th class="num">Broken since page load</th></tr></thead><tbody>${rows}</tbody></table></div>
+      <ul class="flink-list"><li><span class="bub ok demo"></span> <b>Passes all four:</b> the row is written to <b>silver</b> and counts in gold. So far ${short(N('ok'))} of ${short(N('flIn'))} rows.</li>
+        <li><span class="bub bad demo"></span> <b>Breaks at least one:</b> the row never reaches silver. It gives <b>one violation event per broken rule</b>, so a customer with two problems gives two events. So far ${short(N('bad'))} rows.</li>
+        <li>The column <code>Governance</code> that the generator writes is information only. The checks do not read it.</li></ul>
+      <p><button class="btn btn-sm" type="button" data-open-topic="silver_violations">Show the violations</button> <button class="btn btn-sm" type="button" data-open-topic="silver_customers">Show silver</button></p>` + sqlOf(FLINK[1]) + sqlOf(FLINK[0])});
+  }
+  /* ---- click Debezium: the PostgreSQL objects that change data capture needs (publication, replication slot), as tables ---- */
   const bytes = n => n == null ? 'unknown' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
   async function openCdc() {
     if (typeof openDlg !== 'function') return;
@@ -571,8 +654,11 @@ GROUP BY source_system, CAST(FLOOR(changed_at / 60000) AS BIGINT) * 60000`},
       tbl([['Slot', r => r.slot], ['Plugin', r => r.plugin], ['Type', r => r.type], ['Database', r => r.database], ['Active (Debezium connected)', r => r.active ? 'yes' : 'no'], ['WAL held back', r => bytes(r.wal_held_back_bytes)]], d.slots || []) +
       '<p class="hint">Slots are per PostgreSQL server, so the retail slot <code>debezium_retail</code> is listed too. An insurance slot appears as soon as the connector has started.</p>';
   }
-  stage.addEventListener('click', e => { const t = e.target.closest('[data-topic]'); if (t) (t.dataset.topic === 'flink' ? openFlink() : t.dataset.topic === 'cdc' ? openCdc() : openTopic(t.dataset.topic)); });
-  stage.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-topic]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.dataset.topic === 'flink' ? openFlink() : t.dataset.topic === 'cdc' ? openCdc() : openTopic(t.dataset.topic); } });
+  const OPEN = {flink: openFlink, 'flink-join': openJoin, 'flink-check': openChecks, cdc: openCdc};
+  const openKey = k => (OPEN[k] || (() => openTopic(k)))();
+  stage.addEventListener('click', e => { const t = e.target.closest('[data-topic]'); if (t) openKey(t.dataset.topic); });
+  stage.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-topic]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openKey(t.dataset.topic); } });
+  document.addEventListener('click', e => { const t = e.target.closest('#dlg [data-open-topic]'); if (t) openTopic(t.dataset.openTopic); });
 
   const Flow = window.Flow = {
     /* r: the answer of POST /api/stream/run with `sample`; sinks: the targets of the round; again: the same round shown once more */

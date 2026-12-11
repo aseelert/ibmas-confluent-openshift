@@ -423,3 +423,62 @@ def test_consumer_stops_without_viewers(monkeypatch):
 def test_stream_endpoint_unknown_topic_and_off(monkeypatch):
     c = TestClient(app)
     assert c.get("/api/analytics/stream?topic=nope").status_code == 404
+
+
+# ---- topics written in transactions (Flink exactly-once) end with a marker, not with a record ----
+class _Eof:
+    def __init__(self, code): self._c = code
+    def code(self): return self._c
+
+
+class EofMsg(FakeMsg):
+    def __init__(self, topic, code):
+        super().__init__(topic, 0, None, None); self._e = _Eof(code)
+
+    def error(self): return self._e
+
+
+def test_the_end_of_a_transactional_partition_is_recognised():
+    from confluent_kafka import KafkaError
+    topic = settings.GOVERNANCE_TOPIC
+    assert an._at_end(EofMsg(topic, KafkaError._PARTITION_EOF)) and not an._at_end(EofMsg(topic, KafkaError._TRANSPORT))
+    assert not an._at_end(FakeMsg(topic, 0, None, None))
+    lv = an.Live()
+    st = lv.topics["silver_violations"]
+    st.end, st.caught_up = {0: 1229, 1: 40}, False              # the last record is at 1227: offset 1228 is the commit marker
+    lv.handle(topic, 0, 1227, 1000, None, j({"rule": "missingmail", "entity_id": 1, "source_system": "postgres"}))
+    assert not st.caught_up and 0 in st.end                     # comparing offsets alone never sees the end
+    lv.reached_end(topic, 0)
+    assert st.end == {1: 40} and not st.caught_up
+    lv.reached_end(topic, 1)
+    assert st.caught_up and not st.end
+    lv.reached_end("some.other.topic", 0)                       # unknown topics are ignored
+
+
+def test_the_lag_is_read_from_the_cache_and_marks_the_values_as_partial(monkeypatch):
+    monkeypatch.undo()                                          # the real Live.touch, like the lifecycle test
+    seen = []
+
+    class Cached(FakeConsumer):
+        def get_watermark_offsets(self, tp, timeout=5, cached=False):
+            seen.append(cached)
+            return super().get_watermark_offsets(tp, timeout, cached)
+
+    lv = an.Live(factory=Cached, idle_seconds=60, poll_seconds=0.01)
+    lv.touch()
+    deadline = _time.time() + 5
+    while lv.lag is None and _time.time() < deadline:
+        _time.sleep(0.02)
+    lag = lv.lag
+    lv.stop()
+    assert lag is not None and True in seen                     # no broker round trip per partition after every batch
+    quiet = an.Live()
+    for st in quiet.topics.values():
+        st.caught_up = True
+    quiet.topics["silver_customers"].rows["1"] = {"cust_id": 1, "age": 40, "annual_income": 1000.0, "source_system": "postgres"}
+    quiet.lag = 20000
+    assert quiet.aggregate(_time.time())[2] is True                         # far behind: the numbers are not complete yet
+    quiet.lag = 0
+    quiet.data_version += 1
+    quiet._agg = None
+    assert quiet.aggregate(_time.time())[2] is False

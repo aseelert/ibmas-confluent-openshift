@@ -114,12 +114,23 @@ def _admin():
         return _admin_client
 
 
+def _at_end(m: Any) -> bool:
+    """True for the event "the end of this partition is reached". A topic that Flink writes exactly-once ends with a transaction
+    marker, so its last record sits at end - 2 and comparing offsets would never see the end."""
+    try:
+        from confluent_kafka import KafkaError
+        return m.error().code() == KafkaError._PARTITION_EOF
+    except Exception:
+        return False
+
+
 def _consume(topic: str, start: Callable[[int, int], int], timeout: float, cap: int) -> tuple[list[tuple], bool]:
     """Read from `start(low, high)` of every partition up to the end offsets of this moment, at most `cap` messages and `timeout` seconds.
     Returns ([(partition, offset, timestamp_ms, key_bytes, value_bytes)], complete). A throwaway group that never commits."""
     from confluent_kafka import Consumer, TopicPartition
     cfg = client_config("datagen-analytics")
-    cfg.update({"group.id": f"datagen-analytics-{uuid.uuid4().hex[:10]}", "enable.auto.commit": False, "auto.offset.reset": "earliest"})
+    cfg.update({"group.id": f"datagen-analytics-{uuid.uuid4().hex[:10]}", "enable.auto.commit": False, "auto.offset.reset": "earliest",
+                "enable.partition.eof": True})      # topics written in transactions end with a marker, not with a record: see _at_end
     c = Consumer(cfg)
     try:
         md = c.list_topics(topic, timeout=timeout)
@@ -140,7 +151,11 @@ def _consume(topic: str, start: Callable[[int, int], int], timeout: float, cap: 
         deadline = time.time() + timeout
         while end and len(out) < cap and time.time() < deadline:
             m = c.poll(0.3)
-            if m is None or m.error():
+            if m is None:
+                continue
+            if m.error():
+                if _at_end(m):
+                    end.pop(m.partition(), None)
                 continue
             out.append((m.partition(), m.offset(), max(m.timestamp()[1], 0), m.key(), m.value()))
             if m.offset() >= end.get(m.partition(), 0) - 1:
@@ -675,7 +690,9 @@ def build_topic(key: str, limit: int) -> dict:
     columns: list[str] = []
     for r in out[:5]:
         columns += [c for c in r["row"] if c not in columns]
-    return {**base, "available": True, "columns": columns[:16], "rows": out, "reason": "" if out else f"{topic} holds no records yet."}
+    reading = live.serving() and not live.topics[key].caught_up        # an empty answer while still reading does not mean an empty topic
+    return {**base, "available": True, "columns": columns[:16], "rows": out,
+            "reason": "" if out else f"Still reading {topic}. Its records show here in a moment." if reading else f"{topic} holds no records yet."}
 
 
 # =============================================================================================================================
@@ -733,7 +750,8 @@ class Live:
     def _default_factory():
         from confluent_kafka import Consumer
         cfg = client_config("datagen-analytics-live")
-        cfg.update({"group.id": f"datagen-analytics-live-{uuid.uuid4().hex[:10]}", "enable.auto.commit": False, "auto.offset.reset": "earliest"})
+        cfg.update({"group.id": f"datagen-analytics-live-{uuid.uuid4().hex[:10]}", "enable.auto.commit": False, "auto.offset.reset": "earliest",
+                    "enable.partition.eof": True})
         return Consumer(cfg)
 
     def _reset(self) -> None:
@@ -807,20 +825,26 @@ class Live:
                     if not m.error():
                         self.handle(m.topic(), m.partition(), m.offset(), max(m.timestamp()[1], 0) if m.timestamp() else 0, m.key(), m.value())
                         pos[(m.topic(), m.partition())] = m.offset() + 1
+                    elif _at_end(m):
+                        self.reached_end(m.topic(), m.partition())
                     n += 1
                     m = c.poll(0)
                 if n:
                     self._update_state()
-                if now - last_lag >= 5.0 and pos:
-                    last_lag = now
+                if time.time() - last_lag >= 5.0 and pos:
+                    # cached: the end offsets the consumer already knows from its own fetches. Asking the broker for each of the
+                    # 30 partitions took about five seconds and ran after every batch, so the consumer read ten times too slowly.
                     lag = 0
                     for (t, p), o in pos.items():
                         try:
-                            lag += max(c.get_watermark_offsets(TopicPartition(t, p), timeout=1, cached=False)[1] - o, 0)
+                            hi = c.get_watermark_offsets(TopicPartition(t, p), cached=True)[1]
+                            if hi is not None and hi >= 0:
+                                lag += max(hi - o, 0)
                         except Exception:
                             pass
                     self.lag = lag
                     self.bump()
+                    last_lag = time.time()
         finally:
             try:
                 c.close()
@@ -861,6 +885,18 @@ class Live:
             done = all(st.caught_up for st in self.topics.values())
             self.state = "running" if done else "catching_up"
             self.bump()
+
+    def reached_end(self, topic: str, partition: int) -> None:
+        """The consumer has read this partition to its end (also when the end is a transaction marker and not a record)."""
+        tkey = next((k for k in TOPICS if topic_name(k) == topic), None)
+        if tkey is None:
+            return
+        with self.lock:
+            st = self.topics[tkey]
+            if partition in st.end:
+                del st.end[partition]
+                st.caught_up = not st.end
+                self.data_version += 1
 
     # ---- one message ----
     def handle(self, topic: str, partition: int, offset: int, ts_ms: int, key_b: bytes | None, value_b: bytes | None) -> None:
@@ -1006,8 +1042,10 @@ class Live:
             gld = [v for v in sts["gold_kpis"].rows.values() if isinstance(v, dict) and v.get("source_system")]
             seg = [v for v in sts["gold_segments"].rows.values() if isinstance(v, dict)]
             mrows = [v for v in sts["gold_minute"].rows.values() if isinstance(v, dict)]
-            partial = not all(st.caught_up for st in sts.values())
+            partial = not all(st.caught_up for st in sts.values()) or (self.lag or 0) > 500
             notes = [f"{topic_name(k)} does not exist yet." for k, st in sts.items() if not st.exists]
+            if (self.lag or 0) > 500:
+                notes.append(f"Still reading: {self.lag:,} records behind the topics.")
             progress = self._progress_text()
         if not pol and not cus:
             why = (f"Catching up with the topics: {progress}." if partial else

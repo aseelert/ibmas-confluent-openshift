@@ -1,6 +1,6 @@
 /* Insurance Bublex: the bubble view on the Live stream page. Loaded after app.css, uses its tokens.
    The picture is one fixed drawing of 1346 x 608 (flow.js) that is scaled as a whole; below 84 % it scrolls sideways inside its card,
-   so the smallest text (13.7 px in the drawing) never gets smaller than 11.5 px on the screen. */
+   so the texts (13.7 px in the drawing) stay at 11.5 px or more on the screen and the value chips (12.8 px) at 10.7 px. */
 .flow-card{padding:18px 22px 16px}
 .flow-stage{position:relative;width:100%;overflow-x:auto;overflow-y:hidden}
 .fx-sizer{position:relative;margin:0 auto;overflow:hidden}
@@ -24,9 +24,9 @@
 .fx-step.s4{background:#e9e8fa}.s4>b{background:#6a5fd1}
 .fx-step.s5{background:#ffe9e2}.s5>b{background:#e0705f}
 .fx-step.s6{background:#fff1d0}.s6>b{background:#e8a313}
-.fx-label{position:absolute;font:13.7px var(--sans);color:var(--ink-3);white-space:nowrap}
+.fx-label{position:absolute;z-index:3;font:13.7px var(--sans);color:var(--ink-3);white-space:nowrap}
 
-/* a station: logo, title, what it does, its value, and the channel the bubbles cross it in */
+/* a station: logo, title, what it does, its value. The bubbles float over the whole card, behind its texts (z-index 3 against 2). */
 .fx-card{position:absolute;box-sizing:border-box;padding:10px 12px;border-radius:18px;border:1.5px solid var(--cl,#d9dde7);background:var(--cb,#fff);
   display:flex;flex-direction:column;gap:6px;box-shadow:0 6px 16px rgba(70,90,160,.09);overflow:hidden}
 .fx-card.c-gen{--cb:#efeafd;--cl:#dcd3fa}.fx-card.c-pg{--cb:#eaf3ff;--cl:#cfe1fb}.fx-card.c-dbz{--cb:#e8f7ee;--cl:#c6e8d2}
@@ -40,6 +40,7 @@
 .fx-card.clickable:focus-visible,.fx-card.err:focus-visible{outline:3px solid rgba(91,83,240,.45);outline-offset:2px}
 .fx-card.hit{animation:fx-hit .45s ease-out}
 @keyframes fx-hit{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--cl) 90%,#6a5fd1),0 6px 16px rgba(70,90,160,.09)}100%{box-shadow:0 0 0 9px transparent,0 6px 16px rgba(70,90,160,.09)}}
+.fx-head,.fx-val,.fx-count,.fx-tile,.fx-stats,.fx-why{position:relative;z-index:3}
 .fx-head{display:flex;gap:9px;align-items:flex-start;min-width:0}
 .fx-head.col{flex-direction:column;align-items:center;gap:3px;text-align:center}
 .fx-svg{flex:none;display:block}
@@ -48,18 +49,16 @@
 .fx-tt span,.fx-sub{display:block;font:13.7px/1.2 var(--sans);color:var(--ink-2)}
 .fx-val{display:flex;flex-direction:column;align-items:flex-start;gap:3px}
 .fx-head.col+.fx-val{align-items:center;text-align:center}
-.fx-val small{font:13.7px/1.15 var(--sans);color:var(--ink-2);font-variant-numeric:tabular-nums}
-.fx-chip{display:inline-flex;align-items:center;gap:6px;max-width:100%;box-sizing:border-box;padding:3px 10px;border-radius:99px;font:600 13.7px/1.25 var(--sans);white-space:nowrap;font-variant-numeric:tabular-nums;
+.fx-val small{font:12.8px/1.2 var(--sans);color:var(--ink-2);font-variant-numeric:tabular-nums;white-space:pre-line}
+.fx-chip{display:inline-flex;align-items:center;max-width:100%;box-sizing:border-box;padding:2px 8px;border-radius:99px;font:600 12.8px/1.25 var(--sans);white-space:nowrap;font-variant-numeric:tabular-nums;
   color:var(--ink-2);background:rgba(255,255,255,.75);border:1px dashed #c3c9d9}
 .fx-chip.meas{color:var(--ok);background:#fff;border:1px solid var(--ok-line)}
-.fx-chip.meas::before{content:"";flex:none;width:7px;height:7px;border-radius:50%;background:var(--ok)}
-.fx-tile{display:block;width:100%;box-sizing:border-box;padding:3px 2px;border-radius:99px;font:13.7px/1.25 var(--sans);text-align:center;white-space:nowrap;background:#fff}
+.fx-tile{display:block;width:100%;box-sizing:border-box;padding:2px 1px;border-radius:99px;font:12.8px/1.25 var(--sans);text-align:center;white-space:nowrap;background:#fff}
 .fx-tile b{font-weight:700;font-variant-numeric:tabular-nums}
 .fx-tile.good{color:var(--ok);border:1px solid var(--ok-line)}
 .fx-tile.stop{color:#7a5200;border:1px solid #ecd28f;cursor:pointer;font-family:var(--sans)}
 .fx-tile.stop.some{background:#ffeab0;border-color:#e0a52e}
 .fx-tile.stop:disabled{cursor:default}
-.fx-pipe{position:absolute;left:0;right:0;bottom:8px;height:34px;background:rgba(255,255,255,.62);border-top:1px dashed var(--cl);border-bottom:1px dashed var(--cl);pointer-events:none}
 .fx-why{font:600 13.7px/1.25 var(--sans);color:#b4342f;display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .fx-card.err{--cb:#ffefec;--cl:#d9534f;border-width:2.5px;border-style:solid;animation:fs-shake .5s ease-in-out 2}
 .fx-card.err .fx-tt b{color:#b4342f}
@@ -79,7 +78,8 @@
 /* Flink SQL: the machine with its two steps */
 .fx-machine{align-self:stretch;margin-top:2px;padding:10px 10px 12px;border-radius:14px;background:var(--hero);color:#fff;display:flex;flex-direction:column;gap:8px}
 .c-fl.ghost .fx-machine{opacity:.45}
-.fx-row{padding:4px 6px;border-radius:9px;transition:background .5s}
+.fx-row{padding:4px 6px;border-radius:9px;transition:background .5s;cursor:pointer}
+.fx-row:hover{background:rgba(140,130,255,.3)}.fx-row:focus-visible{outline:2px solid #fff;outline-offset:1px}
 .fx-row b{display:block;font:700 14.8px/1.2 var(--sans)}.fx-row span{display:block;font:13.7px/1.2 var(--sans);color:#c9cbe6}
 .fx-row+.fx-row{border-top:1px solid #3a3d66;padding-top:9px;border-radius:0 0 9px 9px}
 .fx-row.on{animation:fx-row .5s ease-out}
@@ -120,6 +120,7 @@
 .bub:hover{z-index:6}.bub:hover .orb{transform:scale(1.25)}
 .bub:focus-visible{outline:3px solid rgba(91,83,240,.5);outline-offset:2px}
 .bub.thin .orb{transform:scale(.74)}
+.bub.mini .orb{transform:scale(.5)}.bub.mini{pointer-events:none}
 /* the policy travels beside its customer and is joined to it in Flink */
 .bub .sat{position:absolute;right:-22%;bottom:-16%;width:42%;height:42%;border-radius:50%;background:radial-gradient(circle at 32% 26%,#fff 0,#dfe9ff 30%,#a9c5f6 100%);box-shadow:0 2px 4px rgba(60,80,140,.3),inset 0 0 0 1px rgba(255,255,255,.8);transition:transform .4s,opacity .4s;pointer-events:none}
 .bub.bad .sat{background:radial-gradient(circle at 32% 26%,#fff 0,#ffe3dd 30%,#f3a195 100%)}
@@ -161,6 +162,11 @@ table.data.topic-table td.num{text-align:right;font-variant-numeric:tabular-nums
 table.data.topic-table tr.new td{animation:newrow 1.6s ease-out}
 @keyframes newrow{0%{background:var(--accent-soft)}100%{background:transparent}}
 .flink-lead{margin:0 0 10px;color:var(--ink-2)}.flink-rules{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:14px}
+.flink-pair{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px;padding:10px 14px;border-radius:12px;background:var(--surface-2)}
+.bub.demo.big{width:24px;height:24px;vertical-align:-7px}
+.flink-list{margin:10px 0 12px;padding-left:20px;color:var(--ink-2);line-height:1.6}
+.fx-sw{display:inline-block;width:16px;height:16px;border-radius:5px;background:var(--rc);vertical-align:-3px;margin-right:4px}
+table.data.rule-table td{white-space:normal;vertical-align:top}table.data.rule-table td:first-child{white-space:nowrap}table.data.rule-table code{white-space:normal;overflow-wrap:anywhere}
 .flink-st{border-top:1px solid var(--line);padding:12px 0}.flink-st h4{margin:0 0 4px;font-size:15px}.flink-st h4 code{font-size:12px;color:var(--ink-3);margin-left:6px;font-weight:400}
 .flink-st p{margin:0 0 6px;color:var(--ink-2)}.flink-st summary{cursor:pointer;color:var(--accent-ink);font-weight:600;margin-bottom:6px}
 .flink-st pre.code{max-height:46vh;overflow:auto;white-space:pre}
