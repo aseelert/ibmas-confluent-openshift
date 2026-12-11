@@ -14,7 +14,7 @@ WITH images AS (
          CAST(TIMESTAMPADD(DAY, row_data.`date_of_birth`, TIMESTAMP '1970-01-01 00:00:00') AS DATE) AS dob,
          row_data.`annual_income` AS income, row_data.`governance` AS gov_gen, 'UPSERT' AS change_type,
          UNIX_TIMESTAMP(REPLACE(SUBSTRING(CAST(row_data.`updated_at` AS STRING) FROM 1 FOR 19), 'T', ' ')) * 1000 AS ts,
-         row_data.`locale` AS locale, event_kind
+         LOWER(SPLIT_INDEX(row_data.`locale`, '_', 0)) AS locale, event_kind
   FROM images
 )
 SELECT * FROM FROM_CHANGELOG(input => TABLE changes, op => DESCRIPTOR(event_kind))

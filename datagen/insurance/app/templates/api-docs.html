@@ -34,7 +34,7 @@
         <h2>Generate and download</h2>
         <div class="ep"><span class="verb post">POST</span><code>/generate</code><span>Start a generation job. Returns <code>job_id</code> at once.</span></div>
         <pre class="code">{
-  <span class="k">"locale"</span>: <span class="s">"en_US"</span>,                  <span class="c">// or "de"</span>
+  <span class="k">"locale"</span>: <span class="s">"en_US"</span>,                  <span class="c">// or "de"; "en" and "de_DE" are accepted too</span>
   <span class="k">"record_count"</span>: 1000,               <span class="c">// 10 to 100000</span>
   <span class="k">"quality_rules"</span>: { <span class="k">"missing_emails"</span>: 5, <span class="k">"malformed_emails"</span>: 3, <span class="k">"missing_marital_status"</span>: 2, <span class="k">"out_of_range_ages"</span>: 1 },
   <span class="k">"age_ranges"</span>: { <span class="k">"normal"</span>: { <span class="k">"min"</span>: 18, <span class="k">"max"</span>: 90 }, <span class="k">"senior"</span>: { <span class="k">"min"</span>: 65, <span class="k">"max"</span>: 90 }, <span class="k">"anomaly"</span>: { <span class="k">"min"</span>: 0, <span class="k">"max"</span>: 120 } }

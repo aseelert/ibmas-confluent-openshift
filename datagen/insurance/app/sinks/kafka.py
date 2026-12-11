@@ -19,7 +19,7 @@ import structlog
 from confluent_kafka import Consumer, KafkaException, Producer, TopicPartition
 from confluent_kafka.admin import AdminClient, ConfigResource, NewTopic
 
-from .. import tls
+from .. import locales, tls
 from ..config import settings
 from ..redact import mask_url, scrub
 from .base import WriteResult
@@ -34,7 +34,7 @@ CUSTOMER_SCHEMA = {"type": "record", "name": "Customer", "namespace": "com.ibm.i
     {"name": "MaritalStatus", "type": ["null", "string"], "default": None}, {"name": "Occupation", "type": "string"},
     {"name": "DateJoined", "type": "string"}, {"name": "AnnualIncome", "type": "double"}, {"name": "HealthStatus", "type": "string"},
     {"name": "PreferredContact", "type": "string"}, {"name": "Governance", "type": ["null", "string"], "default": None},
-    {"name": "Locale", "type": ["null", "string"], "default": None}]}      # added in version 2: "en_US" or "de", null in older messages
+    {"name": "Locale", "type": ["null", "string"], "default": None}]}      # added in version 2: "en" or "de", null in older messages
 POLICY_SCHEMA = {"type": "record", "name": "Policy", "namespace": "com.ibm.insurance", "fields": [
     {"name": "ContractID", "type": "int"}, {"name": "CustID", "type": "int"}, {"name": "PolicyType", "type": "string"},
     {"name": "PolicyStartDate", "type": "string"}, {"name": "PolicyEndDate", "type": "string"},
@@ -266,8 +266,9 @@ class KafkaSink:
             if clash:
                 log.error("kafka_format_conflict", message=clash[:200])
                 return WriteResult(self.name, False, message=clash, errors=[clash])
-            customers = [{**c, "Locale": locale} for c in customers]       # new dicts: the other sinks get the same lists
-            policies = [{**p, "Locale": locale} for p in policies]
+            lang = locales.code(locale)                                    # "en" or "de", whichever spelling came in
+            customers = [{**c, "Locale": lang} for c in customers]         # new dicts: the other sinks get the same lists
+            policies = [{**p, "Locale": lang} for p in policies]
             c_ok, c_err = self._send(settings.KAFKA_CUSTOMER_TOPIC, "customers", customers, "CustID", CUSTOMER_SCHEMA["fields"])
             if self._stopped:                           # the policies need the same registry: do not wait for it a second time
                 return WriteResult(self.name, False, c_ok, 0, self._stopped, c_err)

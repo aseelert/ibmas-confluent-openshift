@@ -24,7 +24,7 @@ from .generator import AgeRange, AgeRanges, GeneratorConfig, InsuranceDataGenera
 from .records import (CSV_HEADERS, CUSTOMER_FIELDS, POLICY_FIELDS, csv_row, customer_record, policy_record, read_jsonl,
                       write_jsonl)
 from .sinks.base import WriteResult
-from . import runlog
+from . import locales, runlog
 from .redact import scrub
 from .sinks.kafka import KafkaSink
 from .sinks.oracle import OracleSink
@@ -227,8 +227,8 @@ def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, 
     if sink_name == "kafka" and res.ok and hasattr(sink, "verify_sent"):
         from .sinks.kafka import CUSTOMER_SCHEMA as _CS, POLICY_SCHEMA as _PS
         try:
-            vc = sink.verify_sent(settings.KAFKA_CUSTOMER_TOPIC, "customers", [{**c, "Locale": locale} for c in customers[-5:]], "CustID", _CS["fields"])   # what the sink wrote
-            vp = sink.verify_sent(settings.KAFKA_POLICY_TOPIC, "policies", [{**p, "Locale": locale} for p in policies[-5:]], "ContractID", _PS["fields"])
+            vc = sink.verify_sent(settings.KAFKA_CUSTOMER_TOPIC, "customers", [{**c, "Locale": locales.code(locale)} for c in customers[-5:]], "CustID", _CS["fields"])   # what the sink wrote
+            vp = sink.verify_sent(settings.KAFKA_POLICY_TOPIC, "policies", [{**p, "Locale": locales.code(locale)} for p in policies[-5:]], "ContractID", _PS["fields"])
         except Exception as e:                       # the check is an extra: a send that worked stays a success
             vc = vp = {"ok": False, "problems": [str(e)[:200]], "summary": f"read-back not possible: {str(e)[:120]}"}
         res.verify = {"customers": vc, "policies": vp, "ok": bool(vc.get("ok") and vp.get("ok"))}

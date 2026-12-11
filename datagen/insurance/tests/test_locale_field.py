@@ -1,4 +1,4 @@
-"""The field Locale on the direct Kafka messages: optional, last, the language of the round ("en_US" or "de")."""
+"""The field Locale on the direct Kafka messages: optional, last, the language of the round as a short code ("en" or "de")."""
 import io
 import json
 
@@ -9,6 +9,7 @@ from app.generator import GeneratorConfig, InsuranceDataGenerator
 from app.records import customer_record, policy_record
 from app.sinks import kafka as kafkamod
 from app.sinks.kafka import CUSTOMER_SCHEMA, POLICY_SCHEMA, avro_record
+from app import locales
 
 FIELD = {"name": "Locale", "type": ["null", "string"], "default": None}
 
@@ -51,16 +52,16 @@ def test_both_schemas_end_with_the_optional_locale_field():
 
 
 @pytest.mark.parametrize("fmt", ["json", "avro"])
-@pytest.mark.parametrize("locale", ["en_US", "de"])
+@pytest.mark.parametrize("locale", ["en_US", "de", "en", "de_DE"])
 def test_every_message_carries_the_locale_and_the_callers_lists_stay_untouched(fmt, locale, monkeypatch):
     sink = sink_for(fmt, monkeypatch)
-    customers, policies = round_of(locale)
+    customers, policies = round_of(locales.canonical(locale))
     before = json.dumps([customers, policies], sort_keys=True)
     res = sink.write(customers, policies, locale)
     assert res.ok, res.errors
     assert json.dumps([customers, policies], sort_keys=True) == before and all("Locale" not in r for r in customers + policies)
     sent = [json.loads(v) for _, v in sink._producer.sent]
-    assert len(sent) == len(customers) + len(policies) and {r["Locale"] for r in sent} == {locale}
+    assert len(sent) == len(customers) + len(policies) and {r["Locale"] for r in sent} == {"en" if locale.startswith("en") else "de"}
 
 
 def test_avro_accepts_a_record_with_and_without_locale():
@@ -86,3 +87,26 @@ def test_an_old_reader_without_locale_still_reads_a_new_message_and_a_new_reader
         buf.seek(0)
         got = fastavro.schemaless_reader(buf, fastavro.parse_schema(writer), fastavro.parse_schema(reader))
         assert got["CustID"] == customers[0]["CustID"] and got.get("Locale") == (None if reader is old_customer or writer is old_customer else "de")
+
+
+@pytest.mark.parametrize("given, name, code", [("en", "en_US", "en"), ("en_US", "en_US", "en"), ("EN-us", "en_US", "en"), ("de", "de", "de"),
+                                               ("de_DE", "de", "de"), (" De_de ", "de", "de")])
+def test_all_four_spellings_of_a_language_are_accepted(given, name, code):
+    from app.api import GeneratorConfigModel, SampleRequest, StreamRequest
+    from app.config import Settings
+    from app import kube
+    assert locales.canonical(given) == name and locales.code(given) == code
+    assert GeneratorConfigModel(locale=given).locale == name and SampleRequest(locale=given).locale == name
+    assert StreamRequest(locale=given).locale == name and StreamRequest().locale is None
+    assert Settings(STREAM_LOCALE=given).STREAM_LOCALE == name                  # the environment of the scheduled stream
+    assert kube.validate_settings({"STREAM_LOCALE": given}) == {"STREAM_LOCALE": name}
+
+
+@pytest.mark.parametrize("given", ["fr", "", "english", "en_GB", None, 5])
+def test_other_languages_are_refused(given):
+    from pydantic import ValidationError
+    from app.api import GeneratorConfigModel
+    with pytest.raises(ValueError):
+        locales.canonical(given)
+    with pytest.raises(ValidationError):
+        GeneratorConfigModel(locale=given)

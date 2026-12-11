@@ -110,9 +110,9 @@ a new field needs a default and the type of a field cannot change.
 
 ## English and German data use the same schema
 
-`locale` (`en_US` or `de`) only changes the values the generator invents. Both are written with the same Avro schema, the same field
-names (English), ISO dates and the same schema id, and the message key is the customer id. The language is also in each message: the last field, `Locale`, is optional (`["null","string"]`, default null) and holds `en_US` or `de`; it is null in messages written before it was added (schema version 1).
-The PostgreSQL tables store it in the column `locale`. What differs are the values:
+`locale` only changes the values the generator invents. It is English (`en`, also written `en_US`) or German (`de`, also written `de_DE`): all four spellings are accepted. Both are written with the same Avro schema, the same field
+names (English), ISO dates and the same schema id, and the message key is the customer id. The language is also in each message: the last field, `Locale`, is optional (`["null","string"]`, default null) and holds the short code, `en` or `de`; it is null in messages written before it was added (schema version 1).
+The PostgreSQL tables store it in the column `locale`, under the generator's own names `en_US` and `de`; the Flink sources turn both into the short code. What differs are the values:
 
 * names, streets and cities (German Faker data, umlauts and ß are sent as UTF-8);
 * phone numbers (`+49-...` against `(xxx) xxx-xxxx`);

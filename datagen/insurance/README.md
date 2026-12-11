@@ -193,7 +193,7 @@ Flink recomputes the rules from the CDC data (`21-violations`); only rows that p
 `flink-sql/20-customers-merge` keeps the latest state of every customer that passes the four rules (upsert, silver topic), `21-violations` writes the rejected ones, `22-policies-enriched`
 joins policies with customers, and `23-gold-kpis`, `24-gold-segments`, `25-gold-minute` aggregate silver only. The current-state streams process PostgreSQL deletes; the violations topic remains an append-only history.
 The PostgreSQL current-state statements use Flink 2.3 changelog conversion and Debezium's full before and after rows. Silver records use the source row's `updated_at` as `changed_at`.
-Silver customers also carry `locale` (`en_US` or `de`, last column). An existing deployment keeps the old table until it is recreated:
+Silver customers also carry `locale` (`en` or `de`, last column). An existing deployment keeps the old table until it is recreated:
 run `scripts/flink-setup.sh --recreate --reset-outputs` (the new column does not exist before that). The first Avro send after the update registers the
 schemas with `Locale` as version 2 of both subjects (BACKWARD compatible, optional with default null).
 
@@ -326,8 +326,10 @@ The tab "Schema versions" (Connections, Kafka / Schema Registry) has three tools
   `insurance.demo.evolution-value`. The breaking change is tested with the registry's compatibility check and is never stored.
 
 English and German data use the same Avro schema and the same field names. Only the values differ. Every message on the direct Kafka
-topics carries the field `Locale` (`en_US` or `de`), the last, optional field of both schemas (the registry stores it as version 2 of
-each subject; messages written before that have no value). In PostgreSQL the column `locale` says the same.
+topics carries the field `Locale` (`en` or `de`), the last, optional field of both schemas (the registry stores it as version 2 of
+each subject; messages written before that have no value). In PostgreSQL the column `locale` says the same under the generator's own
+names (`en_US`, `de`). Wherever a language is set (the `locale` of a request, `STREAM_LOCALE`, the form of the scheduled stream), `en`,
+`en_US`, `de` and `de_DE` are all accepted: `en` and `en_US` are the same, and so are `de` and `de_DE`.
 
 ### Real numbers in the bubble view, and repairing defects
 

@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
-from . import jdbc
+from . import jdbc, locales
 
 IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,29}$")
 ORACLE_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_$#]{0,127}$")     # Oracle allows $ and # (common users: C##CDCDEMO)
@@ -146,6 +146,11 @@ class Settings(BaseSettings):
         if v not in {"auto", "json", "avro"}:
             raise ValueError("KAFKA_MESSAGE_FORMAT must be 'auto', 'json' or 'avro'")
         return v
+
+    @field_validator("STREAM_LOCALE")
+    @classmethod
+    def _locale(cls, v):
+        return locales.canonical(v)                # en, en_US, de and de_DE are all accepted
 
     @field_validator("KAFKA_FLAVOR")
     @classmethod

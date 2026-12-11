@@ -17,6 +17,8 @@ from typing import Any, Optional
 import requests
 import structlog
 
+from . import locales
+
 log = structlog.get_logger()
 
 SA_DIR = "/var/run/secrets/kubernetes.io/serviceaccount"
@@ -235,9 +237,7 @@ def validate_settings(raw: Any) -> dict[str, str]:
                 raise ValueError(f"{LABELS[key]} must be a number from 0 to 100.")
             out[key] = f"{f:g}"
         elif key == "STREAM_LOCALE":
-            if v not in ("en_US", "de"):
-                raise ValueError("Language must be en_US or de.")
-            out[key] = v
+            out[key] = locales.canonical(v)                     # en, en_US, de and de_DE are all accepted
         else:                                                   # STREAM_SINKS
             items = [s.strip().lower() for s in v.split(",")] if isinstance(v, str) else v
             if not isinstance(items, list) or not all(isinstance(s, str) for s in items):

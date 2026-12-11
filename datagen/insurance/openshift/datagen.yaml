@@ -35,7 +35,7 @@ data:
   STREAM_INTERVAL_SECONDS: "10"
   STREAM_DURATION_SECONDS: "50"
   STREAM_MAX_CUSTOMERS: "20000"
-  STREAM_LOCALE: en_US                 # en_US or de
+  STREAM_LOCALE: en_US                 # en or de (en_US and de_DE mean the same)
   STREAM_MISSING_EMAILS: "5"           # share of customers without e-mail, in percent
   STREAM_MALFORMED_EMAILS: "2"         # share with a malformed e-mail
   STREAM_MISSING_MARITAL: "3"          # share without marital status

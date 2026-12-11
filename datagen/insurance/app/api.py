@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Literal, Optional
+from typing import Annotated, Any, Literal, Optional
 
 import structlog
 from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
@@ -15,12 +15,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, BeforeValidator, Field, model_validator
 from starlette.concurrency import run_in_threadpool
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from structlog.contextvars import bind_contextvars, clear_contextvars
 
-from . import connections, kube, logs, pg_admin, probe, schemas, service, validation
+from . import connections, kube, locales, logs, pg_admin, probe, schemas, service, validation
 from .config import settings
 from .redact import scrub
 from .features import analytics as f_analytics, cron as f_cron, history as f_history, pipeline as f_pipeline, schema_tools as f_schema_tools, mcp as f_mcp
@@ -207,8 +207,12 @@ class AgeRangesModel(BaseModel):
     anomaly: AgeRangeModel = AgeRangeModel(min=0, max=120)
 
 
+# en, en_US, de and de_DE are all accepted; the request then carries the generator's own name (en_US or de)
+Language = Annotated[str, BeforeValidator(locales.canonical)]
+
+
 class GeneratorConfigModel(BaseModel):
-    locale: str = Field(default="en_US", pattern="^(en_US|de)$")
+    locale: Language = "en_US"
     record_count: int = Field(ge=10, le=100000, default=100)
     quality_rules: QualityRulesModel = QualityRulesModel()
     age_ranges: AgeRangesModel = AgeRangesModel()
@@ -252,7 +256,7 @@ class ProvisionRequest(BaseModel):
 
 
 class SampleRequest(BaseModel):
-    locale: str = Field(default="en_US", pattern="^(en_US|de)$")
+    locale: Language = "en_US"
     age_ranges: AgeRangesModel = AgeRangesModel()
 
 
@@ -263,7 +267,7 @@ class StreamRequest(BaseModel):
     sample: int = Field(default=0, ge=0, le=40)        # return the first rows of the round (the page draws them)
     shape_test: bool = False                           # also check one damaged row against the Avro schema; nothing is sent
     # The data settings of the Generate page. Left out, the STREAM_* values of the environment apply (as for the CronJob).
-    locale: Optional[str] = Field(default=None, pattern="^(en_US|de)$")
+    locale: Optional[Language] = None
     quality_rules: Optional[QualityRulesModel] = None
     age_ranges: Optional[AgeRangesModel] = None
 
