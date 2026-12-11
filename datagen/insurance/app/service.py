@@ -345,7 +345,13 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
     if sample:                                         # the page draws these rows; the CronJob does not ask for them
         out["sample"] = [{"customer": c, "policy": p} for c, p in zip(c_recs[:sample], p_recs[:sample])]
         out["sample_of"] = n
-    if with_shape_test and c_recs:
+    out["blocked"] = sum(r.get("blocked", 0) for r in results)
+    out["blocked_reason"] = next((r["blocked_reason"] for r in results if r.get("blocked_reason")), "")
+    rec = next((r["blocked_record"] for r in results if r.get("blocked_record")), None)
+    if rec:                                            # a real refusal of this round: the picture shows it like the demonstration row
+        out["shape_test"] = {"record": rec, "rejected": True, "problems": [{"field": "AnnualIncome", "text": out["blocked_reason"].split(": ")[0]}],
+                             "schema": "insurance customer (Avro)", "format": "avro", "registry": True, "real": True}
+    elif with_shape_test and c_recs:
         out["shape_test"] = shape_test(c_recs[0])
     return out
 

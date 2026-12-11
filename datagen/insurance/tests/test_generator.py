@@ -66,3 +66,35 @@ def test_records_are_canonical_and_json_safe():
     cr, pr = customer_record(c[0]), policy_record(p[0])
     assert cr["DateOfBirth"] == c[0].birth_date.isoformat() and isinstance(cr["AnnualIncome"], float)
     assert pr["CustID"] == cr["CustID"] and pr["PolicyEndDate"] > pr["PolicyStartDate"]
+
+
+def test_schema_breakers_are_refused_by_avro_and_counted(monkeypatch):
+    """A planted text income is refused by the Avro serializer: it counts as blocked, not as an error, and nothing is sent for it."""
+    from app.config import settings
+    from app.sinks.kafka import KafkaSink, CUSTOMER_SCHEMA
+
+    sent = []
+
+    class FakeProducer:
+        def produce(self, topic, value=None, key=None, on_delivery=None):
+            sent.append(key)
+            on_delivery(None, type("M", (), {"topic": lambda s: topic, "partition": lambda s: 0})())
+        def poll(self, t): pass
+        def flush(self, t): return 0
+
+    def serialize(record, ctx):
+        if not isinstance(record["AnnualIncome"], (int, float)):
+            raise ValueError("AnnualIncome is text, schema requires double")
+        return b"x"
+
+    sink = KafkaSink.__new__(KafkaSink)
+    sink.message_format, sink._stopped, sink._ser = "avro", None, {}
+    monkeypatch.setattr(sink, "_get_producer", lambda: FakeProducer())
+    monkeypatch.setattr(sink, "_serializer", lambda kind: serialize)
+    monkeypatch.setattr(settings, "STREAM_SCHEMA_BREAKERS", 100.0)
+    recs = [{"CustID": i, "AnnualIncome": 50000.0} for i in range(5)]
+    ok, errors = sink._send("t", "customers", recs, "CustID", CUSTOMER_SCHEMA["fields"])
+    assert (ok, errors, sink._blocked, len(sent)) == (0, [], 5, 0)
+    monkeypatch.setattr(settings, "STREAM_SCHEMA_BREAKERS", 0.0)
+    ok, errors = sink._send("t", "customers", recs, "CustID", CUSTOMER_SCHEMA["fields"])
+    assert (ok, errors, sink._blocked) == (5, [], 0)

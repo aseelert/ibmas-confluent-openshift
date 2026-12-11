@@ -149,6 +149,10 @@ With `REALISTIC_DATA=false` every value is flat random (age uniform 18-90, incom
 
 Germany uses the same shapes in euro (no German source was used). Only new records change: existing PostgreSQL rows and topics keep the old flat shape until the database is reset and Flink recreated. The four data quality defects are applied afterwards as before.
 
+## Rows the Schema Registry really refuses (`STREAM_SCHEMA_BREAKERS`, default 0.5 %)
+
+On the direct Kafka path with Avro, that share of customers is sent with a text income (`"about 50k"`). The Avro serializer, using the schema from Schema Registry, refuses them: they never reach the topic, the round counts them as `blocked` (not as errors) and the flow picture shows a real burst at the wall. Set `0` to switch it off. It only applies when the `kafka` sink is on (`STREAM_SINKS=postgres,kafka`); on the Debezium path PostgreSQL has already enforced the column types, so the registry never sees a wrong type there.
+
 ## Governance and Flink SQL
 
 Select `insurance-demo` in CMF to find the insurance statements. The setup creates `insurance-sql-pool` and `insurance-catalog` for that environment. The catalog points to the same Kafka brokers and Schema Registry used by retail. See [why the demo uses two pools](../../README.md#why-two-pools).

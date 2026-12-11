@@ -9,6 +9,7 @@ Fixes against the original producer:
   * the message key is the customer id (partitioning per customer, compaction possible), the original sent no key.
 """
 import json
+import random
 import threading
 import time
 import uuid
@@ -192,6 +193,8 @@ class KafkaSink:
         lock = threading.Lock()
         state = {"ok": 0, "errors": []}
         self._stopped = None
+        self._blocked, self._blocked_reason, self._blocked_record = 0, "", None
+        breakers = settings.STREAM_SCHEMA_BREAKERS if (kind == "customers" and self.message_format == "avro") else 0
         waiting: list[str] = []                         # records in a row the registry did not take
 
         def on_delivery(err, msg):
@@ -203,6 +206,9 @@ class KafkaSink:
 
         from confluent_kafka.serialization import MessageField, SerializationContext
         for n, r in enumerate(records):
+            planted = bool(breakers) and random.random() * 100 < breakers and "AnnualIncome" in r
+            if planted:                                 # a wrong type on purpose: the schema says double, this is text
+                r = {**r, "AnnualIncome": f"about {int(float(r['AnnualIncome']) // 1000)}k"}
             try:
                 value = (self._serializer(kind)(avro_record(r, fields), SerializationContext(topic, MessageField.VALUE))
                          if self.message_format == "avro" else json.dumps(r, ensure_ascii=False).encode())
@@ -210,6 +216,11 @@ class KafkaSink:
                     state["errors"] += waiting
                     waiting = []
             except Exception as e:
+                if planted and (isinstance(e, (ValueError, TypeError)) or type(e).__name__ == "SerializationError"):
+                    self._blocked += 1                  # the wall did its job: counted, not an error
+                    self._blocked_record = {k: v for k, v in r.items()}
+                    self._blocked_reason = f"AnnualIncome={r['AnnualIncome']!r} is text, the Avro schema requires double: {scrub(e)[:160]}"
+                    continue
                 if self.message_format != "avro" or isinstance(e, (ValueError, TypeError)) or type(e).__name__ == "SerializationError":
                     state["errors"].append(f"serialize {id_field}={r.get(id_field)}: {e}")      # this record does not fit: the next one may
                     continue
@@ -258,9 +269,11 @@ class KafkaSink:
                 return WriteResult(self.name, False, c_ok, 0, self._stopped, c_err)
             p_ok, p_err = self._send(settings.KAFKA_POLICY_TOPIC, "policies", policies, "ContractID", POLICY_SCHEMA["fields"])
             errors = c_err + p_err
-            return WriteResult(self.name, not errors and c_ok == len(customers) and p_ok == len(policies), c_ok, p_ok,
-                               f"{c_ok}/{len(customers)} customers and {p_ok}/{len(policies)} policies delivered as {self.message_format.upper()}",
-                               errors)
+            blocked, why = getattr(self, "_blocked", 0), getattr(self, "_blocked_reason", "")
+            return WriteResult(self.name, not errors and c_ok + blocked == len(customers) and p_ok == len(policies), c_ok, p_ok,
+                               f"{c_ok}/{len(customers)} customers and {p_ok}/{len(policies)} policies delivered as {self.message_format.upper()}"
+                               + (f", {blocked} refused by the schema (planted text income)" if blocked else ""),
+                               errors, blocked=blocked, blocked_reason=why, blocked_record=getattr(self, "_blocked_record", None))
         except Exception as e:
             log.error("kafka_write_failed", error=str(e))
             return WriteResult(self.name, False, message=f"Kafka write failed: {e}", errors=[str(e)])

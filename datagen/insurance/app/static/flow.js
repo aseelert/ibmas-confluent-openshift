@@ -229,9 +229,9 @@
   function openShape(t) {
     if (!t || typeof openDlg !== 'function') return;
     const bad = Object.fromEntries(t.problems.filter(p => p.field in t.record).map(p => [p.field, 'missingmail']));
-    openDlg({title: t.format === 'avro' && t.registry ? 'Stopped at the wall' : 'What the wall would stop', sub: `Checked against the Avro schema ${t.schema}. Nothing was sent.`, size: 'xl',
+    openDlg({title: t.format === 'avro' && t.registry ? 'Stopped at the wall' : 'What the wall would stop', sub: `Checked against the Avro schema ${t.schema}. ${t.real ? 'Refused, not in the topic.' : 'Nothing was sent.'}`, size: 'xl',
       body: `<div class="rec-note r-missingmail"><b>${t.rejected ? 'Rejected by the schema.' : 'Accepted by the schema.'}</b> ${t.problems.map(p => esc(p.text)).join('. ')}.</div>
-        <p class="hint">This is a real row of the round, damaged on purpose in two places and checked with the schema the producer registers. A Schema Registry guards the <i>shape</i> of a message: which fields exist and of which type.
+        <p class="hint">${t.real ? 'This row was really sent to Kafka: its income was changed to text on purpose (about 0.5 % of the rows), and the Avro serializer refused it against the schema in Schema Registry. It is not in the topic.' : 'This is a real row of the round, damaged on purpose in two places and checked with the schema the producer registers.'} A Schema Registry guards the <i>shape</i> of a message: which fields exist and of which type.
         It does not judge the content. A customer without an e-mail address has a valid shape (the field may be null), passes the wall, and is found later by the governance rules in Flink.
         ${t.format === 'avro' && t.registry ? '' : ' This setup sends JSON to Kafka, where nothing checks the shape: with JSON such a row would arrive in the topic and fail later in a consumer.'}</p>
         <div class="group-title">The damaged row</div>` + recCells(t.record, bad)});
