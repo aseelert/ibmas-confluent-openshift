@@ -557,6 +557,36 @@ async def rows(limit: int = 25, flagged: bool = False, changed: bool = False):
         return JSONResponse({"rows": [], "enabled": True, "error": str(e).splitlines()[0]})
 
 
+@app.get("/api/cdc")
+async def cdc():
+    """The objects PostgreSQL keeps for change data capture (Debezium): the publication, its tables and the replication slots with the WAL they hold back.
+    Read only. These are internal, they are not business data: Debezium needs them to read the change log without losing a change."""
+    pg = PostgresSink()
+    if not pg.enabled:
+        return {"enabled": False, "error": None}
+
+    def q():
+        out: dict[str, Any] = {"enabled": True, "error": None, "publication_name": settings.PUBLICATION_NAME, "slot_name": settings.SLOT_NAME}
+        with pg_connect() as conn:
+            out["wal_level"] = conn.execute("SHOW wal_level").fetchone()[0]
+            out["publications"] = [dict(zip(("name", "all_tables", "inserts", "updates", "deletes"), r)) for r in conn.execute(
+                "SELECT pubname, puballtables, pubinsert, pubupdate, pubdelete FROM pg_publication ORDER BY pubname").fetchall()]
+            out["publication_tables"] = [dict(zip(("publication", "schema", "table"), r)) for r in conn.execute(
+                "SELECT pubname, schemaname, tablename FROM pg_publication_tables ORDER BY pubname, schemaname, tablename").fetchall()]
+            try:
+                out["slots"] = [dict(zip(("slot", "plugin", "type", "database", "active", "wal_held_back_bytes"), (r[0], r[1], r[2], r[3], r[4], int(r[5]) if r[5] is not None else None)))
+                                for r in conn.execute("SELECT slot_name, plugin, slot_type, database, active, "
+                                                      "pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) FROM pg_replication_slots ORDER BY slot_name").fetchall()]
+            except Exception as e:                       # the view or the WAL position may not be readable for this role
+                out["slots"], out["slots_error"] = [], str(e).splitlines()[0]
+        return out
+
+    try:
+        return JSONResponse(await run_in_threadpool(q))
+    except Exception as e:
+        return JSONResponse({"enabled": True, "error": str(e).splitlines()[0]})
+
+
 # ---- documentation pages (kept) ------------------------------------------------------------------------------------------------
 class LogLevel(BaseModel):
     level: Literal["DEBUG", "INFO", "WARNING", "ERROR"]

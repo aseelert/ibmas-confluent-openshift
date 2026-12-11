@@ -115,7 +115,7 @@
       ${box('gen', P.gen, 120, 66, 'Generator', 'this round', true, 16, 'gen')}
       ${box('', P.pg, 104, 54, 'PostgreSQL', 'tables', on.pg, 16, 'pg')}
       ${box('', P.or, 104, 40, 'Oracle', 'optional target', live('oracle'), 14, 'or')}
-      ${box('', P.dbz, 100, 54, 'Debezium', 'reads the change log', on.dbz)}
+      ${box('', P.dbz, 100, 54, 'Debezium', 'reads the change log', on.dbz, 16, null, 'cdc')}
       <text class="fsub" x="${P.d1[0]}" y="${P.d1[1] + 30}">direct, without the database</text>
       <g class="wall ${avro ? '' : 'ghost'}"><rect x="551" y="30" width="30" height="46" rx="4"/><rect x="551" y="124" width="30" height="142" rx="4"/><rect x="551" y="314" width="30" height="40" rx="4"/>
         <text class="ft" x="566" y="18">Schema Registry</text><text class="fsub" x="604" y="373" style="text-anchor:end">${avro ? 'checks the shape of every message' : 'the wall for Avro, not used for JSON here'}</text></g>
@@ -403,8 +403,28 @@ GROUP BY source_system, CAST(FLOOR(changed_at / 60000) AS BIGINT) * 60000`},
       FLINK.map(f => `<section class="flink-st"><h4>${esc(f.title)} <code>${esc(f.topic)}</code></h4><p>${f.logic}</p><details><summary>Show the SQL</summary><pre class="code">${esc(f.sql)}</pre></details></section>`).join('');
     openDlg({title: 'Flink SQL: what happens to a row', sub: 'The statements per output topic, in words and in SQL', size: 'xl', body});
   }
-  stage.addEventListener('click', e => { const t = e.target.closest('[data-topic]'); if (t) (t.dataset.topic === 'flink' ? openFlink() : openTopic(t.dataset.topic)); });
-  stage.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-topic]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.dataset.topic === 'flink' ? openFlink() : openTopic(t.dataset.topic); } });
+    /* ---- click Debezium: the PostgreSQL objects that change data capture needs (publication, replication slot), as tables ---- */
+  const bytes = n => n == null ? 'unknown' : n < 1024 ? n + ' B' : n < 1048576 ? (n / 1024).toFixed(1) + ' KB' : (n / 1048576).toFixed(1) + ' MB';
+  async function openCdc() {
+    if (typeof openDlg !== 'function') return;
+    openDlg({title: 'Debezium: what PostgreSQL keeps for change data capture', sub: 'Internal objects, not business data', size: 'xl', body: '<div class="empty">Reading PostgreSQL \u2026</div>'});
+    let d; try { d = await (await fetch('/api/cdc')).json(); } catch (e) { d = {error: e.message}; }
+    const tbl = (cols, rows) => rows.length ? `<div class="tablewrap"><table class="data"><thead><tr>${cols.map(c => `<th>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${esc(String(c[1](r)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nothing here yet.</div>';
+    const explain = `<p class="hint">Debezium does not poll the tables. It reads PostgreSQL's write-ahead log (WAL) through <b>logical decoding</b>, and PostgreSQL keeps two small objects for it. They are
+      <b>internal replication details, not tables with customers</b>: you cannot browse customers in them, only see what is set up.</p>
+      <ul class="hint"><li><b>Publication</b> <code>${esc(d.publication_name || 'dbz_insurance')}</code>: the list of tables whose changes PostgreSQL announces (customers and policies). It is created by the app (<code>init-db</code>).</li>
+      <li><b>Replication slot</b> <code>${esc(d.slot_name || 'debezium_insurance')}</code>: PostgreSQL's bookmark of how far Debezium has read. It is created by the connector when it starts. While the slot exists, PostgreSQL keeps all WAL after the bookmark, so no change is lost when Connect restarts.</li></ul>
+      <div class="note note-bad"><b>Watch the slot.</b> A slot nobody reads keeps WAL until the disk is full. If the connector is deleted for good, drop its slot (<code>SELECT pg_drop_replication_slot('${esc(d.slot_name || 'debezium_insurance')}')</code>).</div>`;
+    if (d.error || d.enabled === false) { $('dlgBody').innerHTML = explain + `<div class="note note-bad">${esc(d.error || 'PostgreSQL is not part of this setup.')}</div>`; return; }
+    $('dlgBody').innerHTML = explain + `<div class="group-title">Publications (wal_level: ${esc(d.wal_level || '?')})</div>` +
+      tbl([['Publication', r => r.name], ['All tables', r => r.all_tables], ['Inserts', r => r.inserts], ['Updates', r => r.updates], ['Deletes', r => r.deletes]], d.publications || []) +
+      '<div class="group-title">Tables in the publications</div>' + tbl([['Publication', r => r.publication], ['Schema', r => r.schema], ['Table', r => r.table]], d.publication_tables || []) +
+      '<div class="group-title">Replication slots</div>' + (d.slots_error ? `<div class="note">${esc(d.slots_error)}</div>` : '') +
+      tbl([['Slot', r => r.slot], ['Plugin', r => r.plugin], ['Type', r => r.type], ['Database', r => r.database], ['Active (Debezium connected)', r => r.active ? 'yes' : 'no'], ['WAL held back', r => bytes(r.wal_held_back_bytes)]], d.slots || []) +
+      '<p class="hint">Slots are per PostgreSQL server, so the retail slot <code>debezium_retail</code> is listed too. An insurance slot appears as soon as the connector has started.</p>';
+  }
+  stage.addEventListener('click', e => { const t = e.target.closest('[data-topic]'); if (t) (t.dataset.topic === 'flink' ? openFlink() : t.dataset.topic === 'cdc' ? openCdc() : openTopic(t.dataset.topic)); });
+  stage.addEventListener('keydown', e => { const t = e.target.closest && e.target.closest('[data-topic]'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); t.dataset.topic === 'flink' ? openFlink() : t.dataset.topic === 'cdc' ? openCdc() : openTopic(t.dataset.topic); } });
 
   const Flow = window.Flow = {
     /* r: the answer of POST /api/stream/run with `sample`; sinks: the targets of the round */

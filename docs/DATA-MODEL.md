@@ -39,6 +39,17 @@ INSURANCE  PG insurance.customers, insurance.policies   (+ insurance.generator_r
 | PG table | `insurance.insurance.generator_runs` | same | not replicated | only the generator run log |
 | Slot / publication | `debezium_retail` / `dbz_retail`, `debezium_insurance` / `dbz_insurance` | setup job / init-db | - | dropping a slot loses the read position: Debezium takes a new snapshot, topics get duplicates (replay) unless they are recreated. An unused slot also makes PostgreSQL keep WAL until the disk is full. |
 
+### What `dbz_insurance` and `debezium_insurance` are
+
+They are **not tables with data**. They are the two internal PostgreSQL objects that change data capture (CDC) with Debezium needs, created next to the tables:
+
+| Object | Name | What it is | Created by | What happens without it |
+|---|---|---|---|---|
+| Publication | `dbz_insurance` (retail: `dbz_retail`) | the list of tables whose changes PostgreSQL announces: `insurance.customers` and `insurance.policies` | the app (`python -m app.cli init-db`) | the `pgoutput` plugin has nothing to stream, the connector fails |
+| Replication slot | `debezium_insurance` (retail: `debezium_retail`) | PostgreSQL's bookmark of how far Debezium has read the write-ahead log (WAL); PostgreSQL keeps all WAL after it | the connector, on its first start | without a slot the connector takes a new snapshot and topics get duplicates |
+
+Read them in PostgreSQL with `SELECT * FROM pg_publication_tables;` and `SELECT slot_name, active, pg_wal_lsn_diff(pg_current_wal_lsn(), restart_lsn) AS wal_behind FROM pg_replication_slots;`. The insurance app shows both as tables: click **Debezium** in the flow picture (or `GET /api/cdc`). A slot that nobody reads keeps WAL until the disk is full, so drop the slot when the connector is removed for good (`SELECT pg_drop_replication_slot('debezium_insurance')`). `cfctl delete insurance` removes the connector; the slot goes with the PostgreSQL volume on a full reset.
+
 ## 3. Topics and Flink tables
 
 | Kind | Name | Layer | Written by | Content | Cleanup | Impact of dropping |

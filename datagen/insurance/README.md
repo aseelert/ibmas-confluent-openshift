@@ -153,6 +153,31 @@ Germany uses the same shapes in euro (no German source was used). Only new recor
 
 On the direct Kafka path with Avro, that share of customers is sent with a text income (`"about 50k"`). The Avro serializer, using the schema from Schema Registry, refuses them: they never reach the topic, the round counts them as `blocked` (not as errors) and the flow picture shows a real burst at the wall. Set `0` to switch it off. It only applies when the `kafka` sink is on (`STREAM_SINKS=postgres,kafka`); on the Debezium path PostgreSQL has already enforced the column types, so the registry never sees a wrong type there.
 
+## MCP server: let Claude read and run the demo (`/mcp`)
+
+The app is also an MCP server (Model Context Protocol over HTTP, JSON-RPC at `POST /mcp`, no extra package). A client such as Claude Code can look at the pipeline and run it in plain words ("is silver filling?", "show the newest rejected rows", "run a round of 50 customers").
+
+```bash
+claude mcp add --scope user --transport http insurance https://<route>/mcp
+```
+
+| Tool | What it does | Writes? |
+|---|---|---|
+| `pipeline_overview` | live counts and rates of every topic, last N minutes | no |
+| `analytics_values` | age, income, marital status and e-mail provider distributions of silver and failed | no |
+| `topic_records` | newest records of one topic (`bronze_customers`, `silver_customers`, `silver_violations`, `gold_kpis`, ...) | no |
+| `validate_setup` | the end to end validation, every check | no |
+| `list_runs` | newest generator rounds | no |
+| `data_settings` | realistic data, defect shares, schema breaker share | no |
+| `flink_statements`, `data_model` | what each statement reads, writes and checks; the layers and topics | no |
+| `run_round` | one streaming round now | **yes** |
+
+Every tool calls the matching REST route of the app in process, so it answers like the page does. `MCP_WRITE=false` removes `run_round` (read only). There is **no login on the route**: fine for a lab cluster, put authentication in front of it (OpenShift OAuth proxy, route allow list) before exposing it elsewhere. `GET /mcp` lists the tools without a client.
+
+## Debezium objects in PostgreSQL (`GET /api/cdc`)
+
+`dbz_insurance` (publication) and `debezium_insurance` (replication slot) are internal CDC objects, not data tables: the publication lists the tables whose changes PostgreSQL announces, the slot is Debezium's bookmark in the write-ahead log. Click **Debezium** in the flow picture to see both as tables, with the tables in the publication and the WAL a slot holds back. Details and the risk of an unused slot: `docs/DATA-MODEL.md`.
+
 ## Governance and Flink SQL
 
 Select `insurance-demo` in CMF to find the insurance statements. The setup creates `insurance-sql-pool` and `insurance-catalog` for that environment. The catalog points to the same Kafka brokers and Schema Registry used by retail. See [why the demo uses two pools](../../README.md#why-two-pools).

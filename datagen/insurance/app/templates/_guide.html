@@ -579,6 +579,14 @@ curl -s -X POST -H <span class="s">'Content-Type: application/vnd.schemaregistry
     </section>
 
     <!-- ================= Flink 2 ================= -->
+    <section class="card g-sec" id="g-mcp">
+      <div class="g-head"><h2>MCP and the Debezium objects</h2></div>
+      <h3>MCP: ask Claude about the demo</h3>
+      <p>This app is an MCP server at <code>/mcp</code>. Connect it once with <code>claude mcp add --scope user --transport http insurance &lt;route&gt;/mcp</code>, then ask in plain words: "is silver filling?", "show the newest rejected rows", "run a round of 50 customers". The tools read the pipeline (<code>pipeline_overview</code>, <code>analytics_values</code>, <code>topic_records</code>, <code>validate_setup</code>, <code>list_runs</code>, <code>data_settings</code>, <code>flink_statements</code>, <code>data_model</code>); only <code>run_round</code> writes, and <code>MCP_WRITE=false</code> removes it. The route has no login: keep it to a lab cluster.</p>
+      <h3>dbz_insurance and debezium_insurance</h3>
+      <p>These are not tables with customers. They are internal PostgreSQL objects for change data capture: the <b>publication</b> lists the tables whose changes are announced, the <b>replication slot</b> is Debezium's bookmark in the write-ahead log. Click <b>Debezium</b> in the flow picture to see both as tables. A slot nobody reads keeps WAL until the disk is full.</p>
+    </section>
+
     <section class="card g-sec" id="g-enrich">
       <header class="g-head">
         <p class="eyebrow">Streaming, example 2</p>

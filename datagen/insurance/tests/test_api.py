@@ -228,3 +228,10 @@ def test_stream_round_sinks_are_independent(monkeypatch, combo, broken):
     failed = [r for r in out["results"] if not r["ok"]]
     assert bool(failed) == (broken in combo)                         # only the broken one fails
     assert out["ok"] == (broken not in combo)
+
+
+def test_cdc_endpoint_without_postgres_is_a_clean_answer(monkeypatch):
+    """/api/cdc is read only and never fails the page: without PostgreSQL it says so."""
+    monkeypatch.setattr(settings, "POSTGRES_ENABLED", False)
+    r = TestClient(app).get("/api/cdc")
+    assert r.status_code == 200 and r.json() == {"enabled": False, "error": None}
