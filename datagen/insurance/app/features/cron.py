@@ -12,7 +12,7 @@ from fastapi import APIRouter, Body, HTTPException
 from pydantic import BaseModel, StrictBool
 from starlette.concurrency import run_in_threadpool
 
-from .. import kube
+from .. import kube, locales
 from ..config import Settings
 
 router = APIRouter()
@@ -39,6 +39,19 @@ def _default(key: str) -> str:
     return f"{v:g}" if isinstance(v, float) else str(v)
 
 
+def _canonical(s: dict[str, Any]) -> dict[str, Any]:
+    """The ConfigMap as the form writes it: de_DE or en read as de and en_US, the targets in lower case and in the order of the
+    form. Otherwise the page sees a change that is none, and saving another field would quietly turn a German stream English."""
+    s = dict(s)
+    try:
+        s["STREAM_LOCALE"] = locales.canonical(str(s.get("STREAM_LOCALE") or ""))
+    except ValueError:
+        pass                                     # an unknown value stays visible as it is
+    have = {x.strip().lower() for x in str(s.get("STREAM_SINKS") or "").split(",") if x.strip()}
+    s["STREAM_SINKS"] = ",".join([x for x in ("postgres", "kafka", "oracle") if x in have] + sorted(have - {"postgres", "kafka", "oracle"}))
+    return s
+
+
 def _state() -> dict[str, Any]:
     ns, cron, cm = kube.namespace(), _cron_name(), _cm_name()
     out: dict[str, Any] = {"available": False, "reason": "", "namespace": ns, "cronjob": None, "settings": None, "defaulted": [],
@@ -56,7 +69,7 @@ def _state() -> dict[str, Any]:
     live, out["settings_reason"] = kube.read_settings(cm)
     if live is not None:
         out["defaulted"] = [k for k in kube.SETTING_KEYS if k not in live]
-        out["settings"] = {k: live.get(k, _default(k)) for k in kube.SETTING_KEYS}
+        out["settings"] = _canonical({k: live.get(k, _default(k)) for k in kube.SETTING_KEYS})
     jobs, out["jobs_reason"] = kube.list_jobs(cron)
     out["jobs"] = jobs or []
     # Whether the changes will be allowed. An unknown answer counts as allowed: the change itself then reports what is missing.

@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Annotated, Any, Literal, Optional
 
 import structlog
-from fastapi import BackgroundTasks, FastAPI, HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
@@ -265,7 +265,8 @@ class GenerationStatus(BaseModel):
     customers: Optional[int] = None
     policies: Optional[int] = None
     governance: Optional[dict[str, int]] = None
-    flagged: Optional[int] = None            # customers with at least one planted defect
+    flagged: Optional[int] = None            # customers that break at least one of the four rules (real fields)
+    planted: Optional[dict[str, int]] = None  # the Governance tags the generator planted, for information only
     error: Optional[str] = None
     locale: Optional[str] = None             # the language the job was generated in (the page must not guess it)
     record_count: Optional[int] = None
@@ -431,11 +432,15 @@ async def sample(body: SampleRequest = SampleRequest()):
 
 # ---- generation (same routes as before) -------------------------------------------------------------------------------------
 @app.post("/generate", response_model=GenerationStatus)
-async def generate(config: GeneratorConfigModel, background_tasks: BackgroundTasks):
-    service.cleanup_old_jobs()
-    job_id = service.new_job()
+async def generate(config: GeneratorConfigModel):
+    await run_in_threadpool(service.cleanup_old_jobs)
+    job_id = await run_in_threadpool(service.new_job)
     cfg = service.build_config(config.locale, config.record_count, config.quality_rules.model_dump(), config.age_ranges.model_dump())
-    background_tasks.add_task(service.run_generation, job_id, cfg)
+    try:
+        service.JOBS.submit(job_id, service.run_generation, job_id, cfg)      # its own thread, one large job at a time per pod
+    except service.Busy as e:
+        service.drop_job(job_id)
+        raise HTTPException(429, str(e))
     return GenerationStatus(job_id=job_id)
 
 
@@ -479,13 +484,42 @@ async def download_all(job_id: str):
 
 
 # ---- sinks ----------------------------------------------------------------------------------------------------------------------
+SEND_WAIT_SECONDS = 60          # well below the 120 s of the Route: a longer send answers 202 and goes on in the background
+
+
 async def _send(job_id: str, sink: str, fmt: Optional[str] = None, force: bool = False):
+    """The send runs in the job queue. A short one answers with its result as before; one that takes longer than a minute
+    answers 202 with a `status_url`, and the page asks there until it is done. Nothing is sent twice: a second send of the same
+    dataset to the same target while the first one runs is refused with 409."""
     completed(job_id)
-    res = await run_in_threadpool(lambda: service.send_job(job_id, sink, fmt, force))
-    body = res.as_dict()
-    body.update(success=res.ok, customers_sent=res.customers, policies_sent=res.policies,
-                message_format=(fmt or settings.kafka_message_format).lower() if sink == "kafka" else None)
-    return body
+    try:
+        send_id, fut = await run_in_threadpool(service.start_send, job_id, sink, fmt, force)
+    except service.AlreadySending as e:
+        raise HTTPException(409, str(e))
+    except service.Busy as e:
+        raise HTTPException(429, str(e))
+    except FileNotFoundError:
+        raise HTTPException(404, "Job not found (it may have been cleaned up)")
+    try:
+        return await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(fut)), SEND_WAIT_SECONDS)
+    except asyncio.TimeoutError:
+        return JSONResponse(status_code=202, content={
+            "state": "running", "sink": sink, "send_id": send_id, "status_url": f"/send-status/{job_id}/{send_id}",
+            "message": f"Still sending to {sink}. The result appears when it is done; nothing needs to be pressed again."})
+
+
+@app.get("/send-status/{job_id}/{send_id}")
+async def send_status(job_id: str, send_id: str):
+    """The state of a send that answered 202: {state: running|done|failed, result?}. Both pods can answer it."""
+    if not send_id.isalnum() or len(send_id) > 32:
+        raise HTTPException(404, "Send not found")
+    try:
+        st = await run_in_threadpool(service.send_state, job_id, send_id)
+    except ValueError:
+        st = None
+    if st is None:
+        raise HTTPException(404, "Send not found")
+    return st
 
 
 @app.post("/send/{sink}/{job_id}")

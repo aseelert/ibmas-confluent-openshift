@@ -334,7 +334,7 @@ class Sampler:
             self.sample_once()
             if time.time() - self.last_values_request < VALUES_ACTIVE_SECONDS:      # the page with the values was open lately
                 try:
-                    build_values(5)
+                    build_values(5, viewer=False)
                 except Exception as e:
                     log.warning("analytics_values_sample_failed", error=_short(e))
 
@@ -384,6 +384,7 @@ def delta(cur: float | int | None, prev: float | int | None) -> dict:
 
 # ---- gold and violations: read with a short cache, the previous look is kept for the deltas -------------------------------------
 _cache: dict[str, tuple[float, Any]] = {}
+CACHE_KEEP_SECONDS = 600
 _cache_lock = threading.Lock()
 _snaps: list[tuple[float, dict]] = []
 SNAP_GAP = 8.0
@@ -398,7 +399,15 @@ def cached(name: str, fn: Callable[[], Any], ttl: float = CACHE_SECONDS) -> Any:
     value = fn()
     with _cache_lock:
         _cache[name] = (time.time(), value)
+        for k in [k for k, (t, _) in _cache.items() if now - t > CACHE_KEEP_SECONDS]:      # one entry per window and topic: old ones go
+            del _cache[k]
     return value
+
+
+def drop_cached(prefix: str) -> None:
+    with _cache_lock:
+        for k in [k for k in _cache if k.startswith(prefix)]:
+            del _cache[k]
 
 
 def gold_row(v: dict) -> dict:
@@ -519,12 +528,17 @@ def _num(v: Any) -> float | None:
         return None
 
 
+def _slim_all(key: str, got: tuple[dict, bool]) -> tuple[dict, bool]:
+    values, complete = got
+    return {k: slim(key, v) for k, v in values.items()}, complete
+
+
 def latest_rows(key: str) -> tuple[list[dict], bool, str]:
     """The current rows of a compacted topic: the last record per key, no tombstones, no change_type 'delete'.
     Returns (rows, complete, reason). A missing or empty topic gives ([], True, sentence)."""
     topic = topic_name(key)
     try:
-        values, complete = cached("latest:" + key, lambda: read_latest_by_key(topic), VALUES_TTL)
+        values, complete = cached("latest:" + key, lambda: _slim_all(key, read_latest_by_key(topic)), VALUES_TTL)
     except Unavailable as e:
         return [], True, str(e)
     except Exception as e:
@@ -649,10 +663,13 @@ def record_ring_sample(kp: dict, now: float) -> None:
             value_ring.append((now, kp["active"], kp["premium"], kp["customers"]))
 
 
-def build_values(minutes: int, now: float | None = None) -> dict:
+def build_values(minutes: int, now: float | None = None, viewer: bool = True) -> dict:
+    """`viewer` False: the sampler keeps the value history going; that alone must not count as someone looking at the page."""
     now = now if now is not None else time.time()
-    sampler.last_values_request = now
+    if viewer:
+        sampler.last_values_request = now
     if live.serving():
+        drop_cached("latest:")                   # the full reads of the fallback are not needed while the live consumer serves
         d, notes, partial = live.aggregate(now)
         if d is None:
             return {"available": False, "minutes": minutes, **pod_info(), "reason": notes[0]}
@@ -732,7 +749,16 @@ def build_topic(key: str, limit: int) -> dict:
 # =============================================================================================================================
 COMPACTED = ("silver_customers", "silver_policies", "gold_kpis", "gold_segments", "gold_minute")      # read from the beginning, one row per key
 TAIL_START = {"silver_violations": 2000}                                  # every other topic: this many records before the end (default 200)
-MAX_ROWS = 200_000                                                        # rows per compacted topic; the least recently updated go first
+MAX_ROWS = 50_000                                                         # rows per compacted topic; the least recently updated go first
+# What the values need of a silver row. Only these fields are kept in memory: a full row costs about 2.4 KB, these about 0.8 KB, so
+# two silver topics at the limit stay near 80 MB instead of 500 MB and more (the pod has 768 MiB).
+KEEP_FIELDS = {"silver_policies": ("policy_status", "premium_amount", "coverage_amount", "claim_count", "policy_type", "source_system", "change_type"),
+               "silver_customers": ("age", "annual_income", "marital_status", "email_domain", "source_system", "change_type")}
+
+
+def slim(tkey: str, val: Any) -> Any:
+    keep = KEEP_FIELDS.get(tkey)
+    return {k: val[k] for k in keep if k in val} if keep and isinstance(val, dict) else val
 RECENT = 200                                                              # newest records per topic for the live table
 VIEWER_IDLE_SECONDS = 600                                                 # the consumer stops when nobody watched for this long
 VIOLATION_BUCKET = 5                                                      # seconds per bucket of the violation window
@@ -958,7 +984,7 @@ class Live:
                     val = None
                 else:
                     st.rows.pop(key, None)
-                    st.rows[key] = val
+                    st.rows[key] = slim(tkey, val)
                     if len(st.rows) > MAX_ROWS:
                         st.rows.pop(next(iter(st.rows)))
             elif val is not None and _is_delete(val):

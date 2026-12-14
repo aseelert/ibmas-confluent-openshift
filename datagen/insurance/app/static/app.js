@@ -44,6 +44,9 @@ const num = (id, lo, hi, dflt) => { const raw = $(id).value.trim(), v = Number(r
 const tidy = (id, read) => $(id).addEventListener('change', () => { const v = String(read()); if ($(id).value !== v) { $(id).value = v; $(id).dispatchEvent(new Event('input')); } });
 const send_ = (method, url, body) => j(url, {method, headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body || {})});
 const post = (url, body) => send_('POST', url, body);
+/* Requests that can overlap (a timer and a click): only the answer of the newest one is drawn, an older one that comes back later is dropped. */
+const newest = () => { let n = 0; return () => { const me = ++n; return () => me === n; }; };
+const probeTurn = newest(), logTurn = newest(), sampleTurn = newest(), rowTurn = newest(), jobTurn = newest(), previewTurn = newest();
 const busy = (btn, on) => { if (btn) { btn.classList.toggle('busy', on); btn.disabled = on; } };
 const clock = () => new Date().toLocaleTimeString([], {hour: '2-digit', minute: '2-digit', second: '2-digit'});
 const when = t => { const d = new Date(typeof t === 'number' ? t * 1000 : t), today = new Date().toDateString() === d.toDateString();
@@ -58,7 +61,7 @@ const VIEW_TITLE = {connections: 'Connections', generate: 'Generate', stream: 'L
 function route() {
   const h = location.hash.slice(1);
   const view = VIEWS.includes(h) ? h : h.startsWith('g-') ? 'guide' : 'connections';
-  $('drawer').hidden = true; $('dlg').hidden = true;
+  $('drawer').hidden = true; if (!$('dlg').hidden) closeDlg(false);     // an open question is answered "no", never left waiting
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + view));
   document.querySelectorAll('#nav a[data-view]').forEach(a => a.classList.toggle('on', a.dataset.view === view));
   document.title = VIEW_TITLE[view] + ' · Insurance Bublex';
@@ -248,17 +251,22 @@ async function runProbe(only, quiet) {
     if (!only) probes = {};
     renderServices();
   }
+  const mine = probeTurn();
   try {
     const r = await j('/api/probe' + (only ? '?service=' + only.join(',') : ''));
+    if (!mine()) return;                                   // a newer check (a switch, "Check again") is under way: its answer counts
     r.services.forEach(p => probes[p.service] = p);
     lastCheck = `checked ${clock()} in ${r.ms} ms`;
-  } catch (e) { lastCheck = 'check failed: ' + e.message; }
+  } catch (e) { if (!mine()) return; lastCheck = 'check failed: ' + e.message; }
   busy(btn, false); renderServices();
 }
 $('probeBtn').onclick = () => runProbe();
 $('resetAllBtn').onclick = async () => {
   if (!await ask({title: 'Reset all connections?', text: 'Every change made on this page is removed and the values from the environment are used again.', ok: 'Reset all', danger: true})) return;
-  conn = await j('/api/connections', {method: 'DELETE'}); toast('Environment values are active again'); runProbe();
+  const btn = $('resetAllBtn'); busy(btn, true);
+  try { conn = await j('/api/connections', {method: 'DELETE'}); toast('Environment values are active again'); }
+  catch (e) { toast('Reset failed: ' + e.message); }
+  busy(btn, false); runProbe();
 };
 const EXPLAIN = {postgres: 'pg', kafka: 'kafka', schema_registry: 'sr', connect: 'connect', flink: 'flink'};      // service -> page of the solution guide
 const cardAction = (e, grid) => {
@@ -518,8 +526,12 @@ $('drawerSave').onclick = async () => {
 $('drawerReset').onclick = async () => {
   const name = $('drawerTitle').textContent;
   if (!await ask({title: 'Reset to environment?', text: `The changes made here for ${name} are removed and the values from the environment are used again.`, ok: 'Reset', danger: true})) return;
-  for (const g of group) conn = await j('/api/connections?service=' + g, {method: 'DELETE'});
-  closeDrawer(); toast('Environment values are active again'); runProbe();
+  const btn = $('drawerReset'); busy(btn, true);
+  try {
+    for (const g of group) conn = await j('/api/connections?service=' + g, {method: 'DELETE'});
+    closeDrawer(); toast('Environment values are active again');
+  } catch (e) { refused(e, 'Reset failed.'); }
+  busy(btn, false); runProbe();
 };
 
 /* ---- PostgreSQL: create database and tables ----------------------------------------------------------------------------- */
@@ -742,8 +754,9 @@ function loadSample() {
   sampleTimer = setTimeout(async () => {
     try {
       const a = ages(); if (a.error) { $('samplePane').innerHTML = `<div class="card-pad"><div class="note note-warn">${esc(a.error)} Correct the age range to see examples.</div></div>`; return; }
-      sample = await post('/api/sample', {locale, age_ranges: {normal: {min: a.lo, max: a.hi}}});
-      renderSample();
+      const mine = sampleTurn(), got = await post('/api/sample', {locale, age_ranges: {normal: {min: a.lo, max: a.hi}}});
+      if (!mine()) return;
+      sample = got; renderSample();
     } catch (e) { $('samplePane').innerHTML = `<div class="card-pad"><div class="note note-bad">${esc(e.message)}</div></div>`; }
   }, 200);
 }
@@ -774,20 +787,25 @@ function setStep(name, cls, text) {
 const HERO_IDLE = 'One dataset, written to files. Nothing is sent until you press Send below.';
 const setBar = p => { $('bar').style.width = p + '%'; $('progressText').textContent = `Generating … ${Math.round(p)} %`; };
 async function startGeneration(preview) {
-  clearInterval(poll); $('result').hidden = true; $('sendLog').innerHTML = '';
+  clearTimeout(poll); $('result').hidden = true; $('sendLog').innerHTML = '';
   $('progress').hidden = false; setBar(0); busy($('genBtn'), true); $('pvBtn').disabled = true;
   setStep('choose', 'done'); setStep('generate', 'busy', 'Running …'); setStep('send', '', 'Pick a target afterwards');
   const done = () => { poll = null; busy($('genBtn'), false); $('pvBtn').disabled = false; $('progress').hidden = true; renderImpact(); };
   const fail = msg => { done(); $('progressText').textContent = msg; setStep('generate', 'error', msg); };
   try {
-    const s = await post('/generate', formData(preview)); jobId = s.job_id;
-    poll = setInterval(async () => {
+    const s = await post('/generate', formData(preview)), id = s.job_id, mine = jobTurn(); jobId = id;
+    // The poll follows its own job: opening an older dataset meanwhile must not end it or show the wrong result. One request at a time.
+    const tick = async () => {
+      if (!mine()) return;
       try {
-        const st = await j('/status/' + jobId); setBar(st.progress);
-        if (st.status === 'completed') { clearInterval(poll); done(); $('progressText').textContent = HERO_IDLE; showJob(st, true); }
-        if (st.status === 'failed') { clearInterval(poll); fail('Generation failed: ' + (st.error || 'see the pod log')); }
-      } catch (e) { clearInterval(poll); fail(e.message); }
-    }, 500);
+        const st = await j('/status/' + id); if (!mine()) return;
+        setBar(st.progress);
+        if (st.status === 'completed') { done(); $('progressText').textContent = HERO_IDLE; if (jobId === id) showJob(st, true); else toast('The new dataset is ready: open it under History'); return; }
+        if (st.status === 'failed') { fail('Generation failed: ' + (st.error || 'see the pod log')); return; }
+        poll = setTimeout(tick, 500);
+      } catch (e) { if (mine()) fail(e.message); }
+    };
+    poll = setTimeout(tick, 500);
   } catch (e) { fail(e.message); }
 }
 let pvData = null, pvTab = 'c';
@@ -805,7 +823,10 @@ async function showJob(st, scroll) {
   $('pvMeta').textContent = `The first 10 of ${fmt(n)}. Click a row to see every field and the policy.`;
   $('downloads').innerHTML = ['customers', 'policies'].map(k => `<a class="btn btn-sm" href="/download/${jobId}/${k}">${k}.csv</a>`).join('') + `<a class="btn btn-sm" href="/download/${jobId}">ZIP</a>`;
   renderSendTargets();
-  try { pvData = await j(`/preview/${jobId}?limit=10`); } catch (e) { pvData = null; }
+  const mine = previewTurn(), id = jobId;
+  let got = null; try { got = await j(`/preview/${id}?limit=10`); } catch (e) { got = null; }
+  if (!mine()) return;                                  // another dataset was opened meanwhile
+  pvData = got;
   renderPreview();
   if (scroll) $('result').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
@@ -829,7 +850,8 @@ function renderSendTargets() {
     const stamp = last ? `<small>${esc(when(last.at))}${last.format ? ' · ' + esc(last.format.toUpperCase()) : ''}</small>` : '';
     const status = !can ? `<span class="pill pill-${state}">${esc(p ? stateLabel(p) : 'Checking')}</span>` : !mine.length ? '<span class="sent none">Not sent yet</span>' :
       last.ok ? `<span class="sent ok">Sent ${good.length === 1 ? 'once' : good.length + ' times'}</span>${stamp}` : `<span class="sent bad">Failed</span>${stamp}`;
-    const act = can ? `<button class="btn ${good.length ? '' : 'btn-primary'}" type="button" id="send_${id}" onclick="send('${id}')" ${jobId ? '' : 'disabled'}>${good.length ? 'Send again' : 'Send'}</button>
+    const going = sending.has(id + ':' + jobId);
+    const act = can ? `<button class="btn ${good.length ? '' : 'btn-primary'}${going ? ' busy' : ''}" type="button" id="send_${id}" onclick="send('${id}')" ${jobId && !going ? '' : 'disabled'}>${going ? 'Sending …' : good.length ? 'Send again' : 'Send'}</button>
         <button class="icon-btn flat" type="button" data-cfg="${id}" title="Settings of ${esc(svc.label)}" aria-label="Settings of ${esc(svc.label)}">${GEAR}</button>`
       : `<button class="btn t-open" type="button" data-cfg="${id}">Open settings</button>`;
     return `<div class="trow s-${state} ${can ? '' : 'is-off'}"><div class="svc-icon plogo">${ICON[id]}</div>
@@ -844,18 +866,27 @@ $('sendTargets').addEventListener('click', e => { const b = e.target.closest('[d
 function formatWarn() {
   const s = $('kafkaFormat'); $('formatWarn').hidden = !(s && window.DATAGEN.kafkaDefaultFormat === 'avro' && s.value === 'json');
 }
+const sending = new Set();               // "sink:job" of the sends under way: their button stays busy whatever redraws the list
 async function send(sink, force) {
-  const btn = $('send_' + sink); busy(btn, true);
+  const job = jobId, key = sink + ':' + job;
+  if (sending.has(key)) return;
+  sending.add(key); renderSendTargets();
   // only the newest message: the rows above keep what was sent where, so a growing list would only repeat them
   const add = (cls, html) => $('sendLog').innerHTML = `<div class="note note-${cls}"><time>${clock()}</time><span>${html}</span></div>`;
   try {
-    const r = await post(`/send/${sink}/${jobId}`, sink === 'kafka' ? {message_format: $('kafkaFormat').value, force: !!force} : {});
+    let r = await post(`/send/${sink}/${job}`, sink === 'kafka' ? {message_format: $('kafkaFormat').value, force: !!force} : {});
+    while (r.state === 'running') {                // a long send answers 202: ask until it is done, never send again
+      add('info', `<b>${esc(sink)}</b>: ${esc(r.message || 'still sending …')}`);
+      await new Promise(ok => setTimeout(ok, 2000));
+      const st = await j(r.status_url || `/send-status/${job}/${r.send_id}`);
+      r = st.state === 'running' ? {...r, state: 'running'} : st.result;
+    }
     const clash = !r.ok && /already holds .* messages/.test(r.message || '');
     add(r.ok ? 'ok' : 'bad', `<b>${esc(sink)}</b>: ${esc(r.message)}${clash ? ` <button class="btn btn-sm" onclick="send('kafka', true)">Send anyway</button>` : ''}${r.errors && r.errors.length ? '<br>' + r.errors.map(esc).join('<br>') : ''}${r.notes && r.notes.length ? '<br><span class="muted">Read-back: ' + r.notes.map(esc).join('; ') + '</span>' : ''}`);
     setStep('send', r.ok ? 'done' : 'error', `${sink}: ${r.ok ? fmt(r.customers) + ' customers delivered' : r.message}`);
-    if (lastJob) { lastJob.sent = [...(lastJob.sent || []), {sink, ok: r.ok, at: Date.now() / 1000, customers: r.customers, format: sink === 'kafka' ? $('kafkaFormat').value : null}]; renderSendTargets(); }
+    if (lastJob && (lastJob.job_id || job) === job) { lastJob.sent = [...(lastJob.sent || []), {sink, ok: r.ok, at: Date.now() / 1000, customers: r.customers, format: sink === 'kafka' ? $('kafkaFormat').value : null}]; renderSendTargets(); }
   } catch (e) { add('bad', `<b>${esc(sink)}</b>: ${esc(e.message)}`); setStep('send', 'error', `${sink}: ${e.message}`); }
-  busy($('send_' + sink), false);
+  sending.delete(key); renderSendTargets();
 }
 
 /* ---- live stream ------------------------------------------------------------------------------------------------------ */
@@ -898,7 +929,8 @@ async function streamOnce(fromTimer) {
     const data = formData();      // language, defect shares and age range of the Generate page: one set of data settings for both pages
     const r = await post('/api/stream/run', {sinks, customers: n, updates: m, sample: 14, shape_test: !!($('flowShape') && $('flowShape').checked),
       locale: data.locale, quality_rules: fromTimer === true ? ruleValues().rules : data.quality_rules, age_ranges: data.age_ranges});
-    session.rounds++; session.customers += Math.max(0, ...(r.results || []).filter(x => x.ok).map(x => x.customers || 0));     // what arrived somewhere, also when another target refused session.updates += r.updates || 0; session.failed += r.ok ? 0 : 1;
+    session.rounds++; session.updates += r.updates || 0; session.failed += r.ok ? 0 : 1;
+    session.customers += Math.max(0, ...(r.results || []).filter(x => x.ok).map(x => x.customers || 0));     // what arrived somewhere, also when another target refused
     if (window.Flow) Flow.push(r, sinks);
     emit('round', {result: r, sinks});
     add(r.ok ? 'ok' : 'bad', `<b>${plural(r.customers, 'customer')}, ${plural(r.updates, 'update')}${r.deleted ? `, ${fmt(r.deleted)} old removed` : ''}</b> in ${r.duration_ms} ms on ${esc(r.pod)}<br>` +
@@ -964,7 +996,7 @@ async function validate() {
     const r = await j('/api/validate?canary=' + $('canary').checked);
     emit('validated', {result: r});
     const part = (r.not_checked || []).length;
-    $('valSummary').innerHTML = `<div class="kpi ${r.counts.pass === 0 && !r.counts.fail ? 'k-warn' : !r.ok ? 'k-bad' : part ? 'k-warn' : 'k-ok'}"><b>${!r.ok ? 'Failed' : r.counts.pass === 0 ? 'Nothing checked' : part ? 'Passed in part' : 'Passed'}</b><span>${when(Date.now() / 1000)} · ${fmt(r.duration_ms)} ms on ${esc(r.pod)}</span></div>` +
+    $('valSummary').innerHTML = `<div class="kpi ${r.counts.pass === 0 && !r.counts.fail ? 'k-warn' : !r.ok ? 'k-bad' : part ? 'k-warn' : 'k-ok'}"><b>${r.counts.pass === 0 && !r.counts.fail ? 'Nothing checked' : !r.ok ? 'Failed' : part ? 'Passed in part' : 'Passed'}</b><span>${when(Date.now() / 1000)} · ${fmt(r.duration_ms)} ms on ${esc(r.pod)}</span></div>` +
       [['pass', 'passed', 'k4'], ['warn', 'warnings', r.counts.warn ? 'k-warn' : 'k4'], ['fail', 'failed', r.counts.fail ? 'k-bad' : 'k4'], ['skip', 'skipped', 'k4']].map(([k, l, c]) => `<div class="kpi ${c}"><b>${r.counts[k]}</b><span>${l}</span></div>`).join('') +
       (part ? `<div class="note note-warn" style="grid-column:1/-1"><b>Not looked at in this run:</b> ${r.not_checked.map(esc).join(', ')}. ${r.counts && r.counts.fail ? 'These' : 'Nothing failed, but these'} parts are switched off or have no address, so the result says nothing about them.</div>` : '');
     renderAreas(r);
@@ -1038,7 +1070,9 @@ async function loadRows() {
   $('view-runs').querySelectorAll('.pg-part').forEach(el => el.classList.toggle('is-off', off));
   if (off) { $('rowTable').innerHTML = OFF_NOTE('PostgreSQL'); return; }
   try {
-    const r = await j('/api/rows?limit=12' + (rowFilter ? `&${rowFilter}=true` : '')); dbRows = r.rows || [];
+    const mine = rowTurn(), r = await j('/api/rows?limit=12' + (rowFilter ? `&${rowFilter}=true` : ''));
+    if (!mine()) return;                                // a newer filter was clicked meanwhile
+    dbRows = r.rows || [];
     if (r.enabled === false) { $('rowTable').innerHTML = '<div class="empty">PostgreSQL is switched off. Enable it under <a href="#connections">Connections</a>.</div>'; return; }
     if (r.error) { $('rowTable').innerHTML = `<div class="card-pad"><div class="note note-bad">${esc(r.error)}</div></div>`; return; }
     $('rowTable').innerHTML = !dbRows.length ? '<div class="empty">No rows match.</div>' :
@@ -1083,7 +1117,9 @@ const LOG_CLS = {DEBUG: 'lv-debug', INFO: 'lv-info', WARNING: 'lv-warn', ERROR: 
 const logText = e => `${e.ts} ${e.level.padEnd(7)} ${e.event}${e.rid ? ' rid=' + e.rid : ''} ${Object.entries(e.fields).map(([k, v]) => `${k}=${v}`).join(' ')}${e.exception ? '\n' + e.exception : ''}`;
 async function loadLogs(byHand) {
   try {
-    const d = await j(`/api/logs?level=${logMin}&limit=400&q=${encodeURIComponent(logQ)}`); logLines = d.lines;
+    const mine = logTurn(), d = await j(`/api/logs?level=${logMin}&limit=400&q=${encodeURIComponent(logQ)}`);
+    if (!mine()) return;                                // the timer and a filter change overlapped: the newer filter counts
+    logLines = d.lines;
     $('logStats').innerHTML = `<div class="kpi k1"><b>${fmt(d.kept)}</b><span>lines kept of ${fmt(d.capacity)}</span></div><div class="kpi k3"><b>${fmt(d.counts.INFO + d.counts.DEBUG)}</b><span>info and debug</span></div>
       <div class="kpi ${d.counts.WARNING ? 'k-warn' : 'k4'}"><b>${fmt(d.counts.WARNING)}</b><span>warnings</span></div><div class="kpi ${d.counts.ERROR ? 'k-bad' : 'k4'}"><b>${fmt(d.counts.ERROR)}</b><span>errors</span></div>`;
     if (document.activeElement !== $('logLevel')) $('logLevel').value = d.level;

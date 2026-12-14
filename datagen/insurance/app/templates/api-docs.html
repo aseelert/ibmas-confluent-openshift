@@ -32,7 +32,7 @@
 
       <section class="card" id="a-generate"><div class="card-pad">
         <h2>Generate and download</h2>
-        <div class="ep"><span class="verb post">POST</span><code>/generate</code><span>Start a generation job. Returns <code>job_id</code> at once.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/generate</code><span>Start a generation job. Returns <code>job_id</code> at once. Large jobs (generations and sends) run one at a time per pod, at most three wait; one more is answered with <code>429</code>.</span></div>
         <pre class="code">{
   <span class="k">"locale"</span>: <span class="s">"en_US"</span>,                  <span class="c">// or "de"; "en" and "de_DE" are accepted too</span>
   <span class="k">"record_count"</span>: 1000,               <span class="c">// 10 to 100000, default 100</span>
@@ -40,7 +40,7 @@
   <span class="k">"age_ranges"</span>: { <span class="k">"normal"</span>: { <span class="k">"min"</span>: 18, <span class="k">"max"</span>: 90 }, <span class="k">"senior"</span>: { <span class="k">"min"</span>: 65, <span class="k">"max"</span>: 90 }, <span class="k">"anomaly"</span>: { <span class="k">"min"</span>: 0, <span class="k">"max"</span>: 120 } }
 }</pre>
         <p>Every field is optional. Defaults: <code>locale</code> en_US, <code>record_count</code> 100, every quality rule 0, the age ranges as shown.</p>
-        <div class="ep"><span class="verb get">GET</span><code>/status/{job_id}</code><span><code>status</code> is pending, running, completed or failed; with <code>progress</code>, counts and the number of planted defects per rule.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/status/{job_id}</code><span><code>status</code> is pending, running, completed or failed; with <code>progress</code> and counts. <code>governance</code> holds the customers per broken rule and <code>flagged</code> the customers with at least one, both judged on the real fields; <code>planted</code> holds the Governance tags of the generator, for information. A job whose pod was restarted is reported as failed after three minutes.</span></div>
         <div class="ep"><span class="verb get">GET</span><code>/preview/{job_id}?limit=10</code><span>The first records as JSON, at most 100.</span></div>
         <div class="ep"><span class="verb get">GET</span><code>/download/{job_id}</code><span>ZIP with both CSV files.</span></div>
         <div class="ep"><span class="verb get">GET</span><code>/download/{job_id}/customers</code><span>Customers as CSV.</span></div>
@@ -51,7 +51,8 @@
       <section class="card" id="a-send"><div class="card-pad">
         <h2>Send to a target</h2>
         <p>A finished job can be sent to each enabled target, as often as you like. A target that is switched off or not reachable answers with status 200 and <code>"success": false</code> plus a readable <code>message</code>, never with a stack trace. A send delivers every row of the dataset: the rows with a wrong type (<code>STREAM_SCHEMA_BREAKERS</code>) are planted in streaming rounds only.</p>
-        <div class="ep"><span class="verb post">POST</span><code>/send/{sink}/{job_id}</code><span><code>sink</code> is <code>postgres</code>, <code>kafka</code> or <code>oracle</code>. For <code>kafka</code> the body of <code>/send-to-kafka</code> applies.</span></div>
+        <div class="ep"><span class="verb post">POST</span><code>/send/{sink}/{job_id}</code><span><code>sink</code> is <code>postgres</code>, <code>kafka</code> or <code>oracle</code>. For <code>kafka</code> the body of <code>/send-to-kafka</code> applies. Answers with the result when the send is done within a minute; a longer one answers <code>202</code> with <code>status_url</code> and goes on. A second send of the same dataset to the same target while one runs is refused with <code>409</code>.</span></div>
+        <div class="ep"><span class="verb get">GET</span><code>/send-status/{job_id}/{send_id}</code><span>The state of a send that answered <code>202</code>: <code>running</code>, <code>done</code> or <code>failed</code>, with <code>result</code> when it ended. Both pods can answer it.</span></div>
         <div class="ep"><span class="verb post">POST</span><code>/send-to-kafka/{job_id}</code><span>Original route. Optional body <code>{"message_format": "json"}</code> or <code>"avro"</code>; without it <code>KAFKA_MESSAGE_FORMAT</code> applies. A send into a topic that holds the other format is refused (<code>success: false</code>) unless the body carries <code>"force": true</code>.</span></div>
         <div class="ep"><span class="verb post">POST</span><code>/send-to-oracle/{job_id}</code><span>Original route.</span></div>
         <div class="ep"><span class="verb post">POST</span><code>/send-to-postgres/{job_id}</code><span>Same as <code>/send/postgres/…</code>.</span></div>

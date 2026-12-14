@@ -3,6 +3,7 @@ settings, the override file, JDBC URLs, the SASL credentials file, the Kafka sin
 import json
 import stat
 import sys
+import time
 
 import pytest
 from fastapi.testclient import TestClient
@@ -554,3 +555,127 @@ def test_a_page_of_another_site_cannot_start_a_write(client):
     assert client.get("/api/connections", headers={"Origin": "https://evil.example"}).status_code == 200        # reading is open
     assert client.delete("/api/connections", headers={"Origin": "http://testserver"}).status_code == 200         # the page itself
     assert client.delete("/api/connections").status_code == 200                                                  # curl, scripts
+
+
+# ---- review of 14 December: queue, sends, CronJob loop, analytics memory ------------------------------------------------------
+def test_a_broken_round_does_not_end_the_cronjob_run(monkeypatch):
+    from app import service
+    calls = []
+
+    def boom(trigger):
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("unexpected")
+        return {"ok": True, "duration_ms": 1, "customers": 1, "updates": 0, "results": []}
+    monkeypatch.setattr(service, "stream_round", boom)
+    monkeypatch.setattr(service.time, "sleep", lambda s: None)
+    out = service.stream_loop(interval=1, duration=2)
+    assert len(calls) >= 2 and out["failed"] == 1 and out["rounds"] == len(calls)
+
+
+def test_an_unknown_target_in_stream_sinks_fails_only_itself(monkeypatch):
+    from app import service
+    monkeypatch.setattr(settings, "POSTGRES_ENABLED", False)
+    out = service.stream_round("cron", sinks=["postgress"], customers=1, updates=0)
+    assert out["ok"] is False and "not a target" in out["results"][0]["message"]
+
+
+def test_the_queue_refuses_more_than_it_can_hold_and_frees_its_places():
+    import threading
+    from app import service
+    q, gate = service.JobQueue(waiting=1), threading.Event()
+    f1 = q.submit("a1", gate.wait, 5)
+    q.submit("a2", lambda: None)
+    try:
+        q.submit("a3", lambda: None)
+        raise AssertionError("a third job must be refused")
+    except service.Busy:
+        pass
+    gate.set(); f1.result(5)
+    for _ in range(50):
+        if q.busy() == 0:
+            break
+        time.sleep(0.02)
+    assert q.busy() == 0
+    q.submit("a4", lambda: None).result(5)
+
+
+def test_a_dataset_is_not_sent_twice_to_the_same_target_at_once(tmp_path, monkeypatch):
+    import threading
+    from app import service
+    monkeypatch.setattr(settings, "OUTPUT_DIR", tmp_path)
+    jid = service.new_job()
+    service.write_meta(jid, status="completed")
+    gate = threading.Event()
+    monkeypatch.setattr(service, "_send_job", lambda *a: (gate.wait(5), service.WriteResult("postgres", True, 3, 3, "ok"))[1])
+    sid, fut = service.start_send(jid, "postgres")
+    try:
+        service.start_send(jid, "postgres")
+        raise AssertionError("the second send must be refused")
+    except service.AlreadySending:
+        pass
+    assert service.send_state(jid, sid) == {"state": "running"}
+    gate.set()
+    body = fut.result(5)
+    assert body["success"] is True and service.send_state(jid, sid)["state"] == "done"
+    meta = service.read_meta(jid)
+    assert not meta.get("sending") and meta["sent"][-1]["sink"] == "postgres"
+    sid2, fut2 = service.start_send(jid, "postgres")             # after the first one ended a new send is fine
+    fut2.result(5)
+
+
+def test_a_pending_job_whose_pod_is_gone_is_reported_as_failed(tmp_path, monkeypatch):
+    import os
+    from app import service
+    monkeypatch.setattr(settings, "OUTPUT_DIR", tmp_path)
+    jid = service.new_job()
+    meta = service.read_meta(jid)
+    assert meta["status"] == "pending" and not service.stale(meta, jid)
+    old = time.time() - service.STALE_SECONDS - 5
+    os.utime(tmp_path / jid / "meta.json", (old, old))
+    assert service.stale(meta, jid)
+
+
+def test_cleanup_never_deletes_a_job_whose_meta_cannot_be_read(tmp_path, monkeypatch):
+    from app import service
+    monkeypatch.setattr(settings, "OUTPUT_DIR", tmp_path)
+    jid = service.new_job()
+    (tmp_path / jid / "meta.json").write_text("{half")
+    assert service.cleanup_old_jobs() == 0 and (tmp_path / jid).exists()
+
+
+def test_the_generate_summary_counts_the_real_fields_not_the_governance_tags(tmp_path, monkeypatch):
+    from app import service
+    monkeypatch.setattr(settings, "OUTPUT_DIR", tmp_path)
+    jid = service.new_job()
+    off = dict(missing_emails=0, malformed_emails=0, missing_marital_status=0, out_of_range_ages=100)
+    # the "anomaly" ages 20 to 30 are valid ages: planted, but no defect under the rule
+    cfg = service.build_config("en_US", 20, off, {"normal": {"min": 30, "max": 60}, "anomaly": {"min": 20, "max": 30}})
+    service.run_generation(jid, cfg)
+    meta = service.read_meta(jid)
+    assert meta["status"] == "completed" and meta["planted"].get("outofrangeage", 0) > 0
+    assert meta["flagged"] == 0 and meta["governance"]["outofrangeage"] == 0
+
+
+def test_the_sampler_alone_does_not_keep_the_values_reads_alive():
+    from app.features import analytics as an
+    an.sampler.last_values_request = 0.0
+    try:
+        an.build_values(5, viewer=False)
+    except Exception:
+        pass
+    assert an.sampler.last_values_request == 0.0
+
+
+def test_only_the_needed_fields_of_a_silver_row_are_kept():
+    from app.features import analytics as an
+    row = {"policy_status": "Active", "premium_amount": 1.0, "first_name": "A", "street_address": "x", "source_system": "pg"}
+    assert an.slim("silver_policies", row) == {"policy_status": "Active", "premium_amount": 1.0, "source_system": "pg"}
+    assert an.slim("gold_kpis", row) is row
+
+
+def test_the_scheduled_stream_settings_are_shown_as_the_form_writes_them():
+    from app.features import cron
+    s = cron._canonical({"STREAM_LOCALE": "de_DE", "STREAM_SINKS": "Kafka, postgres"})
+    assert s == {"STREAM_LOCALE": "de", "STREAM_SINKS": "postgres,kafka"}
+    assert cron._canonical({"STREAM_LOCALE": "en", "STREAM_SINKS": ""})["STREAM_LOCALE"] == "en_US"

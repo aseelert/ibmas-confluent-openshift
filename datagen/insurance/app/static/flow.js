@@ -662,7 +662,9 @@ GROUP BY source_system, CAST(FLOOR(changed_at / 60000) AS BIGINT) * 60000`},
   async function openCdc() {
     if (typeof openDlg !== 'function') return;
     openDlg({title: 'Debezium: what PostgreSQL keeps for change data capture', sub: 'Internal objects, not business data', size: 'xl', body: '<div class="empty">Reading PostgreSQL \u2026</div>'});
-    let d; try { d = await (await fetch('/api/cdc')).json(); } catch (e) { d = {error: e.message}; }
+    const title = $('dlgTitle').textContent;
+    let d; try { d = await j('/api/cdc'); } catch (e) { d = {error: e.message}; }
+    if ($('dlg').hidden || $('dlgTitle').textContent !== title) return;      // closed, or another dialog is open by now
     const tbl = (cols, rows) => rows.length ? `<div class="tablewrap"><table class="data"><thead><tr>${cols.map(c => `<th>${esc(c[0])}</th>`).join('')}</tr></thead><tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${esc(String(c[1](r)))}</td>`).join('')}</tr>`).join('')}</tbody></table></div>` : '<div class="empty">Nothing here yet.</div>';
     const explain = `<p class="hint">Debezium does not poll the tables. It reads PostgreSQL's write-ahead log (WAL) through <b>logical decoding</b>, and PostgreSQL keeps two small objects for it. They are
       <b>internal replication details, not tables with customers</b>: you cannot browse customers in them, only see what is set up.</p>

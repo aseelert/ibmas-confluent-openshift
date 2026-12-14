@@ -4,9 +4,12 @@ Job state lives in files (<OUTPUT_DIR>/<job_id>/meta.json plus customers/policie
 The original kept jobs in a dict and named them job_<len+1>: with 2 replicas the other pod answered 404, a restart lost every
 job, and after a cleanup a new job could reuse the id of a running one.
 """
+import contextlib
 import csv
 import dataclasses
+import fcntl
 import json
+import os
 import random
 import re
 import shutil
@@ -14,6 +17,7 @@ import threading
 import time
 import uuid
 import zipfile
+from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import date
 from pathlib import Path
 from typing import Any, Optional
@@ -69,21 +73,60 @@ def read_meta(job_id: str) -> Optional[dict[str, Any]]:
         return None
 
 
-def write_meta(job_id: str, **changes) -> dict[str, Any]:
+_META_LOCK = threading.Lock()
+
+
+@contextlib.contextmanager
+def _meta_guard(d: Path):
+    """One read-modify-write of a meta.json at a time: a thread lock in this pod, a file lock on the shared volume for the other."""
+    with _META_LOCK:
+        try:
+            fh = open(d / ".lock", "a")
+        except OSError:                                  # no lock file possible: still atomic per write, only not serialized
+            yield
+            return
+        try:
+            fcntl.flock(fh, fcntl.LOCK_EX)
+            yield
+        finally:
+            with contextlib.suppress(OSError):
+                fcntl.flock(fh, fcntl.LOCK_UN)
+            fh.close()
+
+
+def update_meta(job_id: str, change, create: bool = False) -> dict[str, Any]:
+    """Read, change (a function that edits the dict in place and may raise to refuse) and write meta.json under the guard.
+    Without `create`, a job that is gone stays gone (FileNotFoundError) instead of coming back as an empty one."""
     d = job_dir(job_id)
-    d.mkdir(parents=True, exist_ok=True)
-    meta = read_meta(job_id) or {"job_id": job_id, "created_at": time.time(), "status": "pending", "progress": 0.0}
-    meta.update(changes)
-    tmp = d / f"meta.json.{uuid.uuid4().hex[:8]}.tmp"      # its own name: two writers (a send per pod) must not share one
-    tmp.write_text(json.dumps(meta))
-    tmp.replace(d / "meta.json")                        # atomic: a reader on the other pod never sees half a file
+    if create:
+        d.mkdir(parents=True, exist_ok=True)
+    elif not d.is_dir():
+        raise FileNotFoundError("job not found")
+    with _meta_guard(d):
+        meta = read_meta(job_id)
+        if meta is None:
+            if not create:
+                raise FileNotFoundError("job not found")
+            meta = {"job_id": job_id, "created_at": time.time(), "status": "pending", "progress": 0.0}
+        change(meta)
+        tmp = d / f"meta.json.{uuid.uuid4().hex[:8]}.tmp"      # its own name: two writers (a send per pod) must not share one
+        tmp.write_text(json.dumps(meta))
+        tmp.replace(d / "meta.json")                        # atomic: a reader on the other pod never sees half a file
     return meta
+
+
+def write_meta(job_id: str, **changes) -> dict[str, Any]:
+    return update_meta(job_id, lambda m: m.update(changes), create=True)
 
 
 def new_job() -> str:
     job_id = uuid.uuid4().hex[:16]
-    write_meta(job_id)
+    write_meta(job_id, pod=settings.POD_NAME)
     return job_id
+
+
+def drop_job(job_id: str) -> None:
+    shutil.rmtree(job_dir(job_id), ignore_errors=True)
 
 
 def list_jobs(limit: int = 20) -> list[dict[str, Any]]:
@@ -96,16 +139,20 @@ def list_jobs(limit: int = 20) -> list[dict[str, Any]]:
             meta = read_meta(d.name)
             if meta:
                 out.append({k: meta.get(k) for k in ("job_id", "created_at", "status", "locale", "record_count", "customers",
-                                                     "policies", "governance", "flagged", "error", "sent")})
+                                                     "policies", "governance", "flagged", "planted", "error", "sent")})
     out.sort(key=lambda m: m.get("created_at") or 0, reverse=True)
     return out[:limit]
 
 
 def cleanup_old_jobs() -> int:
     removed, limit = 0, time.time() - settings.MAX_JOB_AGE_HOURS * 3600
+    if not settings.OUTPUT_DIR.exists():
+        return 0
     for d in settings.OUTPUT_DIR.iterdir():
         if d.is_dir() and (d / "meta.json").exists():
-            meta = read_meta(d.name) or {}
+            meta = read_meta(d.name)
+            if meta is None:                         # unreadable right now (the other pod is replacing it): never a reason to delete
+                continue
             if meta.get("created_at", 0) < limit:
                 shutil.rmtree(d, ignore_errors=True)
                 removed += 1
@@ -150,25 +197,82 @@ def sample_records(locale: str = "en_US", ages: Optional[dict] = None) -> dict[s
                       "format": settings.kafka_message_format}}
 
 
-# One large job at a time per pod: a 100,000 row generation and a send of it each hold several hundred MiB, two at once
-# would cross the memory limit of the pod and take every running job with it. A second one waits its turn.
-HEAVY = threading.Lock()
-STALE_SECONDS = 180
+class Busy(Exception):
+    """Too many large jobs are queued on this pod."""
+
+
+class AlreadySending(Exception):
+    """This dataset is being sent to this target right now."""
+
+
+class JobQueue:
+    """Large jobs (a generation, a send of a dataset) run one at a time per pod in their own thread: a 100,000 row generation and
+    a send of it each hold several hundred MiB, two at once would cross the memory limit of the pod and take every running job with
+    it. At most `waiting` wait behind the running one; one more is refused (Busy), so a burst of clicks cannot use up the threads
+    that every other request of the pod needs. While jobs are queued or running, a heartbeat touches their meta.json: a job whose
+    file stops moving belonged to a pod that was restarted (see `stale`)."""
+    HEARTBEAT = 30
+
+    def __init__(self, waiting: int = 3):
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="heavy")
+        self.lock = threading.Lock()
+        self.jobs: dict[object, str] = {}
+        self.limit = waiting + 1
+        self._beat: Optional[threading.Thread] = None
+
+    def submit(self, job_id: str, fn, *args) -> Future:
+        with self.lock:
+            if len(self.jobs) >= self.limit:
+                raise Busy(f"{len(self.jobs)} large jobs are already queued or running on this pod. Try again in a minute.")
+            token = object()
+            self.jobs[token] = job_id
+            if self._beat is None:
+                self._beat = threading.Thread(target=self._heartbeat, name="heavy-heartbeat", daemon=True)
+                self._beat.start()
+
+        def run():
+            try:
+                return fn(*args)
+            finally:
+                with self.lock:
+                    self.jobs.pop(token, None)
+        return self.pool.submit(run)
+
+    def busy(self) -> int:
+        with self.lock:
+            return len(self.jobs)
+
+    def _heartbeat(self) -> None:
+        while True:
+            time.sleep(self.HEARTBEAT)
+            with self.lock:
+                ids = set(self.jobs.values())
+                if not ids:
+                    self._beat = None
+                    return
+            for job_id in ids:
+                with contextlib.suppress(OSError, ValueError):
+                    os.utime(job_dir(job_id) / "meta.json")
+
+
+JOBS = JobQueue()
+STALE_SECONDS = 180          # six missed heartbeats
+
+
+def _quiet_for(job_id: str) -> float:
+    try:
+        return time.time() - (job_dir(job_id) / "meta.json").stat().st_mtime
+    except OSError:
+        return 0.0
 
 
 def stale(meta: dict[str, Any], job_id: str) -> bool:
-    """A job that says "running" but whose file has not moved for minutes: the pod that ran it was restarted."""
-    if meta.get("status") != "running":
-        return False
-    try:
-        return time.time() - (job_dir(job_id) / "meta.json").stat().st_mtime > STALE_SECONDS
-    except OSError:
-        return False
+    """A job that says "pending" or "running" but whose file has not moved for minutes: the pod that had it was restarted."""
+    return meta.get("status") in ("pending", "running") and _quiet_for(job_id) > STALE_SECONDS
 
 
 def run_generation(job_id: str, config: GeneratorConfig) -> None:
-    with HEAVY:
-        _run_generation(job_id, config)
+    _run_generation(job_id, config)
 
 
 def _run_generation(job_id: str, config: GeneratorConfig) -> None:
@@ -193,15 +297,17 @@ def _run_generation(job_id: str, config: GeneratorConfig) -> None:
                 w = csv.writer(fh)
                 w.writerow(CSV_HEADERS[kind][config.locale])
                 w.writerows(csv_row(r, fields, config.locale) for r in recs)
-        gov = {}
+        # The summary judges the real fields with the four rules, like Flink and the validation. With custom age ranges a planted
+        # "anomaly" can be a valid age and a "normal" one can break the rule, so the Governance tags are kept only as "planted".
+        q = round_quality(c_recs)
+        planted: dict[str, int] = {}
         for r in c_recs:
             for tag in filter(None, (r["Governance"] or "").split(",")):
-                gov[tag] = gov.get(tag, 0) + 1
-        flagged = sum(1 for r in c_recs if r["Governance"])       # customers with at least one planted defect, for the summary
-        write_meta(job_id, status="completed", progress=100.0, customers=len(c_recs), policies=len(p_recs), governance=gov,
-                   flagged=flagged, download_url=f"/download/{job_id}")
+                planted[tag] = planted.get(tag, 0) + 1
+        write_meta(job_id, status="completed", progress=100.0, customers=len(c_recs), policies=len(p_recs), governance=q["rules"],
+                   flagged=q["defective"], planted=planted, download_url=f"/download/{job_id}")
         log.info("generation_finished", job_id=job_id, customers=len(c_recs), policies=len(p_recs),
-                 defects=sum(gov.values()), ms=int((time.time() - t0) * 1000))
+                 defective=q["defective"], ms=int((time.time() - t0) * 1000))
     except Exception as e:
         log.exception("generation_failed", job_id=job_id, error=str(e))
         write_meta(job_id, status="failed", error=str(e))
@@ -229,19 +335,97 @@ def make_zip(job_id: str) -> Path:
     return z
 
 
+SEND_RESULTS_KEPT = 10
+
+
+def send_body(res: WriteResult, sink: str, fmt: Optional[str]) -> dict[str, Any]:
+    """The answer of POST /send/{sink}/{job_id}, also kept in meta.json for a send that outlasts the request."""
+    body = res.as_dict()
+    body.update(success=res.ok, customers_sent=res.customers, policies_sent=res.policies,
+                message_format=(fmt or settings.kafka_message_format).lower() if sink == "kafka" else None)
+    return body
+
+
 def send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, force: bool = False) -> WriteResult:
-    with HEAVY:
-        return _send_job(job_id, sink_name, message_format, force)
+    """Send now, in the calling thread (command line, tests). The API goes through start_send and the queue."""
+    res = _send_job(job_id, sink_name, message_format, force)
+    _record_send(job_id, None, sink_name, message_format, res)
+    return res
+
+
+def start_send(job_id: str, sink_name: str, message_format: Optional[str] = None, force: bool = False) -> tuple[str, Future]:
+    """Queue a send of a dataset. Refused (AlreadySending) while the same dataset is queued or being sent to the same target,
+    on either pod: a second click, or a retry after the router gave up waiting, must not write the rows twice."""
+    send_id = uuid.uuid4().hex[:10]
+
+    def claim(meta: dict) -> None:
+        sending = dict(meta.get("sending") or {})
+        if any(v.get("sink") == sink_name for v in sending.values()) and _quiet_for(job_id) <= STALE_SECONDS:
+            raise AlreadySending(f"This dataset is being sent to {sink_name} right now. Wait for that send to finish.")
+        sending = {k: v for k, v in sending.items() if v.get("sink") != sink_name}       # left over from a restarted pod
+        sending[send_id] = {"sink": sink_name, "at": time.time(), "pod": settings.POD_NAME}
+        meta["sending"] = sending
+
+    update_meta(job_id, claim)
+    try:
+        fut = JOBS.submit(job_id, _queued_send, job_id, send_id, sink_name, message_format, force)
+    except Busy:
+        update_meta(job_id, lambda m: (m.get("sending") or {}).pop(send_id, None))
+        raise
+    return send_id, fut
+
+
+def _queued_send(job_id: str, send_id: str, sink_name: str, message_format: Optional[str], force: bool) -> dict[str, Any]:
+    try:
+        res = _send_job(job_id, sink_name, message_format, force)
+    except Exception as e:                             # e.g. the dataset was cleaned up while the send waited
+        log.exception("send_failed", job_id=job_id, sink=sink_name, stage="queued", error=scrub(e))
+        res = WriteResult(sink_name, False, message=f"The send stopped: {scrub(e)[:300]}")
+    body = send_body(res, sink_name, message_format)
+    _record_send(job_id, send_id, sink_name, message_format, res, body)
+    return body
+
+
+def send_state(job_id: str, send_id: str) -> Optional[dict[str, Any]]:
+    """{state: queued|done|failed, result?} of a send started with start_send, from meta.json (both pods see it)."""
+    meta = read_meta(job_id)
+    if meta is None:
+        return None
+    if send_id in (meta.get("send_results") or {}):
+        return {"state": "done", "result": meta["send_results"][send_id]}
+    if send_id in (meta.get("sending") or {}):
+        if _quiet_for(job_id) > STALE_SECONDS:
+            return {"state": "failed", "result": {"ok": False, "success": False, "sink": meta["sending"][send_id].get("sink"),
+                                                  "message": "The pod that was sending this dataset was restarted. Check the target, then send again."}}
+        return {"state": "running"}
+    return None
+
+
+def _record_send(job_id: str, send_id: Optional[str], sink_name: str, message_format: Optional[str], res: WriteResult,
+                 body: Optional[dict] = None) -> None:
+    """Where a dataset went, for the history page, and the full answer of a queued send."""
+    def change(meta: dict) -> None:
+        sent = list(meta.get("sent") or [])
+        sent.append({"sink": sink_name, "ok": res.ok, "at": time.time(), "customers": res.customers,
+                     "format": (message_format or settings.kafka_message_format).lower() if sink_name == "kafka" else None})
+        meta["sent"] = sent[-20:]
+        if send_id:
+            (meta.get("sending") or {}).pop(send_id, None)
+            results = dict(meta.get("send_results") or {})
+            results[send_id] = body
+            meta["send_results"] = dict(list(results.items())[-SEND_RESULTS_KEPT:])
+    try:
+        update_meta(job_id, change)
+    except Exception as e:                             # the history is a convenience, a send never fails because of it
+        log.warning("send_history_failed", job_id=job_id, error=str(e))
 
 
 def _send_job(job_id: str, sink_name: str, message_format: Optional[str] = None, force: bool = False) -> WriteResult:
-    customers, policies, locale = load_job_records(job_id)
     sink = get_sink(sink_name, message_format=message_format, force=force)
-    if not sink.enabled:
+    if not sink.enabled:                               # checked before the rows are read: 100,000 rows cost about 270 MiB
         log.warning("send_refused", job_id=job_id, sink=sink_name, reason="not enabled")
         return WriteResult(sink_name, False, message=f"{sink_name} is switched off (see Connections)")
     t0 = time.time()
-    log.debug("send_started", job_id=job_id, sink=sink_name, customers=len(customers), format=message_format)
     ok, msg = sink.test_connection()
     if not ok:
         log.error("send_failed", job_id=job_id, sink=sink_name, stage="connect", error=msg)
@@ -252,6 +436,8 @@ def _send_job(job_id: str, sink_name: str, message_format: Optional[str] = None,
         if not okc:
             log.error("send_failed", job_id=job_id, sink=sink_name, stage="compatibility", error=why)
             return WriteResult(sink_name, False, message=why, errors=[why])
+    customers, policies, locale = load_job_records(job_id)
+    log.debug("send_started", job_id=job_id, sink=sink_name, customers=len(customers), format=message_format)
     res = sink.write(customers, policies, locale)
     if sink_name == "kafka" and res.ok and hasattr(sink, "verify_sent"):
         from .sinks.kafka import CUSTOMER_SCHEMA as _CS, POLICY_SCHEMA as _PS
@@ -268,13 +454,6 @@ def _send_job(job_id: str, sink_name: str, message_format: Optional[str] = None,
     (log.info if res.ok else log.error)("send_finished" if res.ok else "send_failed", job_id=job_id, sink=sink_name,
                                         customers=res.customers, policies=res.policies, ms=int((time.time() - t0) * 1000),
                                         message=res.message, errors=len(res.errors), first_error=(res.errors[0] if res.errors else None))
-    try:                                               # remember where a dataset went, for the history page
-        sent = list((read_meta(job_id) or {}).get("sent") or [])
-        sent.append({"sink": sink_name, "ok": res.ok, "at": time.time(), "customers": res.customers,
-                     "format": (message_format or settings.kafka_message_format).lower() if sink_name == "kafka" else None})
-        write_meta(job_id, sent=sent[-20:])
-    except Exception as e:                             # the history is a convenience, a send never fails because of it
-        log.warning("send_history_failed", job_id=job_id, error=str(e))
     return res
 
 
@@ -368,6 +547,9 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
     c_recs, p_recs = [customer_record(c) for c in cust], [policy_record(p) for p in pol]
     results, updated = [], 0
     for name in sinks:
+        if name not in ("postgres", "kafka", "oracle"):          # a typo in STREAM_SINKS: that target fails, the others still write
+            results.append(WriteResult(name, False, message=f"{name} is not a target (STREAM_SINKS takes postgres, kafka, oracle)").as_dict())
+            continue
         sink = get_sink(name)
         if not sink.enabled:
             results.append(WriteResult(name, False, message=f"{name} is switched off (see Connections)").as_dict())
@@ -424,11 +606,17 @@ def stream_round(trigger: str = "cron", sinks: Optional[list[str]] = None, custo
 
 
 def stream_loop(interval: int, duration: int, trigger: str = "cron") -> dict[str, Any]:
-    """Run stream_round every `interval` seconds for `duration` seconds (Kubernetes CronJobs cannot fire more than once a minute)."""
+    """Run stream_round every `interval` seconds for `duration` seconds (Kubernetes CronJobs cannot fire more than once a minute).
+    One round that breaks (an unexpected error) is logged and counted as failed; the next round still runs."""
     start, rounds, failed, last = time.time(), 0, 0, {}
     while True:
         tick = time.time()
-        last = stream_round(trigger)
+        try:
+            last = stream_round(trigger)
+        except Exception as e:
+            log.exception("stream_round_crashed", trigger=trigger, n=rounds + 1, error=scrub(e))
+            last = {"ok": False, "duration_ms": int((time.time() - tick) * 1000), "customers": 0, "updates": 0,
+                    "results": [{"ok": False, "message": f"the round stopped: {scrub(e)[:300]}"}]}
         rounds += 1
         failed += 0 if last["ok"] else 1
         (log.info if last["ok"] else log.error)("stream_round", trigger=trigger, n=rounds, ok=last["ok"], ms=last["duration_ms"],

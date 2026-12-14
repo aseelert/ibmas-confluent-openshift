@@ -6,7 +6,7 @@
   const COLORS = {bronze_customers: '#d98a5f', bronze_policies: '#eea58d', direct_customers: '#4a82d4', direct_policies: '#92bbec',
     silver_customers: '#5b53f0', silver_policies: '#b6a6f2', silver_violations: '#c0392b', gold_kpis: '#d9a21b', gold_segments: '#e8c466', gold_minute: '#b8860b'};
   const ML = 46, MR = 8, H = 230;
-  let minutes = 15, timer = null, busy = false, data = null, seen = {}, tableKey = null, hover = null;
+  let minutes = 15, timer = null, busy = false, again = false, data = null, seen = {}, tableKey = null, hover = null;
 
   const el = (tag, attrs = {}, parent) => { const n = document.createElementNS(NS, tag); for (const k in attrs) n.setAttribute(k, attrs[k]); if (parent) parent.appendChild(n); return n; };
   const nice = max => { if (max <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(max))), f = max / p; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 5 ? 5 : 10) * p; };
@@ -130,7 +130,8 @@
   }
   async function refresh() {                       // the polling path: used until the stream delivers, and when the stream does not work
     if (!kafkaOn()) return showOff();
-    if (busy) return; busy = true;
+    if (busy) { again = true; return; }           // a change (time window, topic) while a read runs: read once more afterwards
+    busy = true; again = false;
     try {
       const d = await j('/api/analytics/overview?minutes=' + minutes);
       renderOverview(d);
@@ -138,7 +139,7 @@
       await vRefresh();
       await loadSections();
     } catch (e) { note(esc(e.message), 'note-bad'); }
-    finally { busy = false; }
+    finally { busy = false; if (again) { again = false; refresh(); } }
   }
   function setPod(d) { const a = $('podLink'); if (a && d.pod_url) a.href = d.pod_url; }
   function schedule(pollOnly) {                      // polling is the fallback: it runs only when the stream does not
@@ -428,7 +429,10 @@
     const q = `minutes=${minutes}&topic=${encodeURIComponent($('anTopic').value)}&vtopic=${encodeURIComponent($('vTopic').value)}`;
     es = new EventSource('/api/analytics/stream?' + q);
     es.addEventListener('state', onEvent);
-    es.onerror = () => { fails++; paint('wait'); if (fails >= 3) { closeStream(); live = false; paint('poll'); schedule(true); } };   // EventSource reconnects by itself until then
+    es.onerror = () => {               // EventSource reconnects by itself, except after an answer that is not 200 (then it is CLOSED)
+      fails++; paint('wait');
+      if (fails >= 3 || (es && es.readyState === EventSource.CLOSED)) { closeStream(); live = false; paint('poll'); schedule(true); }
+    };
     clearInterval(ageTimer); ageTimer = setInterval(() => paint(isOff ? 'off' : es ? (es.readyState === 1 ? 'on' : 'wait') : 'poll'), 1000);
     paint('wait');
   }
