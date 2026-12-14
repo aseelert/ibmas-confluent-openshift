@@ -17,6 +17,20 @@ writes them to **PostgreSQL**, **Kafka** (Avro + Schema Registry) and **Oracle**
                                    insurance.silver.violations, insurance.gold.customer_kpis, insurance.gold.income_by_segment, insurance.gold.customers_per_minute
 ```
 
+## Demo and Expert view
+
+The application opens on **Demo**. On the left everything to set: language, number of customers (four sizes or an exact number),
+data quality (three presets, or the share of each of the four defects with a slider) and the targets (CSV files are always
+written; PostgreSQL, Kafka with JSON or Avro, Oracle as switches; the gear of a target opens its address and login). On the right
+the result: one button generates the dataset and sends it, the dark card shows the real numbers of the job (customers, clean,
+with a defect, policies) with the downloads, five tiles show the customers per broken rule, and "Where the rows travel" shows
+what was written to PostgreSQL and how much the topics grew since the run started; parts that are not in use are grey.
+
+In Demo the rail shows Demo, Live stream, Analytics and Connections, and those pages show only what a presentation needs. The
+switch **Demo / Expert** in the top bar brings back every page and every detail (Generate, Validate, History, Logs, Guide, the
+scheduled stream, the repair card); opening one of those pages by a link switches to Expert by itself. The choice is kept in the
+browser.
+
 ## Layout
 
 | Path | Purpose |

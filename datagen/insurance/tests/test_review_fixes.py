@@ -679,3 +679,13 @@ def test_the_scheduled_stream_settings_are_shown_as_the_form_writes_them():
     s = cron._canonical({"STREAM_LOCALE": "de_DE", "STREAM_SINKS": "Kafka, postgres"})
     assert s == {"STREAM_LOCALE": "de", "STREAM_SINKS": "postgres,kafka"}
     assert cron._canonical({"STREAM_LOCALE": "en", "STREAM_SINKS": ""})["STREAM_LOCALE"] == "en_US"
+
+
+def test_the_demo_page_is_part_of_the_application():
+    from fastapi.testclient import TestClient
+    from app.api import app
+    c = TestClient(app)
+    html = c.get("/").text
+    assert 'id="view-demo"' in html and 'id="modeSeg"' in html and "/static/demo.js" in html and 'data-view="demo"' in html
+    assert c.get("/static/demo.js").status_code == 200 and c.get("/static/demo.css").status_code == 200
+    assert 'id="modeSeg"' not in c.get("/api-docs").text          # the switch belongs to the application, not to the documentation pages

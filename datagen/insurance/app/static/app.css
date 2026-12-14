@@ -627,3 +627,12 @@ table.data.logt .tablewrap,#logTable .tablewrap{overflow-x:hidden}
 .svc-foot .btn[data-act=edit]{font-weight:600}
 @media(max-width:700px){#platformTable{display:block;overflow-x:auto}table.data.cmp{table-layout:auto}table.data.cmp td,table.data.cmp th{min-width:130px}table.data.cmp td:first-child,table.data.cmp th:first-child{min-width:110px;overflow-wrap:normal;word-break:normal}
   .flow-stage{overflow-x:auto}.flow-stage svg{min-width:900px}.flow-stage{aspect-ratio:auto;min-height:300px}}
+/* Live stream: the three cards at the top are short, so the picture below starts on the first screen */
+.stream-top .card.pad{gap:14px}.stream-top .stack{gap:14px}
+.round-go{display:flex;align-items:flex-end;justify-content:space-between;gap:12px;flex-wrap:wrap}.round-go .lbl{margin-bottom:8px}
+.stream-hero{min-height:0;gap:12px}
+.stream-hero .hero-nums.one{margin:0;display:block;text-align:left}
+.stream-hero .hero-nums.one>div{display:flex;align-items:baseline;gap:10px}
+.stream-hero .hero-nums.one b{font-size:40px}.stream-hero .hero-nums.one span{margin:0}
+.stream-hero .repeat-row{justify-content:flex-start}.stream-hero .hero-actions .btn{height:40px}
+.stream-top .tiles{gap:8px}.stream-top .tile{padding:10px 14px}.stream-top .tile b{font-size:22px}

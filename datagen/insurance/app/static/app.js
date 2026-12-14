@@ -56,11 +56,25 @@ const plural = (n, word) => `${fmt(n)} ${word}${n === 1 ? '' : 's'}`;
 let conn = null, probes = {}, jobId = null, poll = null, autoTimer = null, sample = null, sampleTab = 'customers', lastJob = null;
 
 /* ---- navigation ------------------------------------------------------------------------------------------------------- */
-const VIEWS = ['connections', 'generate', 'stream', 'analytics', 'validate', 'runs', 'logs', 'guide'];
-const VIEW_TITLE = {connections: 'Connections', generate: 'Generate', stream: 'Live stream', analytics: 'Streaming Analytics', validate: 'Validate pipeline', runs: 'History', logs: 'Logs', guide: 'Guide'};
+const VIEWS = ['demo', 'connections', 'generate', 'stream', 'analytics', 'validate', 'runs', 'logs', 'guide'];
+const VIEW_TITLE = {demo: 'Demo', connections: 'Connections', generate: 'Generate', stream: 'Live stream', analytics: 'Streaming Analytics', validate: 'Validate pipeline', runs: 'History', logs: 'Logs', guide: 'Guide'};
+/* Two ways to look at the application. Demo: the rail shows Demo, Live stream, Analytics and Connections, and the pages only
+   what a presentation needs. Expert: everything. Opening an expert page (a link, a bookmark) switches to Expert by itself. */
+const DEMO_VIEWS = ['demo', 'stream', 'analytics', 'connections'];
+let mode = 'demo'; try { if (localStorage.getItem('bublex.mode') === 'expert') mode = 'expert'; } catch (e) { /* storage off */ }
+function setMode(m) {
+  mode = m; try { localStorage.setItem('bublex.mode', m); } catch (e) { /* storage off */ }
+  document.body.classList.toggle('mode-demo', m === 'demo');
+  document.querySelectorAll('#modeSeg button').forEach(b => { const on = b.dataset.mode === m; b.classList.toggle('on', on); b.setAttribute('aria-pressed', on); });
+}
+setMode(mode);
+$('modeSeg').onclick = e => { const b = e.target.closest('[data-mode]'); if (!b) return;
+  setMode(b.dataset.mode);
+  if (mode === 'demo' && !DEMO_VIEWS.includes(location.hash.slice(1))) location.hash = 'demo'; };
 function route() {
   const h = location.hash.slice(1);
-  const view = VIEWS.includes(h) ? h : h.startsWith('g-') ? 'guide' : 'connections';
+  const view = VIEWS.includes(h) ? h : h.startsWith('g-') ? 'guide' : mode === 'demo' ? 'demo' : 'connections';
+  if (mode === 'demo' && !DEMO_VIEWS.includes(view)) setMode('expert');
   $('drawer').hidden = true; if (!$('dlg').hidden) closeDlg(false);     // an open question is answered "no", never left waiting
   document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === 'view-' + view));
   document.querySelectorAll('#nav a[data-view]').forEach(a => a.classList.toggle('on', a.dataset.view === view));

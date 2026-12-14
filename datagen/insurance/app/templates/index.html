@@ -10,6 +10,9 @@
 <main><div class="wrap">
 {% include "_top.html" %}
 
+  <!-- ============ Demo ============ -->
+{% include "_demo.html" %}
+
   <!-- ============ Connections ============ -->
   <section class="view" id="view-connections">
     <header class="page-head">
@@ -47,6 +50,7 @@
     <div class="section-title"><h2>Observed only</h2><p>Nothing is written here. Each card lists what is registered or running there right now. They build on Kafka: with Kafka off, Schema Registry, Kafka Connect and Flink are off too (Kafka Connect also needs PostgreSQL).</p></div>
     <div class="svc-grid" id="infoGrid"></div>
 
+    <div class="expert-only">      {# a comparison for people who set the platform up #}
     <div class="section-title"><h2>What differs per platform</h2><p>The producer is the same everywhere. What this page can show depends on where Kafka runs. <span id="platformMine">Your setup is highlighted.</span> <a href="#g-platforms">What you get with each platform, compared with Amazon MSK</a></p></div>
     <div class="card"><table class="data cmp" id="platformTable">
       <tr><th></th><th data-fl="kafka">Apache Kafka</th><th data-fl="confluent_platform">Confluent Platform</th><th data-fl="confluent_cloud">Confluent Cloud</th></tr>
@@ -56,6 +60,7 @@
       <tr><td>Flink SQL</td><td data-fl="kafka"><span class="pill pill-off">not shown</span> Open source Flink has no statements API</td><td data-fl="confluent_platform"><span class="pill pill-ok">shown</span> CMF URL: statements and their phase</td><td data-fl="confluent_cloud"><span class="pill pill-off">not shown</span> Regional Flink API with its own key</td></tr>
     </table></div>
     <p class="hint foot-note">Values come from the environment (ConfigMap, Secret or <code>.env</code>). A change made here is stored on the shared volume and used by this page and the API on every replica. The scheduled CronJob and the init Job keep reading the environment, so a test against another database never redirects the continuous stream.</p>
+    </div>
   </section>
 
   <!-- ============ Generate ============ -->
@@ -170,19 +175,19 @@
     <header class="page-head"><div><h1>Live stream</h1><p class="tagline">New customers and updates, one round at a time.</p></div><button type="button" class="linkbtn" id="streamReset">Reset to defaults</button></header>
     <div class="stream-top">
       <div class="card pad">
-        <div class="card-top"><div><h2>One round</h2><p>What a single round writes. PostgreSQL keeps the newest {{ "{:,}".format(stream.max_customers) }} customers: a round removes older ones beyond that.</p></div></div>
+        <div class="card-top"><div><h2>One round</h2><p class="expert-only">What a single round writes. PostgreSQL keeps the newest {{ "{:,}".format(stream.max_customers) }} customers: a round removes older ones beyond that.</p></div></div>
         <div class="stack">
           <div class="fields">
             <div><label class="lbl" for="sCust">New customers</label><span class="stepper"><button type="button" data-step="-1" tabindex="-1" aria-label="Less">−</button><input type="number" id="sCust" value="{{ stream.customers }}" min="0" max="5000"><button type="button" data-step="1" tabindex="-1" aria-label="More">+</button></span>
-              <div class="hint">Inserted with one policy each. In the change stream these are <code>c</code> events.</div></div>
+              <div class="hint expert-only">Inserted with one policy each. In the change stream these are <code>c</code> events.</div></div>
             <div><label class="lbl" for="sUpd">Updates in PostgreSQL</label><span class="stepper"><button type="button" data-step="-1" tabindex="-1" aria-label="Less">−</button><input type="number" id="sUpd" value="{{ stream.updates }}" min="0" max="5000"><button type="button" data-step="1" tabindex="-1" aria-label="More">+</button></span>
-              <div class="hint" id="sUpdHint">Policy status, claims, contact data, repaired e-mails. In the change stream these are u events.</div></div>
+              <div class="hint expert-only" id="sUpdHint">Policy status, claims, contact data, repaired e-mails. In the change stream these are u events.</div></div>
           </div>
-          <div><div class="lbl">Write to</div><div class="row" id="streamSinks"></div></div>
-          <div><div class="lbl">Data settings <a class="lbl-link" href="#generate">change on Generate</a></div>
+          <div class="round-go"><div><div class="lbl">Write to</div><div class="row" id="streamSinks"></div></div>
+            <button class="btn btn-primary" type="button" id="streamBtn" onclick="streamOnce()">Run one round now</button></div>
+          <div class="expert-only"><div class="lbl">Data settings <a class="lbl-link" href="#generate">change on Generate</a></div>
             <div class="row sdata" id="sData"></div>
             <div class="hint" id="sDataNote"></div></div>
-          <div class="row"><button class="btn btn-primary" type="button" id="streamBtn" onclick="streamOnce()">Run one round now</button></div>
         </div>
       </div>
 
@@ -195,15 +200,15 @@
           <span>seconds</span>
           <div class="chips" id="autoChips"><button type="button" class="chip" data-s="2">2</button><button type="button" class="chip" data-s="5">5</button><button type="button" class="chip" data-s="10">10</button><button type="button" class="chip" data-s="30">30</button><button type="button" class="chip" data-s="60">60</button></div>
         </div>
-        <div class="repeat-row scen-row"><span id="scenLbl">Scenario</span>
+        <div class="repeat-row scen-row expert-only"><span id="scenLbl">Scenario</span>
           <div class="chips" id="scenChips" role="group" aria-labelledby="scenLbl"><button type="button" class="chip on" data-sc="steady" title="The Generate settings for every round">Steady</button><button type="button" class="chip" data-sc="spike" title="2 minutes with 30 % missing and 15 % malformed e-mail, then back">Spike</button><button type="button" class="chip" data-sc="decay" title="Starts at the spike and falls back to the Generate settings over 3 minutes">Slow decay</button></div>
         </div>
         <div class="hero-actions"><button class="btn hero-btn" type="button" id="autoBtn" onclick="toggleAuto()">Start repeating</button></div>
-        <p class="hero-meta" id="autoHint">Runs in this browser tab, with the values on the left.</p>
+        <p class="hero-meta expert-only" id="autoHint">Runs in this browser tab, with the values on the left.</p>
       </div>
 
       <div class="card pad">
-        <div class="card-top"><div><h2>This session</h2><p>Since this page was opened</p></div></div>
+        <div class="card-top"><div><h2>This session</h2><p class="expert-only">Since this page was opened</p></div></div>
         <div class="tiles" id="streamTiles"></div>
       </div>
     </div>
@@ -222,11 +227,13 @@
         </div>
       </div>
 
+    <div class="expert-only">      {# the Demo view of this page shows the controls and the picture only #}
     {% include "_repair.html" %}
     <div class="section-title"><h2>Activity</h2><p>Newest first, the last 30 rounds from this browser. The pod that ran a round also keeps it under <a href="#runs">History</a>.</p></div>
     <div class="card pad"><div class="log" id="streamLog"><p class="muted">No round yet.</p></div></div>
 
     {% include "_cron.html" %}
+    </div>
   </section>
 
   <!-- ============ Streaming Analytics ============ -->
@@ -401,6 +408,7 @@
 <script src="/static/logos.js?v={{ asset_v }}"></script>
 <script src="/static/app.js?v={{ asset_v }}"></script>
 <script src="/static/flow.js?v={{ asset_v }}"></script>
+<script src="/static/demo.js?v={{ asset_v }}"></script>
 <script src="/static/schematools.js?v={{ asset_v }}"></script>
 <script src="/static/repair.js?v={{ asset_v }}"></script>
 <script src="/static/charts.js?v={{ asset_v }}"></script>
