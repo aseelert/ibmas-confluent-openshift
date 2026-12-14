@@ -24,7 +24,12 @@ data quality (three presets, or the share of each of the four defects with a sli
 written; PostgreSQL, Kafka with JSON or Avro, Oracle as switches; the gear of a target opens its address and login). On the right
 the result: one button generates the dataset and sends it, the dark card shows the real numbers of the job (customers, clean,
 with a defect, policies) with the downloads, five tiles show the customers per broken rule, and "Where the rows travel" shows
-what was written to PostgreSQL and how much the topics grew since the run started; parts that are not in use are grey.
+the way of the rows; parts that are not in use are grey. Each tile there shows two things apart, because a topic cannot tell
+whose events it holds: the big number is what this run sends on (from the job and the send results: 2,000 inserts, 1,781 clean
+rows per source), the line under it is measured (how much the table or topic really grew since the run started, for example
+"change topic +4,022, 2,022 by others"). The others are the deletes of the table limit (`STREAM_MAX_CUSTOMERS`: every customer
+removed is a delete event of Debezium) and the rounds of the scheduled stream. The page reads for up to a minute, until this
+run has arrived: Flink writes its results at its checkpoints.
 
 In Demo the rail shows Demo, Live stream, Analytics and Connections, and those pages show only what a presentation needs. The
 switch **Demo / Expert** in the top bar brings back every page and every detail (Generate, Validate, History, Logs, Guide, the

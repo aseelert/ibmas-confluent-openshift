@@ -104,30 +104,50 @@
   const logo = k => k === 'coin' ? COIN : logoSvg(k);
   const grew = id => { const r = run; if (!r || !r.base || !r.now) return null; const a = r.base[id], b = r.now[id]; return a == null || b == null ? null : Math.max(0, b - a); };
   const sent = id => { const x = run && run.sends[id]; return x && x.state === 'done' ? x.result.customers : null; };
+  /* Each tile shows two things apart, because a topic cannot tell whose events it holds. The big number is what THIS run sends
+     on, taken from the job and the send results. The line under it is measured: how much the table or topic really grew since
+     the run started, which also holds the deletes of the table limit and the rounds of the scheduled stream. */
   function renderFlow() {
-    const r = run, pgOn = r ? r.sinks.includes('postgres') : chosen('postgres'), kOn = r ? r.sinks.includes('kafka') : chosen('kafka');
+    const r = run, s = r && r.status, pgOn = r ? r.sinks.includes('postgres') : chosen('postgres'), kOn = r ? r.sinks.includes('kafka') : chosen('kafka');
     const cdc = pgOn && usable('connect') && usable('kafka'), kafka = usable('kafka') && (kOn || cdc), flink = kafka && usable('flink');
     const off = (id, picked) => !usable(id) ? whyNot(id) : picked ? '' : 'not chosen';
-    const sum = (a, b) => a == null && b == null ? null : (a || 0) + (b || 0);
+    const plus = (a, b) => a == null && b == null ? null : (a || 0) + (b || 0);
+    const viaCdc = cdc ? sent('postgres') : null, viaDirect = kOn ? sent('kafka') : null, lanes = (viaCdc != null ? 1 : 0) + (viaDirect != null ? 1 : 0);
+    const hits = s ? Object.values(s.governance || {}).reduce((a, b) => a + b, 0) : null, clean = s ? s.customers - (s.flagged || 0) : null;
+    const cap = (window.DATAGEN.stream || {}).max_customers, pgNow = r && r.now ? r.now.pg : null, pgGrew = grew('pg'), written = sent('postgres');
+    const others = 'Written by others in the same time: the deletes of the table limit' + (cap ? ` (PostgreSQL keeps the newest ${fmt(cap)} customers)` : '') + ' and the rounds of the scheduled stream.';
     const tiles = [
-      {logo: 'bolt', bg: 'lilac', label: 'Generator', sub: 'new rows, CSV files', on: true, v: r && r.status ? r.status.customers : null, unit: 'customers'},
-      {id: 'postgres', logo: 'pg', bg: 'blue', label: 'PostgreSQL', sub: 'customers, policies', on: pgOn, why: off('postgres', pgOn), v: sent('postgres'), unit: 'customers written'},
-      {logo: 'dbz', bg: 'green', label: 'Debezium', sub: 'reads the changes', on: cdc, why: !pgOn ? 'needs PostgreSQL' : !usable('kafka') ? 'needs Kafka' : whyNot('connect'), v: grew('cdc'), unit: 'change events'},
-      {id: 'kafka', logo: 'topic', bg: 'yellow', label: 'Kafka', sub: 'events in the topics', on: kafka, why: !usable('kafka') ? whyNot('kafka') : 'not chosen', v: sum(kOn ? grew('direct') : null, cdc ? grew('cdc') : null), unit: 'customer events'},
-      {logo: 'flink', bg: 'peach', label: 'Flink SQL', sub: 'joins, checks 4 rules', on: flink, why: kafka ? whyNot('flink') : 'needs Kafka', v: grew('violations'), unit: 'violations found'},
-      {logo: 'coin', bg: 'green', label: 'Silver and Gold', sub: 'clean rows, KPIs', on: flink, why: kafka ? whyNot('flink') : 'needs Kafka', v: grew('curated'), unit: 'clean rows in silver'}];
-    const moving = !!(r && (r.busy || r.phase === 'measure'));
+      {logo: 'bolt', bg: 'lilac', label: 'Generator', sub: 'new rows', on: true, own: s ? s.customers : null, unit: 'customers generated', note: s ? 'CSV files written' : ''},
+      {id: 'postgres', logo: 'pg', bg: 'blue', label: 'PostgreSQL', sub: 'customers, policies', on: pgOn, why: off('postgres', pgOn), own: written, unit: 'customers written',
+        note: pgNow == null ? '' : `table holds ${fmt(pgNow)}` + (written != null && pgGrew != null && pgGrew < written ? ', oldest removed' : ''),
+        noteTitle: cap ? `PostgreSQL keeps the newest ${fmt(cap)} customers. The scheduled stream removes the older ones, and Debezium reports each removal as a delete event.` : ''},
+      {logo: 'dbz', bg: 'green', label: 'Debezium', sub: 'reads the changes', on: cdc, why: !pgOn ? 'needs PostgreSQL' : !usable('kafka') ? 'needs Kafka' : whyNot('connect'), own: viaCdc, unit: 'inserts of this run', got: grew('cdc'), what: 'change topic'},
+      {id: 'kafka', logo: 'topic', bg: 'yellow', label: 'Kafka', sub: 'events in the topics', on: kafka, why: !usable('kafka') ? whyNot('kafka') : 'not chosen', own: plus(viaDirect, viaCdc),
+        unit: viaDirect != null && viaCdc != null ? `${fmt(viaDirect)} direct + ${fmt(viaCdc)} by Debezium` : 'events of this run', got: plus(kOn ? grew('direct') : null, cdc ? grew('cdc') : null), what: 'topics'},
+      {logo: 'flink', bg: 'peach', label: 'Flink SQL', sub: 'joins, checks 4 rules', on: flink, why: kafka ? whyNot('flink') : 'needs Kafka', own: hits == null || !lanes ? null : hits * lanes,
+        unit: lanes > 1 ? `violations: ${fmt(hits)} per source` : 'violations of this run', got: grew('violations'), what: 'violations topic'},
+      {logo: 'coin', bg: 'green', label: 'Silver and Gold', sub: 'clean rows, KPIs', on: flink, why: kafka ? whyNot('flink') : 'needs Kafka', own: clean == null || !lanes ? null : clean * lanes,
+        unit: lanes > 1 ? `clean rows: ${fmt(clean)} per source` : 'clean rows of this run', got: grew('curated'), what: 'silver topic'}];
+    const measuring = !!(r && r.phase === 'measure'), moving = !!(r && r.busy) || measuring;
+    if (r) r.pending = tiles.some(t => t.on && t.own != null && t.got != null && t.got < t.own);       // this run has not fully arrived yet
     $('dmFlow').innerHTML = tiles.map((t, i) => {
       const fail = t.id && r && r.sends[t.id] && r.sends[t.id].state === 'failed';
-      const value = !t.on ? esc(t.why) : fail ? 'failed' : t.v == null ? '–' : fmt(t.v);
+      const value = !t.on ? esc(t.why) : fail ? 'failed' : t.own == null ? '–' : fmt(t.own);
+      let line = '';
+      if (t.on && !fail && t.own != null) {
+        if (t.note) line = `<small class="got"${t.noteTitle ? ` title="${esc(t.noteTitle)}"` : ''}>${esc(t.note)}</small>`;
+        else if (t.got != null && t.got >= t.own) line = `<small class="got"${t.got > t.own ? ` title="${esc(others)}"` : ''}>${esc(t.what)} +${fmt(t.got)}${t.got > t.own ? `, ${fmt(t.got - t.own)} by others` : ''}</small>`;
+        else if (t.got != null) line = `<small class="got wait" title="The ${esc(t.what)} has grown by less than this run sends on${measuring ? ': still arriving' : ' in the time this page waited. Flink writes its results at its checkpoints'}.">${esc(t.what)} +${fmt(t.got)} so far</small>`;
+        else if (t.what && measuring) line = '<small class="got wait">reading …</small>';
+      }
       return (i ? `<i class="dm-line ${t.on && moving ? 'run' : ''}" aria-hidden="true"></i>` : '') +
         `<div class="dm-tile ${t.on ? '' : 'off'} ${fail ? 'bad' : ''}" style="background:var(--p-${t.bg})"${fail ? ` title="${esc(r.sends[t.id].result.message || '')}"` : ''}>
           <div class="top">${logo(t.logo)}<span>${esc(t.label)}</span></div><small>${esc(t.sub)}</small>
-          <b class="v">${value}</b>${t.on && !fail ? `<small>${esc(t.unit)}</small>` : ''}</div>`;
+          <b class="v">${value}</b>${t.on && !fail ? `<small>${esc(t.unit)}</small>` : ''}${line}</div>`;
     }).join('');
-    $('dmFlowNote').textContent = !r || !r.status ? 'The counts appear with the run. Grey parts are not in use.'
-      : r.phase === 'measure' ? 'Reading the tables and topics …'
-      : r.now ? 'Read from the table and the topics: the growth since this run started, other writers included.' : 'Grey parts are not in use.';
+    $('dmFlowNote').textContent = !r || !s ? 'The counts appear with the run. Grey parts are not in use.'
+      : measuring ? 'Reading the table and the topics until this run has arrived …'
+      : r.now ? 'Big number: what this run sends on. Line below: how much the table or topic really grew, other writers included.' : 'Grey parts are not in use.';
   }
   const render = () => { if (!view.classList.contains('on')) return; renderChoices(); renderTargets(); renderHero(); renderFlow(); };
 
@@ -168,9 +188,11 @@
       emit('round', {result: null, sinks});               // other pages (History, repair card) read again
       if (measure && r.base && Object.values(r.sends).some(x => x.state === 'done')) {
         r.phase = 'measure'; render();                    // the change stream and Flink need a few seconds: read a few times
-        for (let i = 0; i < 8 && run === r; i++) {
+        for (let i = 0; i < 24 && run === r; i++) {       // up to a minute: Flink writes its results at its checkpoints
           try { r.now = counts(await j('/api/flow/counts')); } catch (e) { /* keep the last reading */ }
-          renderFlow(); if (i < 7) await sleep(2500);
+          renderFlow();
+          if ((!r.pending && i >= 2) || i === 23) break;   // everything of this run is there (two more readings catch what others wrote)
+          await sleep(2500);
         }
         if (run === r) r.phase = 'done';
       }
