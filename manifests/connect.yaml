@@ -67,7 +67,7 @@ spec:
     resources:
       requests: {cpu: 500m, memory: 1536Mi}
       limits: {cpu: "2", memory: 2560Mi}
-    # Connect scans every plugin directory on start (about 20 s each, 15+ minutes
+    # Connect scans every plugin directory on start (about 20 s each, about 9 minutes
     # with the Datagen and Debezium plugins). The default liveness probe kills it
     # during the scan (exit 143), so give it time.
     probe:

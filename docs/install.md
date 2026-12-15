@@ -17,7 +17,7 @@ tmux new-session -A -s confluent
 ```
 
 ```bash
-bash scripts/install.sh
+bash scripts/cfctl create all
 ```
 
 **B. From your laptop with a kubeconfig**
@@ -27,7 +27,7 @@ export KUBECONFIG=$HOME/.kube/my-cluster.kubeconfig
 ```
 
 ```bash
-bash scripts/install.sh
+bash scripts/cfctl create all
 ```
 
 **C. From your laptop with the API URL and a token** (web console, user menu, "Copy login command")
@@ -41,7 +41,7 @@ read -rs OCP_TOKEN; export OCP_TOKEN
 ```
 
 ```bash
-bash scripts/install.sh
+bash scripts/cfctl create all
 ```
 
 User and password work too: set `OCP_USER` and `OCP_PASSWORD` instead of `OCP_TOKEN`. Do not put the token or password in a file that is committed.
@@ -49,27 +49,29 @@ User and password work too: set `OCP_USER` and `OCP_PASSWORD` instead of `OCP_TO
 **D. Push from your laptop to the bastion over SSH** (`BASTION=user@host` in `env/cluster.env`). The script copies the repo (without `env/cluster.env` and `.git`) and runs the script on the bastion inside tmux, so a lost connection does not stop the install. Output is also written to `install.log` there.
 
 ```bash
-STEP=platform scripts/on-bastion.sh scripts/install.sh
+scripts/on-bastion.sh scripts/cfctl create all
 ```
 
 Modes B and C run `oc` and Helm on the laptop. Modes A and D run them on the bastion. The bastion upload selects project source files and excludes local credentials.
 
 ## Install
 
-`scripts/install.sh` is re-runnable (`helm upgrade --install`, `oc apply`). Run one part with `STEP`:
+`scripts/cfctl create all` installs the whole demo: the platform, retail, and the insurance generator with its connector and Flink SQL. It is re-runnable (`helm upgrade --install`, `oc apply`). It calls `scripts/install.sh` for the platform parts and `datagen/insurance/scripts/deploy.sh` for the insurance part.
+
+`scripts/install.sh` alone does **not** install the insurance generator. Use it when you only want one platform part. Run one part with `STEP`:
 
 | STEP | Does |
 |---|---|
 | `operator` | namespace, CFK operator |
 | `platform` | `manifests/confluent-platform.yaml` (KRaft, Kafka, Schema Registry, Control Center), waits for `RUNNING` |
-| `connect` | `manifests/connect.yaml` (Connect, topic `retail.bronze.users_datagen`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
+| `connect` | `manifests/connect.yaml` (Connect, topic `retail.bronze.users_datagen`, Datagen connector). Takes about 9 minutes (8:39 measured): the plugins are installed at start and every plugin directory is scanned |
 | `postgres` | Secret `pg-credentials` (password `confluent` by default, created by `scripts/pg-secret.sh`, see [PASSWORDS](PASSWORDS.md)), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
 | `cdc` | Debezium connector `cfk-connect-retail-postgres` and the topics `retail.bronze.customers`, `retail.bronze.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
 | `kafkaui` | Kafbat UI deployment, config map and service |
 | `routes` | routes `controlcenter`, `kafka-ui` and `cmf` |
 | `flinksql` | `scripts/flink-sql-setup.sh`: CMF environment `retail-demo`, Kafka catalog, Kafka database, compute pool, the two tables, topic replication 3, and the two streaming statements. Takes about 8 minutes on a fresh cluster. Skips what already exists |
-| `all` | all of the above (default) |
+| `all` | all of the above except the insurance generator (default). For that, use `cfctl create insurance` or `cfctl create all` |
 
 ```bash
 STEP=connect bash scripts/install.sh
@@ -91,11 +93,11 @@ Deleting safely (order, finalizers, what to do when it stops): [docs/DELETE.md](
 
 If the namespace ever hangs in `Terminating` (CFK resources keep finalizers that only the operator can run), `scripts/unstick-namespace.sh` shows the holders and `--fix` clears them; `cfctl delete all` avoids the hang by deleting everything in dependency order before it removes the operator, and stops with the reason if a resource cannot finish (`FORCE=1` strips the finalizers anyway).
 
-`scripts/cfctl` wraps install, delete and rebuild, so a 30-day trial cluster can be rebuilt from scratch. `create` calls `install.sh` with `STEP`. Components: `operator platform postgres connect cdc flink routes flinksql` (or `all`).
+`scripts/cfctl` wraps install, delete and rebuild, so a 30-day trial cluster can be rebuilt from scratch. `create` calls `install.sh` with `STEP`. Components: `operator platform postgres connect cdc kafkaui flink monitoring routes flinksql insurance` (or `all`).
 
 | Command | Does |
 |---|---|
-| `cfctl create [component\|all]` | install (runs `install.sh`) |
+| `cfctl create [component\|all]` | install (runs `install.sh`, and for `insurance` and `all` also `datagen/insurance/scripts/deploy.sh`) |
 | `cfctl delete [component\|all]` | delete in reverse order, wait for finalizers, remove PVCs. `all` also removes the Helm releases and the namespace; `--crds` also removes the cluster-scoped CRDs |
 | `cfctl recreate [component\|all]` | delete, then create. PostgreSQL data is not kept |
 | `cfctl status`, `health`, `versions` | overview, checks, versions (`scripts/lib/status.sh`, `health.sh`) |

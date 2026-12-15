@@ -8,7 +8,7 @@ pipeline: Debezium connector, input topics and the Flink SQL statements in CMF.
 ([documentation](https://aseelert.github.io/ibmas-datagen-insurance/)). The deployment pulls the published image
 [`docker.io/aseelert/insurance-data-generator:2.0.2`](https://hub.docker.com/r/aseelert/insurance-data-generator) (linux/amd64 and
 linux/arm64). To run your own build, push it with `scripts/build.sh` of that repository and change the `image:` lines in
-`openshift/datagen.yaml`.
+`datagen/insurance/openshift/datagen.yaml`.
 
 The same generator also runs on a laptop with Docker Compose:
 [ibmas-confluent-docker-all-in-one](https://github.com/aseelert/ibmas-confluent-docker-all-in-one).
@@ -84,7 +84,7 @@ use the source row's `updated_at` as `changed_at` and carry `locale` (`en` or `d
 
 ## Controlling the scheduled stream from the UI (optional)
 
-When the service account has the optional Role at the end of `openshift/datagen.yaml`, the Live stream page shows whether the
+When the service account has the optional Role at the end of `datagen/insurance/openshift/datagen.yaml`, the Live stream page shows whether the
 CronJob runs or is paused, its last five runs, a Pause / Resume button and a form for the `STREAM_*` values in the ConfigMap. A
 saved change is used by the next CronJob run, within a minute; the web pods keep the values they started with until they restart.
 Applying the manifest again resets the `STREAM_*` values to the ones in the file.
@@ -93,14 +93,14 @@ Applying the manifest again resets the `STREAM_*` values to the ones in the file
 
 | Path | Purpose |
 |---|---|
-| `openshift/datagen.yaml` | ConfigMap, ServiceAccount, PVC (RWX), Deployment (2 replicas), PDB, Service, Route, init Job, CronJob, optional Role and RoleBinding for the control of the scheduled stream |
-| `openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
-| `openshift/flink-topics.yaml` | Direct Kafka input and canary topics; Flink SQL creates the typed outputs |
-| `flink-sql/` | Silver and gold tables, merge (correct rows only), violations (rejected rows), policy enrichment, three gold aggregates from silver |
-| `flink-sql/compute-pool.json` | Dedicated `insurance-sql-pool` in the `insurance-demo` CMF environment |
-| `scripts/deploy.sh` | `STEP=secret|topics|app|connector|flink|all` |
-| `scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--reset-outputs`, `--kafka`, `--infrastructure-only`) |
-| `scripts/validate.sh` | Runs `python -m app.cli validate` inside a pod |
+| `datagen/insurance/openshift/datagen.yaml` | ConfigMap, ServiceAccount, PVC (RWX), Deployment (2 replicas), PDB, Service, Route, init Job, CronJob, optional Role and RoleBinding for the control of the scheduled stream |
+| `datagen/insurance/openshift/connector.yaml` | Debezium connector `cfk-connect-insurance-postgres` + CDC topics |
+| `datagen/insurance/openshift/flink-topics.yaml` | Direct Kafka input and canary topics; Flink SQL creates the typed outputs |
+| `datagen/insurance/flink-sql/` | Silver and gold tables, merge (correct rows only), violations (rejected rows), policy enrichment, three gold aggregates from silver |
+| `datagen/insurance/flink-sql/compute-pool.json` | Dedicated `insurance-sql-pool` in the `insurance-demo` CMF environment |
+| `datagen/insurance/scripts/deploy.sh` | `STEP=secret|topics|app|connector|flink|all` |
+| `datagen/insurance/scripts/flink-setup.sh` | Submits the statements to CMF (`--recreate`, `--reset-outputs`, `--kafka`, `--infrastructure-only`) |
+| `datagen/insurance/scripts/validate.sh` | Runs `python -m app.cli validate` inside a pod |
 
 Pages, variables, API, MCP server and Avro schemas of the application:
 [generator documentation](https://aseelert.github.io/ibmas-datagen-insurance/).
