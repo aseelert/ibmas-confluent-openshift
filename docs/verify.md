@@ -48,10 +48,12 @@ Registry. Under *Schema Registry* you find one subject per topic.
 
 Open the `insurance-datagen` address.
 
-![Generator Connections page: every service ready, the data flow picture with PostgreSQL, Kafka, Schema Registry and Debezium ready](assets/screenshots/generator-connections.png)
+![Generator Connections page: 5 ready, the data flow picture with PostgreSQL, Debezium, Kafka, Schema Registry and Flink SQL ready](assets/screenshots/generator-connections.png)
 
-**Connections** checks every service in four steps (*configured → reachable → authenticated → ready*). On OpenShift,
-**Flink SQL** is green as well, because the generator reads the statements from Confluent Manager for Flink.
+**Connections** checks every service in four steps (*configured → reachable → authenticated → ready*). **Flink SQL** is
+green as well: on OpenShift the generator reads the statements from Confluent Manager for Flink (`CMF_URL`), on Docker
+the job from open source Flink (`FLINK_REST_URL`). The picture is from the Docker variant; on OpenShift the card lists the
+statements instead of the one job.
 
 **Analytics** reads the silver and gold topics that Flink fills:
 

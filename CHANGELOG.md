@@ -2,9 +2,10 @@
 
 ## 2026-12-15 (later)
 
-- Insurance generator image `2.0.1`: the same application, now on `python:3.15-slim` (Python 3.15.3, Debian 13) instead of
-  `python:3.13-slim`. `datagen/insurance/openshift/datagen.yaml` uses it; `datagen/insurance/scripts/deploy.sh` (STEP=app)
-  rolls it out.
+- Insurance generator image `2.0.1`: now on `python:3.15-slim` (Python 3.15.3, Debian 13) instead of `python:3.13-slim`,
+  and it also reads open source Flink (`FLINK_REST_URL`, used by the Docker variant). On OpenShift nothing changes: it
+  still reads the statements through CMF (`CMF_URL`). `datagen/insurance/openshift/datagen.yaml` uses it;
+  `datagen/insurance/scripts/deploy.sh` (STEP=app) rolls it out.
 - Documentation for first-time users: what you need, start in 5 steps, check that it works, data lineage with the real SQL.
 
 ## 2026-12-15 (repository split)
