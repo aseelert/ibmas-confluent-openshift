@@ -2,6 +2,12 @@
 # Reads the publication dbz_insurance that `app.cli init-db` creates, so the debezium role needs no table ownership.
 # Credentials: the existing debezium role from Secret pg-credentials (pg.properties), already mounted into Connect by connect.yaml,
 #   so Connect does not restart. Topics: insurance.bronze.customers / insurance.bronze.policies.
+# Heartbeat topic of this connector (topic.prefix ins). The broker does not create topics on its own, so it is declared here.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: debezium-heartbeat-ins, namespace: confluent}
+spec: {name: __debezium-heartbeat.ins, replicas: 3, partitionCount: 1, configs: {retention.ms: "3600000", min.insync.replicas: "2"}}
+---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
 metadata: {name: insurance.bronze.customers, namespace: confluent}

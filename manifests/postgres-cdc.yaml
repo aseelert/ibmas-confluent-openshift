@@ -1,5 +1,15 @@
 # Debezium PostgreSQL CDC: change events of retail.customers and retail.orders go to Kafka as Avro (Schema Registry).
 # Topics: retail.bronze.customers, retail.bronze.orders. Credentials come from the mounted Secret pg-credentials (see connect.yaml).
+# Heartbeat topic of this connector (topic.prefix pg). The broker does not create topics on its own, so it is declared here.
+apiVersion: platform.confluent.io/v1beta1
+kind: KafkaTopic
+metadata: {name: debezium-heartbeat-pg, namespace: confluent}
+spec:
+  name: __debezium-heartbeat.pg
+  replicas: 3
+  partitionCount: 1
+  configs: {retention.ms: "3600000"}
+---
 apiVersion: platform.confluent.io/v1beta1
 kind: KafkaTopic
 metadata: {name: retail.bronze.customers, namespace: confluent}
