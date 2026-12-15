@@ -2,7 +2,8 @@
 # Install Confluent Platform (KRaft, small) + Flink on OpenShift in the namespace "confluent". Run in tmux (or via scripts/on-bastion.sh).
 # Needs: oc logged in as cluster-admin (oc whoami), helm 3/4, internet access to packages.confluent.io and Docker Hub.
 # Stops at the first error. Re-runnable (helm upgrade --install, oc apply).
-#   STEP=operator|platform|postgres|connect|cdc|kafkaui|flink|monitoring|routes|flinksql|insurance|all   (default all)
+#   STEP=operator|prep|platform|postgres|connect|cdc|kafkaui|flink|monitoring|routes|flinksql|all   (default all)
+# The insurance generator is not installed here: run scripts/cfctl create all (or create insurance), which calls datagen/insurance/scripts/deploy.sh.
 set -euo pipefail
 NS=confluent
 DIR=$(cd "$(dirname "$0")/.." && pwd)
@@ -60,7 +61,7 @@ if [ "$STEP" = all ] || [ "$STEP" = postgres ]; then
 fi
 
 if [ "$STEP" = all ] || [ "$STEP" = connect ]; then
-  step "2b Kafka Connect with the Datagen connector (plugin is installed from Confluent Hub at pod start, about 7 minutes)"
+  step "2b Kafka Connect with the Datagen connector (plugin is installed from Confluent Hub at pod start, about 9 minutes)"
   oc apply -f "$DIR/manifests/connect.yaml"
   for i in $(seq 1 90); do
     s=$(oc get connect connect -n $NS -o jsonpath='{.status.phase}' 2>/dev/null || true)

@@ -43,7 +43,7 @@ Written 2026-12-09. **C** = read on a Confluent or Debezium docs page, **J** = m
 | `task.shutdown.graceful.timeout.ms` | 15000 | default 5000 C; value J |
 | Secrets | `FileConfigProvider` for the Postgres password and the truststore password | C |
 | Dead letter queue, `exactly.once.source.support` | not set | U |
-| Plugins | downloaded from Confluent Hub at every start (about 10 to 15 minutes) | C; a prebuilt image is the production way |
+| Plugins | downloaded from Confluent Hub at every start (about 9 minutes) | C; a prebuilt image is the production way |
 
 ## Debezium PostgreSQL
 

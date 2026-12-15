@@ -10,7 +10,7 @@ from which you run the install scripts. If you only want to try the demo on your
 |---|---|---|
 | **OpenShift** | 4.15 to 4.22 (Confluent for Kubernetes 3.4.1 supports these). Built and tested on 4.20 | the operators and their custom resources |
 | **Worker nodes** | at least **3** schedulable workers | Kafka, the KRaft controllers and Connect put one pod per node, for safety |
-| **CPU and memory** | about **26 CPU and 60 GiB** free across the workers (see below) | sum of the requests of all pods |
+| **CPU and memory** | about **20 CPU and 47 GiB** free across the workers (see below) | sum of the requests of all pods |
 | **Storage** | a default storage class with about **110 GiB**, and **ReadWriteMany** for one small volume | Kafka keeps its data on volumes; the generator's 2 replicas share one 2 GiB volume |
 | **cert-manager** | already installed | the Flink operator needs its certificates. It is not installed by this repository |
 | **Your account** | cluster-admin | the install adds operators and their CRDs (cluster-wide) |
@@ -38,12 +38,12 @@ The numbers are the *requests* from the manifests, so what the scheduler reserve
 | Connect (Debezium, Datagen) | 2 | 1 | 3 GiB |
 | Control Center | 1 | 0.5 | 2 GiB |
 | Confluent Manager for Flink, PostgreSQL, generator, Kafbat UI | about 6 | 1 | 3 GiB |
-| **Flink SQL statements** | 12 statements, 2 pods each | 18 | 36 GiB |
-| **Total** | | **about 26** | **about 60 GiB** |
+| **Flink SQL statements** | 8 streaming statements (2 retail, 6 insurance), 2 pods each | 12 | 24 GiB |
+| **Total** | | **about 20** | **about 47 GiB** |
 
 Flink is the largest part: every SQL statement gets its own small Flink cluster (a job manager and a task manager). The
 lab where this was built has 4 workers with 37 CPU and 125 GiB each, so it had plenty of room. To go smaller, run fewer
-statements: the retail demo alone needs 2.
+statements: the retail demo alone needs 2. The optional `--kafka` feed of the insurance Flink setup adds 2 more.
 
 ## Your computer (or the bastion host)
 

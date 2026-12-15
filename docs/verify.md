@@ -84,8 +84,8 @@ Or open the `cmf` address. Every statement should be `RUNNING`. Which statement 
 |---|---|---|
 | Pods stay `Pending` | not enough CPU or memory, or fewer than 3 workers | `oc describe pod <name> -n confluent` shows the reason. See [What you need](requirements.md) |
 | `ImagePullBackOff` | the Docker Hub pull limit was hit | wait a few hours, or give the cluster a Docker Hub login (a pull secret) |
-| Connect takes long to start | it downloads its plugins at every start | normal: 10 to 15 minutes |
-| A Flink statement is not `RUNNING` | it waits for its input topic or for a free node | `scripts/cfctl create flinksql` again; it only adds what is missing |
+| Connect takes long to start | it downloads its plugins at every start | normal: about 9 minutes |
+| A Flink statement is not `RUNNING` | it waits for its input topic or for a free node | retail statements: `scripts/cfctl create flinksql`; insurance statements: `scripts/cfctl create insurance` (or `STEP=flink bash datagen/insurance/scripts/deploy.sh`). Both only add what is missing |
 | The `*.apps` addresses do not open | your DNS does not know the cluster's names | see [Install in detail](install.md#urls) |
 
 More in the [Runbook](RUNBOOK.md).

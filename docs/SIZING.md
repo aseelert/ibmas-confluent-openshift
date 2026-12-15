@@ -19,7 +19,7 @@ Idea: keep the **number of replicas** at the production rule of thumb, shrink CP
 | Flink statement (per statement) | 1 JM + 1 TM | same | 1.5 CPU / 2.5Gi in total | | emptyDir |
 | PostgreSQL | 1 | 1 | 0.5 / 1Gi | 1 / 2Gi | 5Gi |
 
-Replication with 3 brokers: default RF 3, `min.insync.replicas` 2, unclean leader election off (R). Set the same RF on the Connect internal topics, the Iceberg control topic and the Flink output topics, so `fix-topic-replication.sh` is no longer needed.
+Replication with 3 brokers: default RF 3, `min.insync.replicas` 2, unclean leader election off (R). Set the same RF on the Connect internal topics, the Iceberg control topic and the Flink output topics.
 
 Placement: `spec.oneReplicaPerNode: true` (anti-affinity, C), so you need **at least 3 schedulable worker nodes**. The requests above add up to about 20Gi of memory before Flink statements (R). Check the free allocatable memory with `cfctl status` before you create.
 

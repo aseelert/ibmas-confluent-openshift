@@ -58,13 +58,13 @@ Upgrade to CP 8.4.1 (the stack in the table above). Sources: docs.confluent.io v
 
 1. **Back up first**: `oc get -n confluent kraftcontroller,kafka,schemaregistry,controlcenter,connect,connectors.platform.confluent.io,kafkatopic -o yaml > backup.yaml`, plus copies of the PVC data if the data matters (NFS snapshot). Note the current Helm values (`helm get values`).
 2. **CFK operator**: already the latest, 3.4.1 (chart 0.2038.24), which supports CP 7.6.x to 8.4.x. CFK 3.4.x updates its own CRDs at startup, no manual `kubectl apply` of CRDs. Upgrade the operator before any CP component: `STEP=operator scripts/install.sh`.
-3. **KRaft controller** (`kubectl apply`, wait for `RUNNING`), then **Kafka**, **Schema Registry**, **Connect**, **Control Center**. CFK does the rolling restart per resource; wait for each phase to be `RUNNING` before the next. `STEP=platform scripts/install.sh` applies them in this order. Connect: the plugins are installed again at pod start (about 7 minutes).
+3. **KRaft controller** (`kubectl apply`, wait for `RUNNING`), then **Kafka**, **Schema Registry**, **Connect**, **Control Center**. CFK does the rolling restart per resource; wait for each phase to be `RUNNING` before the next. `STEP=platform scripts/install.sh` applies them in this order. Connect: the plugins are installed again at pod start (about 9 minutes).
 4. **CMF and the Flink operator** are separate Helm releases and are already on the latest charts (CMF 2.5.1, operator chart 1.161.2). CMF 2.5.x supports CP 7.7.x to 8.4.x and Flink 1.18 to 2.3, so no change is needed for CP 8.4.1. The only change is the SQL image `cp-flink-sql:2.3-cmf2.5-cp2` in the compute pool: delete and recreate the compute pool (and its running statements), `STEP=flinksql scripts/install.sh`.
-5. **Rolling concerns**: with 1 KRaft controller the metadata quorum is down while that pod restarts (brokers keep serving but cannot elect leaders or change metadata). With 2 brokers and replication factor 2, `min.insync.replicas=2` blocks producers while one broker restarts; topics with replication 1 are unavailable. Expect a short outage, this is a demo size.
+5. **Rolling concerns**: the manifests have 3 KRaft controllers and 3 brokers, replication factor 3 and `min.insync.replicas=2`. CFK restarts one pod at a time. The quorum keeps 2 of 3 controllers, and producers keep working with `acks=all` while one broker restarts (2 replicas stay in sync). A second broker down at the same time blocks producers; topics with replication 1 are unavailable while their broker restarts.
 6. **Known upgrade notes (CFK 3.4.0)**: the default JVM heap is now capped (brokers 50% of `requests.memory`, controllers 80%, max 32 Gi); malformed heap entries in `configOverrides.jvm` (the release notes mention values like `---Xmx3G`) end up as invalid JVM options and the pods fail with `Unrecognized option`; check `configOverrides.jvm` if you set one (this repo sets none that were checked). Control Center 2.2.0 to 2.7.1 is a jump over several minors (2.7.x is the line for CP 8.4); the existing `configOverrides` were not re-tested and Control Center stores its data in its own PVC.
-7. **Result of the upgrade on 2026-12-09 (executed on this cluster)**: KRaft controller, both brokers, both Schema Registry replicas, Connect and Control Center run 8.4.1 / 2.7.1; 0 under-replicated partitions; the metadata version was raised with `kafka-features upgrade --metadata 4.4` (never `--release-version`) and reads `CP-8.4-IV2A`. Debezium 3.2.6-4 and Datagen 0.7.4 load in Connect 8.4.1; Debezium reads PostgreSQL 18.1; `retail-silver-orders-flat` and `retail-gold-sales-by-country` run on `cp-flink-sql:2.3-cmf2.5-cp2` with CMF 2.5.1. The Flink test job (`flink-test.sh`) was not retested with a newer cp-flink image.
-8. **Connect takes 15+ minutes to become ready on 8.4.1** with the two plugins, because it scans every plugin directory (about 20 s each). The default liveness probe killed the worker during the scan (exit code 143, restart loop). `manifests/connect.yaml` sets `podTemplate.probe` (liveness `initialDelaySeconds: 1200`) so the first start completes; a later restart is faster.
-9. **A new PostgreSQL needs reset connector offsets.** The Debezium offset (LSN) lives in Connect's offsets topic and survives deleting the `Connector`. After replacing PostgreSQL the task fails with `...no longer available on the server`. Stop the connector, `DELETE /connectors/postgres-cdc/offsets`, then resume (Connect REST API, `PUT /stop`, `DELETE /offsets`, `PUT /resume`). `scripts/reset-cdc-demo.sh` does this first, then removes the retail topics, schemas, Flink statements and PostgreSQL source tables while preserving the shared volume.
+7. **Result of the upgrade on 2026-12-09 (historical: executed on this cluster when it still had 1 controller and 2 brokers; it has 3 and 3 now)**: the KRaft controller, both brokers, both Schema Registry replicas, Connect and Control Center run 8.4.1 / 2.7.1; 0 under-replicated partitions; the metadata version was raised with `kafka-features upgrade --metadata 4.4` (never `--release-version`) and reads `CP-8.4-IV2A`. Debezium 3.2.6-4 and Datagen 0.7.4 load in Connect 8.4.1; Debezium reads PostgreSQL 18.1; `retail-silver-orders-flat` and `retail-gold-sales-by-country` run on `cp-flink-sql:2.3-cmf2.5-cp2` with CMF 2.5.1. The Flink test job (`flink-test.sh`) was not retested with a newer cp-flink image.
+8. **Connect takes about 9 minutes to become ready on 8.4.1** (8:39 measured) with the two plugins, because it scans every plugin directory (about 20 s each). The default liveness probe killed the worker during the scan (exit code 143, restart loop). `manifests/connect.yaml` sets `podTemplate.probe` (liveness `initialDelaySeconds: 1200`) so the first start completes, even on a slower node.
+9. **A new PostgreSQL needs reset connector offsets.** The Debezium offset (LSN) lives in Connect's offsets topic and survives deleting the `Connector`. After replacing PostgreSQL the task fails with `...no longer available on the server`. Stop the connector, `DELETE /connectors/cfk-connect-retail-postgres/offsets`, then resume (Connect REST API, `PUT /stop`, `DELETE /offsets`, `PUT /resume`). `scripts/reset-cdc-demo.sh` does this first, then removes the retail topics, schemas, Flink statements and PostgreSQL source tables while preserving the shared volume.
 10. **Use fully qualified resource names for CFK objects**: `connectors.platform.confluent.io` and `kafkatopics.platform.confluent.io`. `connector` and `kafkatopic` alone are ambiguous on a cluster that has other operators (the Dex `connectors.dex.coreos.com` also matches).
 
 ## Connect to the cluster
@@ -82,7 +82,7 @@ tmux new-session -A -s confluent
 ```
 
 ```bash
-bash scripts/install.sh
+bash scripts/cfctl create all
 ```
 
 **B. From your laptop with a kubeconfig**
@@ -92,7 +92,7 @@ export KUBECONFIG=$HOME/.kube/my-cluster.kubeconfig
 ```
 
 ```bash
-bash scripts/install.sh
+bash scripts/cfctl create all
 ```
 
 **C. From your laptop with the API URL and a token** (web console, user menu, "Copy login command")
@@ -106,7 +106,7 @@ read -rs OCP_TOKEN; export OCP_TOKEN
 ```
 
 ```bash
-bash scripts/install.sh
+bash scripts/cfctl create all
 ```
 
 User and password work too: set `OCP_USER` and `OCP_PASSWORD` instead of `OCP_TOKEN`. Do not put the token or password in a file that is committed.
@@ -114,27 +114,29 @@ User and password work too: set `OCP_USER` and `OCP_PASSWORD` instead of `OCP_TO
 **D. Push from your laptop to the bastion over SSH** (`BASTION=user@host` in `env/cluster.env`). The script copies the repo (without `env/cluster.env` and `.git`) and runs the script on the bastion inside tmux, so a lost connection does not stop the install. Output is also written to `install.log` there.
 
 ```bash
-STEP=platform scripts/on-bastion.sh scripts/install.sh
+scripts/on-bastion.sh scripts/cfctl create all
 ```
 
 Modes B and C run `oc` and Helm on the laptop. Modes A and D run them on the bastion. The bastion upload selects project source files and excludes local credentials.
 
 ## Install
 
-`scripts/install.sh` is re-runnable (`helm upgrade --install`, `oc apply`). Run one part with `STEP`:
+`scripts/cfctl create all` installs the whole demo: the platform, retail, and the insurance generator with its connector and Flink SQL. It is re-runnable (`helm upgrade --install`, `oc apply`). It calls `scripts/install.sh` for the platform parts and `datagen/insurance/scripts/deploy.sh` for the insurance part.
+
+`scripts/install.sh` alone does **not** install the insurance generator. Use it when you only want one platform part. Run one part with `STEP`:
 
 | STEP | Does |
 |---|---|
 | `operator` | namespace, CFK operator |
 | `platform` | `manifests/confluent-platform.yaml` (KRaft, Kafka, Schema Registry, Control Center), waits for `RUNNING` |
-| `connect` | `manifests/connect.yaml` (Connect, topic `retail.bronze.users_datagen`, Datagen connector). Takes about 7 minutes: the plugin is installed at start and every plugin directory is scanned |
+| `connect` | `manifests/connect.yaml` (Connect, topic `retail.bronze.users_datagen`, Datagen connector). Takes about 9 minutes (8:39 measured): the plugins are installed at start and every plugin directory is scanned |
 | `postgres` | Secret `pg-credentials` (password `confluent` by default, created by `scripts/pg-secret.sh`, see docs/PASSWORDS.md), PostgreSQL, setup job and data generator (`manifests/postgres.yaml`) |
 | `cdc` | Debezium connector `cfk-connect-retail-postgres` and the topics `retail.bronze.customers`, `retail.bronze.orders` (`manifests/postgres-cdc.yaml`) |
 | `flink` | Flink operator and CMF |
 | `kafkaui` | Kafbat UI deployment, config map and service |
 | `routes` | routes `controlcenter`, `kafka-ui` and `cmf` |
 | `flinksql` | `scripts/flink-sql-setup.sh`: CMF environment `retail-demo`, Kafka catalog, Kafka database, compute pool, the two tables, topic replication 3, and the two streaming statements. Takes about 8 minutes on a fresh cluster. Skips what already exists |
-| `all` | all of the above (default) |
+| `all` | all of the above except the insurance generator (default). For that, use `cfctl create insurance` or `cfctl create all` |
 
 ```bash
 STEP=connect bash scripts/install.sh
@@ -156,11 +158,11 @@ Deleting safely (order, finalizers, what to do when it stops): [docs/DELETE.md](
 
 If the namespace ever hangs in `Terminating` (CFK resources keep finalizers that only the operator can run), `scripts/unstick-namespace.sh` shows the holders and `--fix` clears them; `cfctl delete all` avoids the hang by deleting everything in dependency order before it removes the operator, and stops with the reason if a resource cannot finish (`FORCE=1` strips the finalizers anyway).
 
-`scripts/cfctl` wraps install, delete and rebuild, so a 30-day trial cluster can be rebuilt from scratch. `create` calls `install.sh` with `STEP`. Components: `operator platform postgres connect cdc flink routes flinksql` (or `all`).
+`scripts/cfctl` wraps install, delete and rebuild, so a 30-day trial cluster can be rebuilt from scratch. `create` calls `install.sh` with `STEP`. Components: `operator platform postgres connect cdc kafkaui flink monitoring routes flinksql insurance` (or `all`).
 
 | Command | Does |
 |---|---|
-| `cfctl create [component\|all]` | install (runs `install.sh`) |
+| `cfctl create [component\|all]` | install (runs `install.sh`, and for `insurance` and `all` also `datagen/insurance/scripts/deploy.sh`) |
 | `cfctl delete [component\|all]` | delete in reverse order, wait for finalizers, remove PVCs. `all` also removes the Helm releases and the namespace; `--crds` also removes the cluster-scoped CRDs |
 | `cfctl recreate [component\|all]` | delete, then create. PostgreSQL data is not kept |
 | `cfctl status`, `health`, `versions` | overview, checks, versions (`scripts/lib/status.sh`, `health.sh`) |

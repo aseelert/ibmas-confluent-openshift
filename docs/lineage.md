@@ -11,7 +11,7 @@ below is included from the files in this repository, so it is always the code th
 All topic names start with `insurance.`. Each purple number is a Flink SQL statement: the file with that number is explained below.
 The arrows without a number are the generator and Debezium.
 
-The direct Kafka path (`insurance.bronze.customers_direct`) is only merged when `flink-setup.sh --kafka` was used, because
+The direct Kafka path (`insurance.bronze.customers_direct`) is only merged when `datagen/insurance/scripts/flink-setup.sh --kafka` was used, because
 then the generator also sends to Kafka as Avro. Without it, only the PostgreSQL path runs.
 
 ## Topics at a glance
@@ -45,7 +45,7 @@ A customer is clean when all four hold. Statement 20 keeps the clean ones, state
 
 ## The statements, one by one
 
-`scripts/flink-setup.sh` creates the tables first (files `10` to `15`), then starts the streaming statements. Statements 20
+`datagen/insurance/scripts/flink-setup.sh` creates the tables first (files `10` to `15` in `datagen/insurance/flink-sql/`), then starts the streaming statements. Statements 20
 and 21 are templates: the script puts the source query (from `flink-sql/sources/`) where the template says `__SRC__` or
 `__BASE__`, and the source name where it says `__SOURCE__`.
 
