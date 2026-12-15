@@ -6,7 +6,7 @@ pipeline: Debezium connector, input topics and the Flink SQL statements in CMF.
 **The generator itself is not here.** Its code, tests and image build are in
 [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance)
 ([documentation](https://aseelert.github.io/ibmas-datagen-insurance/)). The deployment pulls the published image
-[`docker.io/aseelert/insurance-data-generator:2.0.1`](https://hub.docker.com/r/aseelert/insurance-data-generator) (linux/amd64 and
+[`docker.io/aseelert/insurance-data-generator:2.0.2`](https://hub.docker.com/r/aseelert/insurance-data-generator) (linux/amd64 and
 linux/arm64). To run your own build, push it with `scripts/build.sh` of that repository and change the `image:` lines in
 `openshift/datagen.yaml`.
 
@@ -27,6 +27,27 @@ datagen/insurance/scripts/validate.sh          # end-to-end check inside the clu
 ```
 
 `STEP=secret|topics|app|connector|flink|all` runs one part. `scripts/cfctl create insurance` runs the same steps.
+
+### Check the generator's settings
+
+The settings come from the ConfigMap `datagen-config` and the Secrets in `datagen/insurance/openshift/datagen.yaml`; every
+setting the generator knows is listed, with OpenShift examples (`[ocp]`), in
+[`.env.example`](https://github.com/aseelert/ibmas-datagen-insurance/blob/main/.env.example) of the generator. A misspelled name
+is ignored without a word, so check the running pod:
+
+```bash
+oc exec deploy/insurance-datagen -- python -m app.cli check-env
+```
+
+```text
+OK    <n> known settings set in the environment
+OK    no setting was changed on the Connections page (/app/output/connections.json does not exist): the environment is what runs
+OK    no unknown settings, every value is valid
+```
+
+The ConfigMap gives the start values. A connection changed later on the generator's Connections page is stored in its volume
+and wins over the ConfigMap until **Reset** on the page; `check-env` names such overrides. The service variables Kubernetes
+adds to every pod (`KAFKA_SERVICE_HOST`, ...) are not reported.
 
 * **2 replicas**: Deployment with pod anti-affinity and a PodDisruptionBudget. Job state lives as files on a shared
   ReadWriteMany PVC (`datagen-output`), so any replica can serve any job. The storage class must support RWX.

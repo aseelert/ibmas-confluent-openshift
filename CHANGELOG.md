@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-15 (evening)
+
+- Insurance generator image `2.0.2`: `check-env` lists misspelled settings and values it cannot read, and which settings the
+  Connections page overrides (`oc exec deploy/insurance-datagen -- python -m app.cli check-env`). The generator's
+  `.env.example` now lists every setting, with OpenShift examples. `datagen/insurance/openshift/datagen.yaml` uses 2.0.2.
+
 ## 2026-12-15 (later)
 
 - Insurance generator image `2.0.1`: now on `python:3.15-slim` (Python 3.15.3, Debian 13) instead of `python:3.13-slim`,
