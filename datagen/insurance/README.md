@@ -6,7 +6,7 @@ pipeline: Debezium connector, input topics and the Flink SQL statements in CMF.
 **The generator itself is not here.** Its code, tests and image build are in
 [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance)
 ([documentation](https://aseelert.github.io/ibmas-datagen-insurance/)). The deployment pulls the published image
-[`docker.io/aseelert/insurance-data-generator:2.0.1`](https://hub.docker.com/r/aseelert/insurance-data-generator) (linux/amd64 and
+[`docker.io/aseelert/insurance-data-generator:2.0.2`](https://hub.docker.com/r/aseelert/insurance-data-generator) (linux/amd64 and
 linux/arm64). To run your own build, push it with `scripts/build.sh` of that repository and change the `image:` lines in
 `openshift/datagen.yaml`.
 
