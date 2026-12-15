@@ -1,6 +1,6 @@
 # Insurance data generator on OpenShift, namespace confluent: web UI/API with 2 replicas, a one-time DB init Job and a CronJob that
 # generates data every 10 seconds (the CronJob fires every minute and loops inside the run, Kubernetes cannot schedule faster than 1/min).
-# Image: docker.io/aseelert/insurance-data-generator:2.0.0 (built and pushed from https://github.com/aseelert/ibmas-datagen-insurance with scripts/build.sh; linux/amd64 and linux/arm64). Secrets are created by deploy.sh.
+# Image: docker.io/aseelert/insurance-data-generator:2.0.1 (built and pushed from https://github.com/aseelert/ibmas-datagen-insurance with scripts/build.sh; linux/amd64 and linux/arm64). Secrets are created by deploy.sh.
 # Shared state: job files live on an RWX volume so either replica can serve a /status or /download for a job the other one generated.
 apiVersion: v1
 kind: ConfigMap
@@ -78,7 +78,7 @@ spec:
               podAffinityTerm: {topologyKey: kubernetes.io/hostname, labelSelector: {matchLabels: {app: insurance-datagen, component: web}}}
       containers:
         - name: web
-          image: docker.io/aseelert/insurance-data-generator:2.0.0
+          image: docker.io/aseelert/insurance-data-generator:2.0.1
           imagePullPolicy: Always
           args: [serve]
           ports: [{name: http, containerPort: 8087}]
@@ -140,7 +140,7 @@ spec:
       restartPolicy: OnFailure
       containers:
         - name: init
-          image: docker.io/aseelert/insurance-data-generator:2.0.0
+          image: docker.io/aseelert/insurance-data-generator:2.0.1
           imagePullPolicy: Always
           args: [init-db]
           envFrom: [{configMapRef: {name: datagen-config}}]
@@ -177,7 +177,7 @@ spec:
           restartPolicy: Never
           containers:
             - name: stream
-              image: docker.io/aseelert/insurance-data-generator:2.0.0
+              image: docker.io/aseelert/insurance-data-generator:2.0.1
               imagePullPolicy: Always
               args: [stream, --loop]
               envFrom: [{configMapRef: {name: datagen-config}}]
