@@ -308,3 +308,10 @@ docs/                               documentation site (MkDocs), published to Gi
 ## Data generator
 
 The insurance generator (Insurance Bublex) writes insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and an MCP server at `/mcp` so Claude can read and run the demo. It is built in [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance) and pulled from Docker Hub (`docker.io/aseelert/insurance-data-generator:2.0.2`). `datagen/insurance/` deploys it here, with its Debezium connector and Flink SQL: see [datagen/insurance/README.md](datagen/insurance/README.md).
+
+## License
+
+The files of this repository are under the [Apache License 2.0](LICENSE). The software it installs keeps its own licenses:
+Confluent Platform, Confluent for Kubernetes and Confluent Manager for Apache Flink are under Confluent's licenses
+(Control Center and other enterprise features need a Confluent license after the trial period), Debezium and Apache Flink
+under the Apache License 2.0. Not affiliated with Confluent.
