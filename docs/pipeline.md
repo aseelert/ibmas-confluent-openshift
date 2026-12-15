@@ -4,9 +4,10 @@ The retail pipeline: PostgreSQL change data capture with Debezium, and Flink SQL
 
 ## PostgreSQL change data capture (CDC)
 
-```text
-generator pod --INSERT/UPDATE/DELETE--> PostgreSQL (WAL, pgoutput) --Debezium--> Connect --Avro--> Kafka topics --> Schema Registry
-```
+--8<-- "docs/snippets/lineage-retail.html"
+
+Debezium reads PostgreSQL's change log (WAL, plugin `pgoutput`) and Connect writes each change as an Avro message into
+Kafka; the message format is registered in Schema Registry.
 
 The generator inserts an order every 2 seconds, moves orders through `NEW`, `PAID`, `SHIPPED`, adds a customer every 20 seconds and cancels and deletes some orders. Debezium reads the write-ahead log (logical replication slot `debezium_retail`, publication `dbz_retail`) and writes one event per change into `retail.bronze.customers` and `retail.bronze.orders`, with the schema registered in Schema Registry. The first start takes a snapshot of the existing rows.
 

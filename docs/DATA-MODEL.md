@@ -9,24 +9,34 @@ How to read the tables below:
 
 ## 1. End-to-end flow
 
-```
-RETAIL     PG retail.customers, retail.orders
-             --Debezium cfk-connect-retail-postgres--> retail.bronze.customers, retail.bronze.orders        (bronze, CDC envelope before/after/op)
-             --Flink 02-orders-flat------------------> retail.silver.orders_flat                            (silver, append)
-             --Flink 04-sales-by-country (join)------> retail.gold.sales_by_country                         (gold, upsert by country)
-           Datagen connector cfk-connect-retail-datagen --> retail.bronze.users_datagen                     (bronze, Avro sample users)
+The two demos share the platform but not their data. Each picture reads from left to right; the purple numbers are the
+Flink SQL files (see [Data lineage](lineage.md) for each one).
 
-INSURANCE  PG insurance.customers, insurance.policies   (nothing else is created; the round history lives in the memory of the pods)
-             --Debezium cfk-connect-insurance-postgres-> insurance.bronze.customers, insurance.bronze.policies
-           generator Kafka sink -----------------------> insurance.bronze.customers_direct, insurance.bronze.policies_direct   (optional second source)
-             --Flink 20-customers-merge (4 rules, WHERE passes)--> insurance.silver.customers (correct rows only, upsert by source_system + cust_id)
-             --Flink 21-violations (same 4 rules, fails)------> insurance.silver.violations (rejected rows with rule and detail, append)
-             --Flink 22-policies-enriched (left join)---------> insurance.silver.policies_enriched (upsert by contract_id)
-             --Flink 23-gold-kpis (from silver)---------------> insurance.gold.customer_kpis (upsert by source_system)
-             --Flink 24-gold-segments (from silver)-----------> insurance.gold.income_by_segment (upsert by segment_type + segment)
-             --Flink 25-gold-minute (from silver)-------------> insurance.gold.customers_per_minute (upsert by source_system + window_start)
-           generator canary ---------------------------> insurance.ops.healthcheck
-```
+**Insurance**
+
+--8<-- "docs/snippets/lineage-insurance.html"
+
+**Retail**
+
+--8<-- "docs/snippets/lineage-retail.html"
+
+Not in the pictures, because nothing reads them further: the Datagen connector `cfk-connect-retail-datagen` writes sample
+users to `retail.bronze.users_datagen`, and the insurance generator writes one test message per check to
+`insurance.ops.healthcheck`.
+
+| Topic | Written by | Kind | Key |
+|---|---|---|---|
+| `retail.bronze.customers`, `retail.bronze.orders` | Debezium `cfk-connect-retail-postgres` | CDC envelope (before, after, op) | row id |
+| `retail.silver.orders_flat` | Flink `02-orders-flat` | append | none |
+| `retail.gold.sales_by_country` | Flink `04-sales-by-country` | upsert | country |
+| `insurance.bronze.customers`, `insurance.bronze.policies` | Debezium `cfk-connect-insurance-postgres` | CDC envelope | row id |
+| `insurance.bronze.customers_direct`, `insurance.bronze.policies_direct` | the generator's Kafka target (optional second source) | Avro rows | row id |
+| `insurance.silver.customers` | Flink `20-customers-merge` (passes all 4 rules) | upsert | source_system + cust_id |
+| `insurance.silver.violations` | Flink `21-violations` (breaks a rule) | append | none |
+| `insurance.silver.policies_enriched` | Flink `22-policies-enriched` (left join) | upsert | contract_id |
+| `insurance.gold.customer_kpis` | Flink `23-gold-kpis` | upsert | source_system |
+| `insurance.gold.income_by_segment` | Flink `24-gold-segments` | upsert | segment_type + segment |
+| `insurance.gold.customers_per_minute` | Flink `25-gold-minute` | upsert | source_system + window_start |
 
 ## 2. PostgreSQL (one instance `postgres`, one database per domain: `retail` and `insurance`)
 

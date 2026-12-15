@@ -10,14 +10,12 @@ If the operator or the cluster it talks to is deleted first, nobody can finish t
 
 **Delete in this order, and never remove the operator while a resource still has a finalizer.**
 
-```
-1  Flink SQL, routes, Flink, Kafka UI
-2  Connectors, KafkaTopics, Schemas      (operator + Connect + Kafka still running)
-3  Control Center, Schema Registry, Connect, Kafka, KRaft
-4  check: no finalizers left?            -> yes: continue   -> no: STOP with the list
-5  operator
-6  namespace
-```
+1. Flink SQL, routes, Flink, Kafka UI
+2. Connectors, KafkaTopics, Schemas (the operator, Connect and Kafka are still running)
+3. Control Center, Schema Registry, Connect, Kafka, KRaft
+4. Check: are any finalizers left? **No:** continue. **Yes:** stop and show the list
+5. The operator
+6. The namespace
 
 `scripts/cfctl delete all` does exactly this. Steps 2 to 4 are in `scripts/lib/lifecycle.sh` (`drain`, `with_finalizers`, `del_operator`).
 

@@ -1,8 +1,29 @@
 # Confluent Platform on OpenShift
 
-Small demo install of **Confluent Platform (KRaft)**, **Kafka Connect with the Datagen connector**, **Control Center** and **Flink (Confluent Manager for Apache Flink)** on OpenShift, in its own namespace `confluent`. Built on 2026-12-08 on OpenShift 4.20 with NFS storage (`managed-nfs-storage`), for a lab with little capacity.
+This repository installs a complete streaming demo on an OpenShift cluster: **Kafka** to carry events, **Schema Registry**
+for their formats, **Kafka Connect with Debezium** to copy every database change into Kafka, **Flink SQL** to clean the data
+and build numbers from it, and **Control Center** to watch it all. A data generator keeps fake insurance customers flowing,
+so there is always something to see.
 
-Everything is declarative: the Confluent for Kubernetes (CFK) operator watches custom resources (`KRaftController`, `Kafka`, `SchemaRegistry`, `ControlCenter`, `Connect`, `Connector`, `KafkaTopic`) and creates the pods. To change something, edit a manifest and `oc apply` it.
+It is a lab, not production: one namespace (`confluent`), small pods, one password for everything. But it is built the way
+real installs are: three brokers, three controllers, the Confluent for Kubernetes operator, everything described in files
+you can read.
+
+You do not need to know Confluent to start. The next pages take you from an empty cluster to a running demo.
+
+## The flow in one picture
+
+--8<-- "docs/snippets/overview-flow.html"
+
+Bronze means the data as it arrives, silver means checked and cleaned, gold means ready-made numbers. Every step and every
+SQL statement is on the [Data lineage](lineage.md) page.
+
+## Your path through this site
+
+1. [What you need](requirements.md): the cluster, the tools and the one setting file.
+2. [Start in 5 steps](start.md): from cloning to the web pages, about 30 minutes.
+3. [Check that it works](verify.md): what to open and what you should see.
+4. Then the deeper pages: [install in detail](install.md), [the demos](lineage.md), [operations](notes.md).
 
 !!! tip "Solution guide"
     How Kafka, Debezium, Schema Registry and Flink work together, with diagrams: [open the solution guide](explainer.html).
@@ -21,6 +42,8 @@ image, use [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-i
 [build guide](https://aseelert.github.io/ibmas-datagen-insurance/build/).
 
 ## What gets installed
+
+For the curious: every part, its version and who manages it. You don't need this to get started.
 
 These are the version pins for this checkout. Run `scripts/cfctl versions` to compare them with the current cluster.
 

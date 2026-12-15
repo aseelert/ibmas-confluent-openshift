@@ -13,15 +13,10 @@ linux/arm64). To run your own build, push it with `scripts/build.sh` of that rep
 The same generator also runs on a laptop with Docker Compose:
 [ibmas-confluent-docker-all-in-one](https://github.com/aseelert/ibmas-confluent-docker-all-in-one).
 
-```
-                         ┌── CronJob (every minute, loops every 10 s) ─┐
- UI / API (2 replicas) ──┤                                             ├──► PostgreSQL ──Debezium──► insurance.bronze.*
-                         └──────────── generator ──────────────────────┤                                  │
-                                                                       ├──► Kafka (insurance.bronze.customers_direct, policies_direct)   Flink SQL
-                                                                       └──► Oracle (optional)                  │
-                                   insurance.silver.* ◄── merge/enrich ◄─────────────────────────────────────┘
-                                   insurance.silver.violations, insurance.gold.customer_kpis, insurance.gold.income_by_segment, insurance.gold.customers_per_minute
-```
+--8<-- "docs/snippets/generator-deploy.html"
+
+The web pages and the CronJob both start rounds. A round writes new customers and policies to PostgreSQL and, if switched
+on, to Kafka. From there Debezium and Flink take over; every topic and statement is on the [Data lineage](lineage.md) page.
 
 ## Deploy
 

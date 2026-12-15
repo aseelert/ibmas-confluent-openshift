@@ -69,7 +69,7 @@ markdown_extensions:
   - pymdownx.details
   - pymdownx.highlight: {anchor_linenums: true}
   - pymdownx.inlinehilite
-  - pymdownx.snippets
+  - pymdownx.snippets: {base_path: ["."], check_paths: true}
   - pymdownx.tabbed: {alternate_style: true}
   - pymdownx.superfences:
       custom_fences:
@@ -79,17 +79,22 @@ markdown_extensions:
 
 exclude_docs: |
   explainer/
+  snippets/
 
 nav:
   - Overview: index.md
+  - What you need: requirements.md
+  - Start in 5 steps: start.md
+  - Check that it works: verify.md
   - Install:
-      - Install and access: install.md
+      - Install in detail: install.md
       - Runbook: RUNBOOK.md
       - Passwords: PASSWORDS.md
       - Versions and upgrade notes: versions.md
       - Lifecycle and upgrade: UPGRADE.md
       - Deleting safely: DELETE.md
   - Demos:
+      - Data lineage and SQL: lineage.md
       - CDC and Flink SQL (retail): pipeline.md
       - Insurance demo: insurance.md
       - Data model: DATA-MODEL.md
