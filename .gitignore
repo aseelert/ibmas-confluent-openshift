@@ -9,7 +9,12 @@ env/.trial
 secrets/
 datagen/output/
 datagen/.env
+# generator output: job files and connections.json (connection overrides saved in the UI, can hold passwords)
+datagen/*/output/
+datagen/*/.env
 __pycache__/
 *.pyc
 env/auth-admin.txt
 .DS_Store
+# local generator output
+/output/

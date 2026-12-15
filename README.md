@@ -248,6 +248,15 @@ Creates the CMF environment `retail-demo` in namespace `confluent` and the appli
 * **Connect restarts take longer with two plugins** (about 5 minutes here): every plugin directory is scanned at about 12 seconds each.
 * **Datagen** stops after 100000 records (`iterations`). Raise it or use `-1` for no limit.
 
+## Getting the Avro schemas into a Schema Registry
+
+The insurance generator's Avro schemas are in `datagen/insurance/schemas/` (`customer.avsc`, `policy.avsc`). The subjects `<topic>-value` are
+registered with `python -m app.cli schemas register` (only the missing ones; existing subjects are never changed), with the button on the
+Connections page, or by hand with `curl -X POST <registry>/subjects/<subject>/versions -H "Content-Type: application/vnd.schemaregistry.v1+json"`
+and the body `{"schemaType":"AVRO","schema":"<escaped avsc>"}`. This works for Confluent Schema Registry (the CFK one in this repo), Karapace and
+Apicurio (base path `/apis/ccompat/v7`). Copy-paste commands for each: [datagen/insurance/schemas/README.md](datagen/insurance/schemas/README.md).
+Debezium and Flink register their own subjects (`<topic>-value`) when they first write; nothing to do for those.
+
 ## Remove
 
 `scripts/uninstall.sh` removes the Helm releases, all Confluent resources and the project `confluent`. It **destroys the Kafka data** (NFS volumes are deleted with the namespace). The cluster-scoped CRDs stay. `scripts/recreate-platform.sh` deletes the platform resources and their volumes and applies the manifest again (needed when the controller count changes).
@@ -277,4 +286,4 @@ env/cluster.env.example             access settings template
 
 ## Data generator
 
-`datagen/insurance/` generates insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and Flink SQL governance. See [datagen/insurance/README.md](datagen/insurance/README.md).
+`datagen/insurance/` generates insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and Flink SQL governance, and an MCP server at `/mcp` so Claude can read and run the demo. See [datagen/insurance/README.md](datagen/insurance/README.md).
