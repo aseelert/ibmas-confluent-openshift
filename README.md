@@ -1,4 +1,21 @@
-# ibmas-openshift-confluent
+# ibmas-confluent-openshift
+
+Documentation: **https://aseelert.github.io/ibmas-confluent-openshift/**
+
+## Related repositories
+
+| Repository | What it is |
+|---|---|
+| ibmas-confluent-openshift (this one) | Confluent Platform on OpenShift: CFK, CMF and Flink SQL, Debezium CDC, retail and insurance demos |
+| [ibmas-confluent-docker-all-in-one](https://github.com/aseelert/ibmas-confluent-docker-all-in-one) ([docs](https://aseelert.github.io/ibmas-confluent-docker-all-in-one/)) | The same demo on a laptop with Docker Compose (OrbStack, Docker Desktop, Linux), based on Confluent's cp-all-in-one |
+| [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance) ([docs](https://aseelert.github.io/ibmas-datagen-insurance/)) | The insurance data generator that feeds both: code, tests and image build. Published on Docker Hub as [`aseelert/insurance-data-generator`](https://hub.docker.com/r/aseelert/insurance-data-generator) |
+
+**Test data:** the insurance data for this platform comes from the generator image on Docker Hub; nothing is built here.
+`datagen/insurance/` only deploys it (manifests, Debezium connector, Flink SQL). To change the generator or build your own
+image, use [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance) and its
+[build guide](https://aseelert.github.io/ibmas-datagen-insurance/build/).
+
+## Overview
 
 Small demo install of **Confluent Platform (KRaft)**, **Kafka Connect with the Datagen connector**, **Control Center** and **Flink (Confluent Manager for Apache Flink)** on OpenShift, in its own namespace `confluent`. Built on 2026-12-08 on OpenShift 4.20 with NFS storage (`managed-nfs-storage`), for a lab with little capacity.
 
@@ -57,7 +74,7 @@ Every script starts with `source scripts/connect.sh`. It makes sure `oc` is logg
 **A. On the bastion (what was used here)**: log in to the bastion with SSH, `oc` is already logged in (`kubeadmin` or a token). Clone the repo there and run the scripts inside tmux.
 
 ```bash
-git clone https://github.com/aseelert/ibmas-confluent-openshift.git && cd ibmas-openshift-confluent
+git clone https://github.com/aseelert/ibmas-confluent-openshift.git && cd ibmas-confluent-openshift
 ```
 
 ```bash
@@ -250,11 +267,11 @@ Creates the CMF environment `retail-demo` in namespace `confluent` and the appli
 
 ## Getting the Avro schemas into a Schema Registry
 
-The insurance generator's Avro schemas are in `datagen/insurance/schemas/` (`customer.avsc`, `policy.avsc`). The subjects `<topic>-value` are
+The insurance generator's Avro schemas (`customer.avsc`, `policy.avsc`) are in `schemas/` of [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance/tree/main/schemas). The subjects `<topic>-value` are
 registered with `python -m app.cli schemas register` (only the missing ones; existing subjects are never changed), with the button on the
 Connections page, or by hand with `curl -X POST <registry>/subjects/<subject>/versions -H "Content-Type: application/vnd.schemaregistry.v1+json"`
 and the body `{"schemaType":"AVRO","schema":"<escaped avsc>"}`. This works for Confluent Schema Registry (the CFK one in this repo), Karapace and
-Apicurio (base path `/apis/ccompat/v7`). Copy-paste commands for each: [datagen/insurance/schemas/README.md](datagen/insurance/schemas/README.md).
+Apicurio (base path `/apis/ccompat/v7`). Copy-paste commands for each: [Avro schemas](https://aseelert.github.io/ibmas-datagen-insurance/schemas/).
 Debezium and Flink register their own subjects (`<topic>-value`) when they first write; nothing to do for those.
 
 ## Remove
@@ -282,8 +299,10 @@ flink-sql/                          catalog, database, compute pool JSON and the
 scripts/recreate-platform.sh        recreate the platform resources (data lost)
 scripts/uninstall.sh                remove everything (data lost)
 env/cluster.env.example             access settings template
+datagen/insurance/                  insurance demo: deployment of the generator image, Debezium connector, Flink SQL
+docs/                               documentation site (MkDocs), published to GitHub Pages
 ```
 
 ## Data generator
 
-`datagen/insurance/` generates insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and Flink SQL governance, and an MCP server at `/mcp` so Claude can read and run the demo. See [datagen/insurance/README.md](datagen/insurance/README.md).
+The insurance generator (Insurance Bublex) writes insurance test data into PostgreSQL, Kafka and Oracle, with UI, validation and an MCP server at `/mcp` so Claude can read and run the demo. It is built in [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance) and pulled from Docker Hub (`docker.io/aseelert/insurance-data-generator:2.0.0`). `datagen/insurance/` deploys it here, with its Debezium connector and Flink SQL: see [datagen/insurance/README.md](datagen/insurance/README.md).

@@ -18,3 +18,4 @@ env/auth-admin.txt
 .DS_Store
 # local generator output
 /output/
+site/

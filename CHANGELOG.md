@@ -1,5 +1,16 @@
 # Changelog
 
+## 2026-12-15 (repository split)
+
+* Renamed to `ibmas-confluent-openshift` (was `ibmas-openshift-confluent`), now on github.com. The Docker Compose variant is
+  [ibmas-confluent-docker-all-in-one](https://github.com/aseelert/ibmas-confluent-docker-all-in-one).
+* The insurance generator moved to [ibmas-datagen-insurance](https://github.com/aseelert/ibmas-datagen-insurance): code, tests,
+  Avro schemas and the image build. `datagen/insurance/` keeps only the deployment (manifests, Debezium connector, Flink SQL,
+  scripts). `deploy.sh` has no `build` step any more; the image is `docker.io/aseelert/insurance-data-generator:2.0.0`
+  (linux/amd64 and linux/arm64, same code as the former `CFK-ORA-PG`, which is now an alias of it).
+* The pages of the generator link to the solution guide on this repository's site (`explainer.html`) instead of a copy in the image.
+* Documentation site with MkDocs Material, published to GitHub Pages by `.github/workflows/docs.yml`.
+
 ## 2026-12-09 (passwords)
 
 * All accounts of the lab use the password `confluent` by default (`STACK_PASSWORD` overrides it): Kafka SASL users, Control Center, Kafka UI, PostgreSQL roles, truststore, insurance `datagen` role. Live cluster rotated in place: PostgreSQL, Kafka secrets, rolling restart of the brokers. New `docs/PASSWORDS.md` lists the accounts and the rotation order. The CMF encryption key stays random.

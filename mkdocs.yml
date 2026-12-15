@@ -1,0 +1,88 @@
+site_name: Confluent Platform on OpenShift
+site_description: Confluent Platform (KRaft), Connect with Debezium, Control Center and Flink with CMF on OpenShift
+site_url: https://aseelert.github.io/ibmas-confluent-openshift/
+repo_url: https://github.com/aseelert/ibmas-confluent-openshift
+repo_name: aseelert/ibmas-confluent-openshift
+edit_uri: edit/main/docs/
+copyright: Demo setup for a lab cluster, not a supported production layout
+
+theme:
+  name: material
+  language: en
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - toc.follow
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.action.edit
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: custom
+      accent: custom
+      toggle: {icon: material/weather-night, name: Dark mode}
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: custom
+      accent: custom
+      toggle: {icon: material/weather-sunny, name: Light mode}
+  font: {text: Inter, code: JetBrains Mono}
+  icon: {repo: fontawesome/brands/github}
+
+extra_css: [stylesheets/extra.css]
+
+extra:
+  social:
+    - icon: fontawesome/brands/docker
+      link: https://aseelert.github.io/ibmas-confluent-docker-all-in-one/
+      name: Docker Compose variant
+    - icon: fontawesome/brands/github
+      link: https://github.com/aseelert/ibmas-confluent-openshift
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc: {permalink: true}
+  - pymdownx.details
+  - pymdownx.highlight: {anchor_linenums: true}
+  - pymdownx.inlinehilite
+  - pymdownx.snippets
+  - pymdownx.tabbed: {alternate_style: true}
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+
+exclude_docs: |
+  explainer/
+
+nav:
+  - Overview: index.md
+  - Install:
+      - Install and access: install.md
+      - Runbook: RUNBOOK.md
+      - Passwords: PASSWORDS.md
+      - Versions and upgrade notes: versions.md
+      - Lifecycle and upgrade: UPGRADE.md
+      - Deleting safely: DELETE.md
+  - Demos:
+      - CDC and Flink SQL (retail): pipeline.md
+      - Insurance demo: insurance.md
+      - Data model: DATA-MODEL.md
+      - Naming: NAMING.md
+      - Solution guide: explainer.html
+  - Operations:
+      - Things worth knowing: notes.md
+      - Sizing: SIZING.md
+      - Hardening: HARDENING.md
+  - Related:
+      - Docker Compose variant: https://aseelert.github.io/ibmas-confluent-docker-all-in-one/
+      - Insurance data generator: https://aseelert.github.io/ibmas-datagen-insurance/
