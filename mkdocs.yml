@@ -1,5 +1,5 @@
 site_name: Confluent Platform on OpenShift
-site_description: Confluent Platform (KRaft), Connect with Debezium, Control Center and Flink with CMF on OpenShift
+site_description: "Streaming via OpenShift: Confluent Platform 8.4 (KRaft) with Confluent for Kubernetes, Debezium CDC from PostgreSQL, Flink SQL with CMF, Control Center and an insurance data generator."
 site_url: https://aseelert.github.io/ibmas-confluent-openshift/
 repo_url: https://github.com/aseelert/ibmas-confluent-openshift
 repo_name: aseelert/ibmas-confluent-openshift
