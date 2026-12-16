@@ -27,7 +27,7 @@ export OCP_TOKEN=sha256~your-token-from-the-web-console
 ```
 
 On a bastion where `oc` is already logged in, you can skip this step. All the access modes are explained in
-[What you need](requirements.md#access-one-setting-file).
+[What you need](requirements.md#your-settings).
 
 **The insurance data generator needs no settings.** Its image comes ready-made from Docker Hub, and the deploy script
 fills in the addresses of Kafka, Schema Registry, PostgreSQL, Connect and Flink for you.
