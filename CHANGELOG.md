@@ -1,5 +1,11 @@
 # Changelog
 
+## 2026-12-16
+
+- Documentation: **Your settings**, early on the page *What you need* and in the README. The full `env/cluster.env.example`,
+  `versions.env` and the generator's ConfigMap, each followed by a table with every setting: required or optional, default and
+  what it changes. `scripts/settings-doc.py` writes the section from the real files; `--check` (run by the docs workflow)
+  fails when a setting has no description. `env/cluster.env.example` now lists every setting the scripts read.
 ## 2026-12-15 (evening)
 
 - Insurance generator image `2.0.2`: `check-env` lists misspelled settings and values it cannot read, and which settings the
